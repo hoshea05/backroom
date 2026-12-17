@@ -101,7 +101,10 @@ enum KeyStore {
 
     @discardableResult
     static func save(_ key: String, service: String) -> Bool {
-        run(["add-generic-password", "-U", "-s", service, "-a", NSUserName(), "-w", key]) == 0
+        // Remove every older item with this service (any account), so readers get the new key.
+        var guardCount = 0
+        while run(["delete-generic-password", "-s", service]) == 0 && guardCount < 10 { guardCount += 1 }
+        return run(["add-generic-password", "-U", "-s", service, "-a", NSUserName(), "-w", key]) == 0
     }
 
     private static func run(_ args: [String]) -> Int32 {

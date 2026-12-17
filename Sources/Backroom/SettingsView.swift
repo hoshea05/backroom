@@ -112,7 +112,6 @@ struct ProviderSettings: View {
 struct ProviderEditor: View {
     @EnvironmentObject var store: AppStore
     @Binding var provider: Provider
-    @State private var keyDraft = ""
     @State private var keyStatus = ""
 
     var body: some View {
@@ -134,13 +133,15 @@ struct ProviderEditor: View {
                 if provider.needsKey {
                     LabeledContent("Keychain item", value: provider.keychainService)
                     HStack {
-                        SecureField(KeyStore.hasKey(provider.keychainService) ? "Saved · paste to replace" : "Paste key",
-                                    text: $keyDraft)
-                        Button("Save") {
-                            keyStatus = KeyStore.save(keyDraft, service: provider.keychainService) ? "Saved" : "Failed"
-                            keyDraft = ""
+                        Text(KeyStore.hasKey(provider.keychainService) ? "Key saved" : "No key yet")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button(KeyStore.hasKey(provider.keychainService) ? "Replace Key…" : "Add Key…") {
+                            if let key = KeyPrompt.ask(provider: provider.name) {
+                                keyStatus = KeyStore.save(key, service: provider.keychainService)
+                                    ? "Saved (\(key.count) characters)" : "Could not save the key"
+                            }
                         }
-                        .disabled(keyDraft.isEmpty)
                     }
                     if !keyStatus.isEmpty { Text(keyStatus).font(.caption).foregroundStyle(.secondary) }
                 }
@@ -168,5 +169,25 @@ struct ProviderEditor: View {
             TextField("Output", value: price.output, format: .number)
         }
         .textFieldStyle(.roundedBorder)
+    }
+}
+
+import AppKit
+
+/// Native secure prompt; SwiftUI SecureField in a grouped Form does not update reliably.
+enum KeyPrompt {
+    @MainActor
+    static func ask(provider: String) -> String? {
+        let alert = NSAlert()
+        alert.messageText = "API key for \(provider)"
+        alert.informativeText = "Paste the key. It is stored in your login Keychain."
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let key = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return key.isEmpty ? nil : key
     }
 }
