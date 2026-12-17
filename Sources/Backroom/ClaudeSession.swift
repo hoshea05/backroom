@@ -20,6 +20,9 @@ final class ClaudeSession: ObservableObject {
     @Published var outputs: [String] = []          // files written or edited, newest last
     @Published var activeSeconds: Double = 0
     @Published var compacting = false
+    @Published var mode: PermissionMode = .ask
+    /// Called when Claude Code changes the mode itself (e.g. leaving plan mode).
+    var onModeChange: ((PermissionMode) -> Void)?
     private var turnStart: Date?
 
     let project: Project
@@ -96,10 +99,12 @@ final class ClaudeSession: ObservableObject {
             return
         }
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
-                    "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", "default"]
+                    "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", mode.rawValue,
+                    "--allow-dangerously-skip-permissions"]
         args += ["--settings", provider.settingsJSON()]
         // A resumed conversation keeps its old model name otherwise.
-        if !provider.mainModel.isEmpty { args += ["--model", provider.mainModel] }
+        let worker = effort.worker(provider)
+        if !worker.isEmpty { args += ["--model", worker] }
         if let text = effort.protocolText { args += ["--append-system-prompt", text] }
         if let resume { args += ["--resume", resume] }
 
@@ -198,6 +203,15 @@ final class ClaudeSession: ObservableObject {
         turnStart = Date()
     }
 
+    /// Change how much runs without asking; applies immediately to a running session.
+    func setMode(_ m: PermissionMode) {
+        mode = m
+        if running {
+            write(["type": "control_request", "request_id": UUID().uuidString,
+                   "request": ["subtype": "set_permission_mode", "mode": m.rawValue]])
+        }
+    }
+
     func compact(effort: Effort, provider: Provider) {
         guard !busy else { return }
         send("/compact", effort: effort, provider: provider)
@@ -218,6 +232,15 @@ final class ClaudeSession: ObservableObject {
         }
         write(["type": "control_response",
                "response": ["subtype": "success", "request_id": req.id, "response": inner]])
+        // Approving a plan leaves plan mode, like in Claude Code.
+        if allow && req.toolName == "ExitPlanMode" && mode == .plan {
+            setMode(.ask)
+            onModeChange?(.ask)
+        }
+        if allow && always && mode == .ask && ["Edit", "Write", "MultiEdit", "NotebookEdit"].contains(req.toolName) {
+            mode = .acceptEdits
+            onModeChange?(.acceptEdits)
+        }
         pending.removeAll { $0.id == req.id }
         items.append(.note(text: (allow ? "Allowed: " : "Denied: ") + req.toolName))
     }
@@ -371,6 +394,7 @@ final class ClaudeSession: ObservableObject {
 
     static func detail(_ name: String, _ input: [String: Any]) -> String {
         var lines: [String] = []
+        if name == "ExitPlanMode", let plan = input["plan"] as? String { return plan }
         if let c = input["command"] as? String { lines.append("$ " + c) }
         if let d = input["description"] as? String { lines.append(d) }
         if let f = input["file_path"] as? String { lines.append(f) }

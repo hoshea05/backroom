@@ -310,6 +310,22 @@ struct ChatView: View {
                 .padding(4)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .textBackgroundColor)))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(.quaternary))
+                Menu {
+                    ForEach(PermissionMode.allCases) { m in
+                        Button {
+                            store.mode = m
+                            session.setMode(m)
+                        } label: {
+                            Label("\(m.label) — \(m.help)", systemImage: m.icon)
+                        }
+                    }
+                } label: {
+                    Label(session.mode.label, systemImage: session.mode.icon)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .foregroundStyle(session.mode == .full ? Color.orange : Color.secondary)
+                .help(session.mode.help)
                 if session.busy {
                     Button("Stop") { session.interrupt() }
                         .help("Stop (Esc)")
@@ -403,27 +419,32 @@ struct ApprovalView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
-                Text("Allow \(request.toolName)?").bold()
+                Image(systemName: request.toolName == "ExitPlanMode" ? "list.bullet.clipboard.fill" : "hand.raised.fill")
+                    .foregroundStyle(.orange)
+                Text(request.toolName == "ExitPlanMode" ? "Approve this plan?" : "Allow \(request.toolName)?").bold()
                 if session.pending.count > 1 {
                     Text("(+\(session.pending.count - 1) more)").foregroundStyle(.secondary)
                 }
             }
             ScrollView {
-                Text(request.detail)
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if request.toolName == "ExitPlanMode" {
+                    MarkdownView(text: request.detail)
+                } else {
+                    Text(request.detail)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
-            .frame(maxHeight: 180)
+            .frame(maxHeight: request.toolName == "ExitPlanMode" ? 360 : 180)
             HStack {
-                Button("Deny", role: .destructive) { session.answer(request, allow: false) }
+                Button(request.toolName == "ExitPlanMode" ? "Keep planning" : "Deny", role: .destructive) { session.answer(request, allow: false) }
                     .keyboardShortcut(.escape, modifiers: [])
                 Spacer()
                 if !request.suggestions.isEmpty && ["Edit", "Write", "MultiEdit", "NotebookEdit"].contains(request.toolName) {
                     Button("Allow all edits this task") { session.answer(request, allow: true, always: true) }
                 }
-                Button("Allow") { session.answer(request, allow: true) }
+                Button(request.toolName == "ExitPlanMode" ? "Approve" : "Allow") { session.answer(request, allow: true) }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
             }

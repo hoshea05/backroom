@@ -22,20 +22,35 @@ struct FAQView: View {
         ## Which model does each Effort use?
         Active provider: **\(p.name)**
 
-        | Effort | Does the work | Plans and verdict | Reviewers |
-        |---|---|---|---|
-        | Quick | `\(main)` | none | none |
-        | Standard | `\(main)` | `\(main)` (writes its own plan) | 1 × `\(fast)` |
-        | Thorough | `\(main)` | `\(pro)` | 2 × `\(fast)` on the plan, 3 × `\(fast)` on the code |
+        | Effort | Does the work | Plan | Reviewers | You |
+        |---|---|---|---|---|
+        | Quick | `\(main)` | none | none | |
+        | Standard (default) | `\(main)` | its own short plan | 1 × `\(pro)` | |
+        | Thorough | `\(main)` | `\(pro)`, reviewed by 2 × `\(fast)` | 3 × `\(fast)` in parallel, `\(pro)` verdict | |
+        | Max | `\(pro)` | its own, reviewed by `\(pro)` + `\(fast)` with rebuttals | 2 × `\(pro)` + 2 × `\(fast)`, debate, fresh `\(pro)` acceptance check | approve the plan |
 
-        Thinking depth: medium on Quick, high on Standard and Thorough.
-        Change the models in **Settings → Providers**.
+        Thinking depth: medium on Quick, high on Standard and Thorough, max on Max. Max also
+        writes tests first. Change the models in **Settings → Providers**.
 
         ## When do I pick which?
         - **Quick**: questions, explanations, one-line fixes.
         - **Standard**: everyday changes.
-        - **Thorough**: features and bug fixes you care about. Slower, still cheap.
+        - **Thorough**: features and bug fixes you care about.
+        - **Max**: risky or important work (data, money, releases). Slowest and priciest, still cheap.
         - Writing "quick" in a message skips the review steps for that message.
+
+        ## Ask, Auto-edit, Plan, Full auto
+        The menu next to **Send** sets how much runs without asking. You can change it at any
+        time, even while a task runs.
+
+        | Mode | Edits files | Runs commands |
+        |---|---|---|
+        | Ask | asks | asks |
+        | Auto-edit | yes | asks |
+        | Plan | no (read-only; ends with a plan for you to approve) | read-only only |
+        | Full auto | yes | yes |
+
+        Blocked folders and the deny rules in settings apply in every mode.
 
         ## What does it cost?
         The number under **Send** is the estimate for the open conversation, from the prices in

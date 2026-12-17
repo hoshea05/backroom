@@ -15,14 +15,17 @@ Backroom reuses it instead of reinventing it.
   projects, each with its conversations underneath. **New Session** starts in General; drag a
   conversation onto a project (or right-click → Move to). Drag projects to reorder; Delete key
   removes a conversation (Backroom ones go to the Trash, Claude ones are hidden).
-- **One Effort switch** (thinking depth follows it):
+- **Effort** (thinking depth follows it):
 
   | Effort | What happens |
   |---|---|
   | Quick | Just do it. For questions and small edits. |
-  | Standard | Do it, then one reviewer checks the change. |
-  | Thorough | Plan (pro model) → 2 plan reviewers → build and test → 3 parallel reviewers (correctness, project rules, security) → verdict (pro model) → at most 2 fix rounds. |
+  | Standard (default) | Short plan → build → one reviewer on the pro model. |
+  | Thorough | Pro plan → 2 plan reviewers → build and test → 3 parallel reviewers (correctness, project rules, security) → pro verdict → ≤2 fix rounds. |
+  | Max | Pro model does the work → plan reviewed with rebuttals → **you approve the plan** → tests first → 2 pro + 2 fast reviewers with a debate round → ≤3 fix rounds → fresh pro acceptance check against the request. |
 
+- **Mode** (menu next to Send, changeable any time, even mid-task): Ask, Auto-edit (edits
+  without asking), Plan (read-only, ends with a plan to approve), Full auto.
 - **Claude Code conversations appear inside the matching project** (marked "Claude"): ones
   that ran in the project folder, or whose assistant actions touched the project path at
   least 3 times. Anything that touched a blocked folder is hidden. They open read-only;

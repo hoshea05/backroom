@@ -53,6 +53,8 @@ enum SelfTest {
         var imgs: [Attachment] = []
         if let path = env["BACKROOM_SELFTEST_IMAGE"], let img = NSImage(contentsOfFile: path),
            let att = ComposerField.Coordinator.attachment(img, name: "test") { imgs.append(att) }
+        if let m = env["BACKROOM_SELFTEST_MODE"], let pm = PermissionMode(rawValue: m) { session.mode = pm }
+        session.onModeChange = { print("MODE CHANGED:", $0.label) }
         session.send(prompt, images: imgs, effort: effort, provider: ProviderStore.load().first ?? .deepSeek)
         started = Date()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in

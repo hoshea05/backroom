@@ -15,8 +15,9 @@ struct InspectorView: View {
                 section("Environment") {
                     row("Folder", project.path.replacingOccurrences(of: Paths.home, with: "~"))
                     row("Provider", provider.name)
-                    row("Model", provider.mainModel.replacingOccurrences(of: "[1m]", with: ""))
+                    row("Model", store.effort.worker(provider).replacingOccurrences(of: "[1m]", with: ""))
                     row("Effort", store.effort.label)
+                    row("Mode", session.mode.label)
                 }
 
                 section("Usage") {

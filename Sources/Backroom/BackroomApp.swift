@@ -72,12 +72,17 @@ final class AppStore: ObservableObject {
         didSet { if let p = selection?.projectID { expanded.insert(p) } }
     }
     @Published var expanded: Set<UUID> = []
-    @AppStorage("effort") var effortRaw = Effort.thorough.rawValue
+    @AppStorage("effort") var effortRaw = Effort.standard.rawValue
+    @AppStorage("permMode") var modeRaw = PermissionMode.ask.rawValue
     @AppStorage("activeProvider") var activeProviderRaw = ""
     private var sessions: [Selection: ClaudeSession] = [:]
 
+    var mode: PermissionMode {
+        get { PermissionMode(rawValue: modeRaw) ?? .ask }
+        set { modeRaw = newValue.rawValue; objectWillChange.send() }
+    }
     var effort: Effort {
-        get { Effort(rawValue: effortRaw) ?? .thorough }
+        get { Effort(rawValue: effortRaw) ?? .standard }
         set { effortRaw = newValue.rawValue; objectWillChange.send() }
     }
     var activeProvider: Provider {
@@ -142,6 +147,8 @@ final class AppStore: ObservableObject {
             }
         }
         s.onTurnEnd = { [weak self] in self?.refresh(project.id) }
+        s.mode = mode
+        s.onModeChange = { [weak self] m in self?.mode = m }
         sessions[sel] = s
         return s
     }
