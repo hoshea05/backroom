@@ -41,6 +41,7 @@ struct ContentView: View {
                                        description: Text("Pick a project or General on the left."))
             }
         }
+        .background(WindowTheme(theme: theme))
         .tint(theme.accent)
         .alert(alert ?? "", isPresented: Binding(get: { alert != nil }, set: { if !$0 { alert = nil } })) {
             Button("OK") { alert = nil }
@@ -229,6 +230,11 @@ struct ChatView: View {
                 .onChange(of: session.busy) { proxy.scrollTo("bottom", anchor: .bottom) }
                 .onChange(of: session.loading) { DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) } }
                 .onAppear { DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) } }
+                // Moving the window to another display changes the scroll view's geometry/backing;
+                // macOS then nudges the offset up a little, so pin it back to the newest message.
+                .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification)) { _ in pinBottom(proxy) }
+                .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeBackingPropertiesNotification)) { _ in pinBottom(proxy) }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in pinBottom(proxy) }
             }
             Divider()
             if let req = session.pending.first {
@@ -288,9 +294,20 @@ struct ChatView: View {
                 .help("Show or hide the info panel")
             }
         }
+        .toolbarBackground(theme.dark ? .hidden : .automatic, for: .windowToolbar)
     }
 
     private var suggestions: [String] { SlashCommands.suggestions(for: draft) }
+
+    /// Re-pin the chat to the newest message after the window moves to another display
+    /// (a second pass while macOS finishes re-laying out the scroll view).
+    private func pinBottom(_ proxy: ScrollViewProxy) {
+        for delay in [0.0, 0.25] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                proxy.scrollTo("bottom", anchor: .bottom)
+            }
+        }
+    }
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 6) {

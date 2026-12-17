@@ -78,7 +78,7 @@ struct AppTheme {
         text: Color(hex: 0xE9EDF8),
         secondary: Color(hex: 0x8E9BBB),
         windowBG: Color(hex: 0x0D1428),
-        sidebarBG: Color.white.opacity(0.055),
+        sidebarBG: Color(hex: 0x1B2542).opacity(0.94),
         inspectorBG: Color.white.opacity(0.05),
         userBubble: Color.white.opacity(0.10),
         userBubbleBorder: Color.white.opacity(0.16),
@@ -121,19 +121,53 @@ struct ThemedBackground: View {
                 ZStack {
                     LinearGradient(colors: [Color(hex: 0x0B1124), Color(hex: 0x15224A), Color(hex: 0x0D1428)],
                                    startPoint: .topLeading, endPoint: .bottomTrailing)
-                    Circle().fill(Color(hex: 0xFFAA50).opacity(0.22))
-                        .frame(width: geo.size.width * 0.42, height: geo.size.width * 0.42)
-                        .blur(radius: 80)
-                        .position(x: geo.size.width * 0.34, y: geo.size.height * 0.80)
-                    Circle().fill(Color(hex: 0x5A82FF).opacity(0.26))
-                        .frame(width: geo.size.width * 0.42, height: geo.size.width * 0.42)
-                        .blur(radius: 80)
-                        .position(x: geo.size.width * 0.92, y: geo.size.height * 0.06)
+                    Circle().fill(Color(hex: 0xFFAA50).opacity(0.30))
+                        .frame(width: geo.size.width * 0.46, height: geo.size.width * 0.46)
+                        .blur(radius: 90)
+                        .position(x: geo.size.width * 0.30, y: geo.size.height * 0.82)
+                    Circle().fill(Color(hex: 0x5A82FF).opacity(0.34))
+                        .frame(width: geo.size.width * 0.46, height: geo.size.width * 0.46)
+                        .blur(radius: 90)
+                        .position(x: geo.size.width * 0.94, y: geo.size.height * 0.04)
                 }
             }
             .ignoresSafeArea()
         } else {
             theme.windowBG.ignoresSafeArea()
         }
+    }
+}
+
+/// Gives the hosting NSWindow the theme colour, so the macOS sidebar / toolbar / inspector
+/// materials blend with Midnight Glass navy in dark mode (and stay plain white in light mode).
+struct WindowTheme: NSViewRepresentable {
+    let theme: AppTheme
+
+    final class View: NSView {
+        var theme: AppTheme = .light
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            apply()
+        }
+        func apply() {
+            guard let window else { return }
+            if theme.dark {
+                window.backgroundColor = NSColor(srgbRed: 13.0 / 255.0, green: 20.0 / 255.0, blue: 40.0 / 255.0, alpha: 1)
+                window.titlebarAppearsTransparent = true
+            } else {
+                window.backgroundColor = .white
+                window.titlebarAppearsTransparent = false
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> View {
+        let v = View()
+        v.theme = theme
+        return v
+    }
+    func updateNSView(_ nsView: View, context: Context) {
+        nsView.theme = theme
+        DispatchQueue.main.async { nsView.apply() }
     }
 }

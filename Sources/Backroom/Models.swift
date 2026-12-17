@@ -70,9 +70,9 @@ enum Effort: String, CaseIterable, Identifiable {
 
     var help: String {
         switch self {
-        case .quick: return "Just do it. Questions, explanations, one-line fixes, running a script."
-        case .standard: return "Short plan, build, one reviewer on the pro model. Everyday changes."
-        case .thorough: return "Pro plan, reviewed, then you approve it; build and test; three reviewers; pro verdict. Features, hard bugs, data, releases."
+        case .quick: return "Just do it. Low thinking. Questions, explanations, one-line fixes, running a script."
+        case .standard: return "Short plan, build, then one fast reviewer on the diff (only if files changed). Everyday changes."
+        case .thorough: return "Plan + 2 fast critics, you approve it; build and test; 2 fast reviewers; one pro verdict; 1 fix round. Features, hard bugs, data, releases."
         }
     }
 
@@ -80,9 +80,16 @@ enum Effort: String, CaseIterable, Identifiable {
     func worker(_ p: Provider) -> String { p.mainModel }
 
     /// Model thinking effort passed to Claude Code.
-    var thinking: String { self == .quick ? "medium" : "high" }
+    var thinking: String {
+        switch self {
+        case .quick: return "low"
+        case .standard: return "medium"
+        case .thorough: return "high"
+        }
+    }
 
     /// Appended to Claude Code's system prompt. "opus" = the provider's pro model.
+    /// Subagents default to the fast model; only steps that explicitly say pro use it.
     var protocolText: String? {
         let common = """
         REVIEW MODE (set by the owner in the Backroom app). For any task that changes files:
@@ -93,7 +100,7 @@ enum Effort: String, CaseIterable, Identifiable {
         - Finish with a short table: each review finding, verdict (fixed / rejected with reason).
         Run every step of this mode for ANY task that writes or edits files, however small it looks.
         Skip the steps only for pure questions, or when the owner's message says "quick".
-        Use the Agent/Task tool for subagents; pass model "opus" where a step says pro.
+        Use the Agent/Task tool for subagents. Subagents default to the fast model; pass model "opus" (pro) ONLY where a step explicitly says pro.
         """
         switch self {
         case .quick:
@@ -103,20 +110,19 @@ enum Effort: String, CaseIterable, Identifiable {
 
             Mode STANDARD:
             1. Write a short plan yourself (3-6 lines), then implement. Run tests.
-            2. One reviewer subagent with model "opus" (pro) reviews the diff against the request and project rules.
+            2. If you changed any files, one reviewer subagent (default fast model — do NOT pass opus) reviews the diff against the request and project rules.
             3. Fix real issues once.
             """
         case .thorough:
             return common + """
 
             Mode THOROUGH:
-            1. Plan: one subagent with model "opus" (pro) writes the plan from the requirements and docs.
-            2. Plan review: 2 subagents (default model) critique the plan in parallel; revise it.
-            3. Show the final plan to the owner (use ExitPlanMode if available, else ask) and WAIT for approval before changing any file. If the owner redirects, re-plan.
-            4. Implement. Run tests.
-            5. Code review: 3 subagents in parallel (default model), focused on (a) correctness and edge cases, (b) project rules and docs, (c) security and data safety.
-            6. Verdict: one subagent with model "opus" weighs the findings and decides what must be fixed.
-            7. Fix and re-test. At most 2 fix rounds.
+            1. Plan: write the plan yourself from the requirements and docs; 2 subagents (default fast model) critique it in parallel; revise it.
+            2. Show the final plan to the owner (use ExitPlanMode if available, else ask) and WAIT for approval before changing any file. If the owner redirects, re-plan.
+            3. Implement. Run tests.
+            4. Code review: 2 subagents in parallel (default fast model), focused on (a) correctness and edge cases, (b) project rules, docs, security and data safety.
+            5. Verdict: one subagent with model "opus" (pro) weighs the findings and decides what must be fixed. This is the only pro call.
+            6. Fix and re-test. At most 1 fix round.
             """
         }
     }

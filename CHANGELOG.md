@@ -19,9 +19,16 @@ Released headings are never rewritten.
 - New UI theme (drafts in the project's `design/ui/`): light mode uses **Daylight Native**
   (clean light macOS panes, amber accent); dark mode uses **Midnight Glass** (navy gradient,
   translucent sidebar / info panel, frosted composer and question card).
+- Effort levels toned down: Quick uses low thinking; Standard replaces the pro reviewer with
+  one fast reviewer (medium thinking, only when files changed); Thorough plans with the main
+  model, uses 2 fast plan critics and 2 fast code reviewers, keeps exactly one pro call (the
+  final verdict) and 1 fix round.
 - The Dock icon no longer bounces. While Backroom is in the background a quiet badge
   shows instead: **!** waits for your approval, **✓** a task finished.
 ### Fixed
+- Moving the window to another display keeps the chat pinned to the newest message.
+- Dark mode matches the Midnight Glass design: the window background is navy, so the
+  sidebar, toolbar and info panel blend in with the gradient instead of system grey.
 - The message box no longer gets stuck one line tall and clips wrapped text: its height is
   re-measured when the width changes (window resize, inspector) and for a trailing newline.
 
