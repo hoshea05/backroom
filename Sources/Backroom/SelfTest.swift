@@ -10,6 +10,17 @@ enum SelfTest {
 
     static func run(dir: String) {
         let env = ProcessInfo.processInfo.environment
+        if let file = env["BACKROOM_SELFTEST_COPY"] {
+            let info = ClaudeImport.conversations().flatMap(\.sessions).first { $0.file == file }
+            print("COPY:", info.map { ClaudeImport.copyForResume($0) } ?? false)
+            exit(0)
+        }
+        if env["BACKROOM_SELFTEST_CLAUDE"] != nil {
+            let groups = ClaudeImport.conversations()
+            for g in groups { print("GROUP:", g.name, g.sessions.count, g.cwd) }
+            print("TOTAL:", groups.reduce(0) { $0 + $1.sessions.count })
+            exit(0)
+        }
         if env["BACKROOM_SELFTEST_LIST"] != nil {
             let list = SessionIndex.list(projectPath: dir)
             for s in list { print("SESSION:", s.id.prefix(8), s.date, s.title) }

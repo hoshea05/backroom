@@ -8,6 +8,7 @@ Backroom.app (SwiftUI)
        --permission-prompt-tool stdio   (approvals come back to the app)
        --append-system-prompt <slow-cook protocol>   (when a level is on)
        --settings <provider json>       (base URL, models, key helper of the active provider)
+       --model <main model>             (a resumed conversation would keep its old model)
        --resume <session id>            (continue a saved conversation)
 ```
 
@@ -20,6 +21,10 @@ Backroom.app (SwiftUI)
   login Keychain via `/usr/bin/security`, read by Claude Code's `apiKeyHelper`.
 - `SessionIndex.swift`: lists past conversations from Claude Code's transcripts
   (`~/.claude-ds/projects/<slug>/*.jsonl`), custom titles, replay, move to Trash.
+- `ClaudeImport.swift`: links ~/.claude config and memory; lists Claude Code conversations
+  (blocked folders hidden); `copyForResume` keeps only user/assistant/system/summary lines,
+  re-joins `parentUuid` links over dropped lines, and replaces block types the DeepSeek
+  endpoint rejects (e.g. `tool_reference`) with a text note.
 - `SettingsView.swift`: General and Providers tabs.
 - `SelfTest.swift`: headless pipeline check used during development
   (`BACKROOM_SELFTEST_DIR=<empty dir> .build/debug/Backroom`).

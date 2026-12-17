@@ -7,6 +7,8 @@ struct SessionInfo: Identifiable, Hashable {
     var title: String
     let date: Date
     let file: String
+    var size: Int = 0
+    var cwd: String? = nil
 }
 
 enum SessionIndex {

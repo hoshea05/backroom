@@ -16,6 +16,11 @@ Anthropic-compatible endpoint, so Backroom reuses it instead of reinventing it.
 - **Providers** (Settings → Providers): DeepSeek, local Ollama, or any Anthropic-compatible
   endpoint. Edit base URL, models (main / pro / fast), API key (stored in the Keychain) and
   prices; switch the active one from the toolbar.
+- **Import from Claude Code** (Settings → General, and the sidebar's "From Claude Code"):
+  links your global `CLAUDE.md`, subagents, skills and memory into `~/.claude-ds`, and lists
+  past Claude Code conversations by folder. Open one read-only, or **Continue** it on the
+  active provider: Backroom copies only the conversation (no attachments, account ids or
+  request logs) and never changes the original.
 - Streaming chat with tool calls (commands, edited files) and their output.
 - **Approval bar** for every action Claude Code would ask about: Allow / Deny /
   Allow all edits this task.

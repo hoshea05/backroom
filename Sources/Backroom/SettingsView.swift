@@ -14,6 +14,7 @@ struct SettingsView: View {
 
 struct GeneralSettings: View {
     @EnvironmentObject var store: AppStore
+    @State private var importReport = ""
 
     var body: some View {
         Form {
@@ -25,6 +26,13 @@ struct GeneralSettings: View {
             }
             LabeledContent("Config folder", value: Paths.configDir.replacingOccurrences(of: Paths.home, with: "~"))
             LabeledContent("Blocked folders", value: "\(Paths.blockedRoots().count) in blocked-paths.txt")
+            Section("Claude Code") {
+                Button("Import from Claude Code") { importReport = ClaudeImport.importConfig().joined(separator: "\n") }
+                    .help("Links ~/.claude instructions, subagents, skills and memory. ~/.claude is not changed.")
+                if !importReport.isEmpty {
+                    Text(importReport).font(.caption).foregroundStyle(.secondary)
+                }
+            }
             HStack {
                 Button("Open config folder") { NSWorkspace.shared.open(URL(fileURLWithPath: Paths.configDir)) }
                 Button("Edit blocked folders") {

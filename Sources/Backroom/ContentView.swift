@@ -6,6 +6,7 @@ struct ContentView: View {
     @State private var renaming: RenameTarget?
     @State private var renameText = ""
     @State private var confirmDelete: (SessionInfo, UUID)?
+    @State private var showClaude = false
 
     enum RenameTarget: Identifiable {
         case project(UUID)
@@ -22,7 +23,11 @@ struct ContentView: View {
         NavigationSplitView {
             sidebar
         } detail: {
-            if let sel = store.selection, let project = store.project(sel.projectID),
+            if let sel = store.selection, case .claude(let file) = sel,
+               let info = store.claudeInfo(file), let session = store.session(for: sel) {
+                ImportedView(session: session, info: info) { alert = store.continueClaude(info) }
+                    .id(sel)
+            } else if let sel = store.selection, let pid = sel.projectID, let project = store.project(pid),
                let session = store.session(for: sel) {
                 ChatView(session: session, project: project)
                     .id(sel)
@@ -101,8 +106,36 @@ struct ContentView: View {
                         }
                 }
             }
+            Section {
+                DisclosureGroup(isExpanded: $showClaude) {
+                    if store.claudeGroups.isEmpty {
+                        Text("No conversations found").foregroundStyle(.secondary)
+                    }
+                    ForEach(store.claudeGroups) { g in
+                        DisclosureGroup(isExpanded: Binding(
+                            get: { store.claudeExpanded.contains(g.cwd) },
+                            set: { if $0 { store.claudeExpanded.insert(g.cwd) } else { store.claudeExpanded.remove(g.cwd) } })
+                        ) {
+                            ForEach(g.sessions) { s in
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(s.title).lineLimit(1)
+                                    Text("\(s.date.formatted(.relative(presentation: .named))) · \(ByteCountFormatter.string(fromByteCount: Int64(s.size), countStyle: .file))")
+                                        .font(.caption2).foregroundStyle(.secondary)
+                                }
+                                .tag(Selection.claude(file: s.file))
+                            }
+                        } label: {
+                            Label("\(g.name) (\(g.sessions.count))", systemImage: "clock.arrow.circlepath")
+                                .help(g.cwd)
+                        }
+                    }
+                } label: {
+                    Label("From Claude Code", systemImage: "square.and.arrow.down")
+                }
+                .onChange(of: showClaude) { if showClaude { store.loadClaudeConversations() } }
+            }
         }
-        .navigationSplitViewColumnWidth(min: 200, ideal: 240)
+        .navigationSplitViewColumnWidth(min: 200, ideal: 250)
         .safeAreaInset(edge: .bottom) {
             Button {
                 alert = store.addProject()
@@ -308,5 +341,40 @@ struct ApprovalView: View {
         }
         .padding(12)
         .background(Color.orange.opacity(0.08))
+    }
+}
+
+/// A Claude Code conversation shown read-only, with a button to continue it on the active provider.
+struct ImportedView: View {
+    @EnvironmentObject var store: AppStore
+    @ObservedObject var session: ClaudeSession
+    let info: SessionInfo
+    let onContinue: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    ForEach(session.items) { ItemView(item: $0) }
+                }
+                .padding(16)
+            }
+            Divider()
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("From Claude Code · read-only").bold()
+                    Text(info.size > 3_000_000
+                         ? "Long conversation (\(ByteCountFormatter.string(fromByteCount: Int64(info.size), countStyle: .file))). Continuing resends its history; a New Task is cheaper."
+                         : "Continuing copies it into Backroom; the original stays untouched.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Continue with \(store.activeProvider.name)", action: onContinue)
+                    .buttonStyle(.borderedProminent)
+            }
+            .padding(12)
+        }
+        .navigationTitle(info.title)
+        .navigationSubtitle((info.cwd ?? "").replacingOccurrences(of: Paths.home, with: "~"))
     }
 }

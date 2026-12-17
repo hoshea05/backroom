@@ -35,10 +35,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 enum Selection: Hashable {
     case newTask(project: UUID, token: UUID)
     case session(project: UUID, id: String)
+    /// A conversation from Claude Code (~/.claude), shown read-only until continued.
+    case claude(file: String)
 
-    var projectID: UUID {
+    var projectID: UUID? {
         switch self {
         case .newTask(let p, _), .session(let p, _): return p
+        case .claude: return nil
         }
     }
 }
@@ -50,6 +53,8 @@ final class AppStore: ObservableObject {
     @Published var sessionLists: [UUID: [SessionInfo]] = [:]
     @Published var selection: Selection?
     @Published var expanded: Set<UUID> = []
+    @Published var claudeGroups: [ClaudeImport.Group] = []
+    @Published var claudeExpanded: Set<String> = []
     @AppStorage("slowLevel") var slowLevelRaw = SlowLevel.medium.rawValue
     @AppStorage("thinking") var thinkingRaw = Thinking.high.rawValue
     @AppStorage("activeProvider") var activeProviderRaw = ""
@@ -69,7 +74,10 @@ final class AppStore: ObservableObject {
     }
 
     init() {
-        for p in projects { sessionLists[p.id] = SessionIndex.list(projectPath: p.path) }
+        for p in projects {
+            ClaudeImport.linkMemory(projectPath: p.path)
+            sessionLists[p.id] = SessionIndex.list(projectPath: p.path)
+        }
         if let first = projects.first {
             expanded.insert(first.id)
             selection = .newTask(project: first.id, token: UUID())
@@ -82,9 +90,17 @@ final class AppStore: ObservableObject {
 
     func session(for sel: Selection) -> ClaudeSession? {
         if let s = sessions[sel] { return s }
-        guard let project = project(sel.projectID) else { return nil }
+        if case .claude(let file) = sel {
+            guard let info = claudeInfo(file), let cwd = info.cwd else { return nil }
+            let s = ClaudeSession(project: Project(name: URL(fileURLWithPath: cwd).lastPathComponent, path: cwd), resume: info)
+            sessions[sel] = s
+            return s
+        }
+        guard let pid = sel.projectID, let project = project(pid) else { return nil }
         let s: ClaudeSession
         switch sel {
+        case .claude:
+            return nil
         case .newTask:
             s = ClaudeSession(project: project)
         case .session(_, let id):
@@ -103,6 +119,36 @@ final class AppStore: ObservableObject {
         s.onTurnEnd = { [weak self] in self?.refresh(project.id) }
         sessions[sel] = s
         return s
+    }
+
+    func claudeInfo(_ file: String) -> SessionInfo? {
+        for g in claudeGroups { if let s = g.sessions.first(where: { $0.file == file }) { return s } }
+        return nil
+    }
+
+    func loadClaudeConversations() {
+        claudeGroups = ClaudeImport.conversations()
+    }
+
+    /// Copy a Claude Code conversation into Backroom and open it for continuing.
+    func continueClaude(_ info: SessionInfo) -> String? {
+        guard let cwd = info.cwd else { return "Unknown folder." }
+        if Paths.isBlocked(cwd) { return "That folder is blocked." }
+        guard ClaudeImport.copyForResume(info) else { return "Could not copy the conversation." }
+        var project = projects.first { $0.path == cwd }
+        if project == nil {
+            let p = Project(name: cwd == Paths.home ? "Home" : URL(fileURLWithPath: cwd).lastPathComponent, path: cwd)
+            projects.append(p)
+            ProjectStore.save(projects)
+            ClaudeImport.linkMemory(projectPath: cwd)
+            project = p
+        }
+        guard let project else { return nil }
+        sessions[.claude(file: info.file)] = nil
+        refresh(project.id)
+        expanded.insert(project.id)
+        selection = .session(project: project.id, id: info.id)
+        return nil
     }
 
     func newTask(in projectID: UUID) {
@@ -143,6 +189,7 @@ final class AppStore: ObservableObject {
         let p = Project(name: url.lastPathComponent, path: url.path)
         projects.append(p)
         ProjectStore.save(projects)
+        ClaudeImport.linkMemory(projectPath: p.path)
         sessionLists[p.id] = SessionIndex.list(projectPath: p.path)
         newTask(in: p.id)
         return nil

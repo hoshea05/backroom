@@ -85,6 +85,8 @@ final class ClaudeSession: ObservableObject {
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
                     "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", "default"]
         args += ["--settings", provider.settingsJSON()]
+        // A resumed conversation keeps its old model name otherwise.
+        if !provider.mainModel.isEmpty { args += ["--model", provider.mainModel] }
         if let text = level.protocolText { args += ["--append-system-prompt", text] }
         if let resume { args += ["--resume", resume] }
 
