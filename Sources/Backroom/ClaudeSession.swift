@@ -257,6 +257,14 @@ final class ClaudeSession: ObservableObject {
     /// Older Backroom builds added a hidden "<backroom-hint>" block; it is filtered when shown.
     static let hintPrefix = "<backroom-hint>"
 
+    /// A quiet badge on the Dock icon while the app is in the background (no bouncing).
+    /// "!" waits for your approval, "✓" means a task finished. Cleared when you come back.
+    static func markDock(_ label: String) {
+        guard let app = NSApp, !app.isActive else { return }
+        if app.dockTile.badgeLabel == "!" && label == "✓" { return }
+        app.dockTile.badgeLabel = label
+    }
+
     func interrupt() {
         write(["type": "control_request", "request_id": UUID().uuidString,
                "request": ["subtype": "interrupt"]])
@@ -404,13 +412,13 @@ final class ClaudeSession: ObservableObject {
                     } else {
                         request.reason = v.reason
                         self.pending.append(request)
-                        NSApp?.requestUserAttention(.criticalRequest)
+                        Self.markDock("!")
                     }
                 }
                 return
             }
             pending.append(request)
-            NSApp?.requestUserAttention(.criticalRequest)
+            Self.markDock("!")
         case "result":
             busy = false
             compacting = false
@@ -421,10 +429,7 @@ final class ClaudeSession: ObservableObject {
                 let w = mu.values.compactMap { $0["contextWindow"] as? Int }.max() ?? 0
                 if w > 0 { contextWindow = w }
             }
-            if let app = NSApp, !app.isActive {
-                app.requestUserAttention(.informationalRequest)
-                app.dockTile.badgeLabel = "✓"
-            }
+            Self.markDock("✓")
             if (o["is_error"] as? Bool) == true {
                 items.append(.note(text: "Error: " + ((o["result"] as? String) ?? "unknown")))
             }

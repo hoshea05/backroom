@@ -5,6 +5,9 @@ Changes collect under **Unreleased** and ship together. A release bumps the vers
 Released headings are never rewritten.
 
 ## [Unreleased]
+### Changed
+- The Dock icon no longer bounces. While Backroom is in the background a quiet badge
+  shows instead: **!** waits for your approval, **✓** a task finished.
 
 ## [0.2.0] - 2026-12-17
 ### Changed
