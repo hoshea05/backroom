@@ -153,14 +153,8 @@ struct WindowTheme: NSViewRepresentable {
             guard let window else { return }
             if theme.dark {
                 window.backgroundColor = NSColor(srgbRed: 13.0 / 255.0, green: 20.0 / 255.0, blue: 40.0 / 255.0, alpha: 1)
-                window.titlebarAppearsTransparent = true
-                // A two-line native title/subtitle overlaps inside the transparent titlebar,
-                // so the chat view draws its own header row in dark mode.
-                window.titleVisibility = .hidden
             } else {
                 window.backgroundColor = .white
-                window.titlebarAppearsTransparent = false
-                window.titleVisibility = .visible
             }
         }
     }

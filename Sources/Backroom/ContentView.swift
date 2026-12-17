@@ -185,23 +185,14 @@ struct ChatView: View {
     @State private var attachments: [Attachment] = []
     @State private var focusToken = UUID()
     @State private var slashIndex = 0
+    @State private var metrics = ScrollMetricsBox()
+    @State private var showJumpToBottom = false
     @AppStorage("showInspector") private var showInspector = true
 
     private var theme: AppTheme { .of(colorScheme) }
 
     var body: some View {
         VStack(spacing: 0) {
-            if theme.dark {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(project.name).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.text)
-                        .lineLimit(1).truncationMode(.tail)
-                    Text(project.path.replacingOccurrences(of: Paths.home, with: "~"))
-                        .font(.caption).foregroundStyle(theme.secondary)
-                        .lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 2)
-            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
@@ -232,8 +223,49 @@ struct ChatView: View {
                         Color.clear.frame(height: 1).id("bottom")
                     }
                     .padding(16)
+                    .background(GeometryReader { g in
+                        Color.clear.preference(key: ChatMetricsKey.self,
+                                               value: ChatMetrics(topY: g.frame(in: .named("chat")).minY,
+                                                                  height: g.size.height))
+                    })
                 }
+                .coordinateSpace(name: "chat")
                 .defaultScrollAnchor(.bottom)
+                .background(GeometryReader { geo in
+                    Color.clear
+                        .onAppear { metrics.viewport = geo.size.height }
+                        .onChange(of: geo.size) { _, s in
+                            metrics.viewport = s.height
+                            updateJumpToBottom()
+                        }
+                })
+                .onPreferenceChange(ChatMetricsKey.self) { m in
+                    metrics.topY = m.topY
+                    metrics.height = m.height
+                    updateJumpToBottom()
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if showJumpToBottom {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                proxy.scrollTo("bottom", anchor: .bottom)
+                            }
+                        } label: {
+                            Image(systemName: "arrow.down")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(theme.accent)
+                                .frame(width: 32, height: 32)
+                                .background(Circle().fill(theme.dark ? Color(hex: 0x1B2542) : Color.white))
+                                .overlay(Circle().stroke(theme.dark ? Color.white.opacity(0.22) : Color.black.opacity(0.12)))
+                                .shadow(color: .black.opacity(theme.dark ? 0.35 : 0.18), radius: 8, y: 3)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Jump to the newest message")
+                        .padding(.trailing, 18)
+                        .padding(.bottom, 10)
+                        .transition(.opacity)
+                    }
+                }
                 // Follow the reply while it streams (text grows in place, so count alone misses it).
                 .onReceive(session.$items) { _ in
                     if session.busy { DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) } }
@@ -277,7 +309,7 @@ struct ChatView: View {
             NSApp.dockTile.badgeLabel = nil
         }
         .navigationTitle(project.name)
-        .navigationSubtitle(theme.dark ? "" : project.path.replacingOccurrences(of: Paths.home, with: "~"))
+        .navigationSubtitle(project.path.replacingOccurrences(of: Paths.home, with: "~"))
         .toolbar {
             ToolbarItemGroup {
                 Picker("Effort", selection: Binding(get: { store.effort }, set: { store.effort = $0 })) {
@@ -305,10 +337,17 @@ struct ChatView: View {
                 .help("Show or hide the info panel")
             }
         }
-        .toolbarBackground(theme.dark ? .hidden : .automatic, for: .windowToolbar)
     }
 
     private var suggestions: [String] { SlashCommands.suggestions(for: draft) }
+
+    /// Show the jump-to-bottom arrow once the newest message is well below the viewport.
+    private func updateJumpToBottom() {
+        let should = metrics.distanceFromBottom > 260
+        if should != showJumpToBottom {
+            withAnimation(.easeOut(duration: 0.15)) { showJumpToBottom = should }
+        }
+    }
 
     /// Re-pin the chat to the newest message after the window moves to another display
     /// (a second pass while macOS finishes re-laying out the scroll view).
@@ -731,26 +770,13 @@ struct QuestionView: View {
 /// A Claude Code conversation shown read-only, with a button to continue it on the active provider.
 struct ImportedView: View {
     @EnvironmentObject var store: AppStore
-    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var session: ClaudeSession
     let info: SessionInfo
     let project: Project
     let onContinue: () -> Void
 
-    private var theme: AppTheme { .of(colorScheme) }
-
     var body: some View {
         VStack(spacing: 0) {
-            if theme.dark {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(info.title).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.text)
-                        .lineLimit(1).truncationMode(.tail)
-                    Text(project.name).font(.caption).foregroundStyle(theme.secondary)
-                        .lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 2)
-            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if session.loading { LoadingConversation() }
@@ -775,7 +801,7 @@ struct ImportedView: View {
             .padding(12)
         }
         .navigationTitle(info.title)
-        .navigationSubtitle(theme.dark ? "" : project.name)
+        .navigationSubtitle(project.name)
     }
 }
 
@@ -900,6 +926,24 @@ struct ModeChip: View {
         session.setMode(m)
         open = false
     }
+}
+
+/// Chat content position/size relative to the scroll viewport, for the jump-to-bottom arrow.
+/// Measured on the (non-lazy) content container so it keeps reporting even when scrolled far up.
+private struct ChatMetrics: Equatable {
+    var topY: CGFloat = 0
+    var height: CGFloat = 0
+}
+private struct ChatMetricsKey: PreferenceKey {
+    static var defaultValue = ChatMetrics()
+    static func reduce(value: inout ChatMetrics, nextValue: () -> ChatMetrics) { value = nextValue() }
+}
+/// Reference box so per-scroll measurements do not invalidate the whole view.
+private final class ScrollMetricsBox {
+    var topY: CGFloat = 0
+    var height: CGFloat = 0
+    var viewport: CGFloat = 0
+    var distanceFromBottom: CGFloat { topY + height - viewport }
 }
 
 /// Opens image data in the default viewer.

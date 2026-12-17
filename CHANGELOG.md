@@ -15,6 +15,8 @@ Released headings are never rewritten.
   Skip) instead of an Allow / Deny bar, in every mode including Bypass.
 - Shift/Option+Return continues Markdown lists: `1.` → `2.`, `-` → `-`, `- [ ]` → `- [ ]`;
   pressing it on an empty item clears the marker.
+- Jump-to-bottom arrow: when you scroll far up in a long conversation, a small ↓ button
+  (bottom-right) takes you back to the newest message.
 ### Changed
 - New UI theme (drafts in the project's `design/ui/`): light mode uses **Daylight Native**
   (clean light macOS panes, amber accent); dark mode uses **Midnight Glass** (navy gradient,
