@@ -5,6 +5,8 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+
+## [0.2.1] - 2026-12-17
 ### Added
 - Rate badge in the toolbar: DeepSeek **Peak** or **Off-peak · ½ price**, and until when (your
   Mac's time). Hours from DeepSeek's pricing page: peak is Mon–Fri 01–04 and 06–10 UTC.

@@ -2,7 +2,7 @@
 # Build Backroom.app (release) into dist/. Optional: --install copies it to /Applications.
 set -euo pipefail
 cd "${0:A:h}/.."
-VERSION="${VERSION:-0.2.0}"
+VERSION="${VERSION:-0.2.1}"
 swift build -c release
 APP=dist/Backroom.app
 rm -rf "$APP"
