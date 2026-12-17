@@ -191,6 +191,17 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if theme.dark {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(project.name).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.text)
+                        .lineLimit(1).truncationMode(.tail)
+                    Text(project.path.replacingOccurrences(of: Paths.home, with: "~"))
+                        .font(.caption).foregroundStyle(theme.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 2)
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
@@ -266,7 +277,7 @@ struct ChatView: View {
             NSApp.dockTile.badgeLabel = nil
         }
         .navigationTitle(project.name)
-        .navigationSubtitle(project.path.replacingOccurrences(of: Paths.home, with: "~"))
+        .navigationSubtitle(theme.dark ? "" : project.path.replacingOccurrences(of: Paths.home, with: "~"))
         .toolbar {
             ToolbarItemGroup {
                 Picker("Effort", selection: Binding(get: { store.effort }, set: { store.effort = $0 })) {
@@ -720,13 +731,26 @@ struct QuestionView: View {
 /// A Claude Code conversation shown read-only, with a button to continue it on the active provider.
 struct ImportedView: View {
     @EnvironmentObject var store: AppStore
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var session: ClaudeSession
     let info: SessionInfo
     let project: Project
     let onContinue: () -> Void
 
+    private var theme: AppTheme { .of(colorScheme) }
+
     var body: some View {
         VStack(spacing: 0) {
+            if theme.dark {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(info.title).font(.system(size: 14, weight: .bold)).foregroundStyle(theme.text)
+                        .lineLimit(1).truncationMode(.tail)
+                    Text(project.name).font(.caption).foregroundStyle(theme.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 2)
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if session.loading { LoadingConversation() }
@@ -751,7 +775,7 @@ struct ImportedView: View {
             .padding(12)
         }
         .navigationTitle(info.title)
-        .navigationSubtitle(project.name)
+        .navigationSubtitle(theme.dark ? "" : project.name)
     }
 }
 
