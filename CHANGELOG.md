@@ -5,6 +5,9 @@ Changes collect under **Unreleased** and ship together. A release bumps the vers
 Released headings are never rewritten.
 
 ## [Unreleased]
+### Added
+- App icon: warm arch doorway with an amber slit of light on cream
+  (`assets/AppIcon.svg`; `scripts/make-icon.sh` rebuilds `assets/AppIcon.icns`).
 ### Changed
 - The Dock icon no longer bounces. While Backroom is in the background a quiet badge
   shows instead: **!** waits for your approval, **✓** a task finished.

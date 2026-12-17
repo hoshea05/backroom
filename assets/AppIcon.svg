@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+  <clipPath id="c"><rect x="76" y="76" width="872" height="872" rx="200"/></clipPath>
+  <filter id="sh" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="16" stdDeviation="18" flood-color="#000" flood-opacity="0.22"/></filter>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F7F2E7"/><stop offset="1" stop-color="#E9E0CB"/></linearGradient>
+  <linearGradient id="slit" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F7B451"/><stop offset="1" stop-color="#E8852A"/></linearGradient>
+  <filter id="glow" x="-150%" y="-40%" width="400%" height="180%"><feGaussianBlur stdDeviation="30"/></filter>
+</defs>
+<rect x="76" y="76" width="872" height="872" rx="200" fill="url(#bg)" filter="url(#sh)"/>
+<g clip-path="url(#c)">
+  <rect x="460" y="330" width="104" height="464" rx="52" fill="#F5A63C" opacity="0.5" filter="url(#glow)"/>
+  <path d="M372,800 V468 A140,140 0 0 1 652,468 V800" fill="none" stroke="#1C2230" stroke-width="36" stroke-linecap="round"/>
+  <path d="M486,800 V476 A26,26 0 0 1 538,476 V800 Z" fill="url(#slit)"/>
+  <circle cx="612" cy="552" r="15" fill="#1C2230"/>
+  <path d="M284,800 H740" stroke="#1C2230" stroke-width="36" stroke-linecap="round"/>
+</g>
+</svg>
