@@ -61,6 +61,14 @@ function makeSession(ctx, opts = {}) {
   return s;
 }
 
+function systemPrompt(args) {
+  const inline = args.indexOf('--append-system-prompt');
+  if (inline >= 0) return args[inline + 1];
+  const file = args.indexOf('--append-system-prompt-file');
+  if (file >= 0) return fs.readFileSync(args[file + 1], 'utf8');
+  return '';
+}
+
 async function waitFor(cond, timeout = 8000, label = 'condition') {
   const start = Date.now();
   while (Date.now() - start < timeout) {
@@ -244,8 +252,7 @@ test('images and file attachments are sent by path / inline', async (t) => {
     const settingsIdx = recorded.args.indexOf('--settings');
     const settings = JSON.parse(recorded.args[settingsIdx + 1]);
     assert.equal(settings.env.ANTHROPIC_MODEL, 'deepseek-flash[1m]');
-    const sysIdx = recorded.args.indexOf('--append-system-prompt');
-    assert.ok(recorded.args[sysIdx + 1].includes('WORKING STYLE'));
+    assert.ok(systemPrompt(recorded.args).includes('WORKING STYLE'));
     s.stop();
   } finally {
     delete process.env.FAKE_ARGS_FILE;
@@ -300,8 +307,7 @@ test('ensure restarts the process with --resume on effort change; bypassed folde
     const rIdx = second.args.indexOf('--resume');
     assert.ok(rIdx > 0);
     assert.equal(second.args[rIdx + 1], s.sessionID);
-    const sysIdx = second.args.indexOf('--append-system-prompt');
-    assert.ok(second.args[sysIdx + 1].includes('Mode THOROUGH'));
+    assert.ok(systemPrompt(second.args).includes('Mode THOROUGH'));
     s.stop();
   } finally {
     delete process.env.FAKE_ARGS_FILE;
