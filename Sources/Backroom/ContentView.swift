@@ -95,32 +95,32 @@ struct ContentView: View {
         let isGeneral = p.id == AppStore.general.id
         DisclosureGroup(isExpanded: Binding(
             get: { store.expanded.contains(p.id) },
-            set: { if $0 { store.expanded.insert(p.id); store.refresh(p.id) } else { store.expanded.remove(p.id) } })
-        ) {
-            if !isGeneral {
-                Button {
-                    store.newTask(in: p.id)
-                } label: {
-                    Label("New Task", systemImage: "plus.bubble").foregroundStyle(Color.accentColor)
+            set: { open in
+                // Load the list before the rows appear, and skip the row animation: changing the
+                // rows while they slide in drew old and new rows on top of each other.
+                if open { store.refresh(p.id) }
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) {
+                    if open { store.expanded.insert(p.id) } else { store.expanded.remove(p.id) }
                 }
-                .buttonStyle(.plain)
-            }
+            })
+        ) {
             if case .newTask(let pid, let token) = store.selection, pid == p.id {
-                Label("New task", systemImage: "bubble.left")
+                Label("New session", systemImage: "bubble.left")
                     .tag(Selection.newTask(project: pid, token: token))
             }
             ForEach(store.conversations(in: p.id)) { s in
                 sessionRow(s, in: p)
             }
         } label: {
-            Label(p.name, systemImage: isGeneral ? "tray" : "folder")
+            ProjectHeader(project: p, isGeneral: isGeneral) { store.newTask(in: p.id) }
                 .help(p.path)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .modifier(ProjectDrag(enabled: !isGeneral, id: AppStore.dragID(project: p.id)))
                 .dropDestination(for: String.self) { items, _ in store.drop(items, onto: p.id) }
                 .contextMenu {
-                    Button("New Task") { store.newTask(in: p.id) }
+                    Button("New Session") { store.newTask(in: p.id) }
                     Button("Summarize All Titles") { store.summarizeAll(in: p.id) }
                         .help("Give every conversation without a name of its own a short title")
                     if !isGeneral {
@@ -187,7 +187,7 @@ struct ChatView: View {
                         if session.loading {
                             LoadingConversation()
                         } else if session.items.isEmpty {
-                            Text(project.id == AppStore.general.id ? "New session (General). Runs on \(store.activeProvider.name) in your home folder; move it to a project anytime." : "New task in \(project.name). Runs on \(store.activeProvider.name); nothing goes to Claude.")
+                            Text(project.id == AppStore.general.id ? "New session (General). Runs on \(store.activeProvider.name) in your home folder; move it to a project anytime." : "New session in \(project.name). Runs on \(store.activeProvider.name); nothing goes to Claude.")
                                 .foregroundStyle(.secondary)
                                 .padding(.top, 40)
                                 .frame(maxWidth: .infinity)
@@ -263,7 +263,7 @@ struct ChatView: View {
                 Button {
                     store.newTask(in: project.id)
                 } label: {
-                    Label("New Task", systemImage: "square.and.pencil")
+                    Label("New Session", systemImage: "square.and.pencil")
                 }
                 .help("Start a fresh conversation in this project")
                 Button {
@@ -586,6 +586,34 @@ struct ImportedView: View {
         }
         .navigationTitle(info.title)
         .navigationSubtitle(project.name)
+    }
+}
+
+/// Project row: name on the left, a + on hover (like the Claude app) for a new session in it.
+struct ProjectHeader: View {
+    let project: Project
+    let isGeneral: Bool
+    let onNew: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Label(project.name, systemImage: isGeneral ? "tray" : "folder")
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button(action: onNew) {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .opacity(hover ? 1 : 0)
+            .help("New session in \(project.name)")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onHover { hover = $0 }
     }
 }
 

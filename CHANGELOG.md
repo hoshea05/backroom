@@ -7,10 +7,13 @@ Released headings are never rewritten.
 ## [Unreleased]
 ### Changed
 - Permission mode menu: number keys removed (they did not work); click to pick.
+- New session in a project: hover the project name and click **+** (like the Claude app).
+  The extra "New Task" row inside each project is gone, so a new session shows once.
 ### Fixed
 - Opening a long conversation no longer freezes the window: it loads in the background
   with a "Loading conversation…" indicator, then jumps to the newest message. Sending is
   held until it has loaded.
+- Expanding or collapsing a project no longer draws old and new rows on top of each other.
 
 ## [0.1.0] - 2026-12-17
 First version: Claude Code on DeepSeek (or Ollama / any Anthropic-compatible endpoint) in a
