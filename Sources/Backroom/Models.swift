@@ -186,6 +186,47 @@ struct PermissionRequest: Identifiable {
     var reason: String = ""      // why Auto mode asked
 }
 
+// MARK: - AskUserQuestion
+
+/// One multiple-choice question from Claude Code's AskUserQuestion tool.
+struct AskQuestion: Identifiable {
+    struct Option: Identifiable {
+        let id: Int                   // position within the question (labels are unique upstream)
+        let label: String
+        let detail: String
+    }
+    let id: Int                       // position in the request (question texts are unique upstream)
+    let text: String
+    let header: String
+    let multiSelect: Bool
+    let options: [Option]
+}
+
+enum AskUserQuestion {
+    /// Reads the tool input `{ "questions": [ { "question", "header", "multiSelect", "options": [...] } ] }`.
+    static func parse(_ input: Any) -> [AskQuestion] {
+        guard let dict = input as? [String: Any],
+              let list = dict["questions"] as? [[String: Any]] else { return [] }
+        return list.enumerated().compactMap { (i, q) -> AskQuestion? in
+            guard let text = q["question"] as? String else { return nil }
+            let opts = (q["options"] as? [[String: Any]] ?? []).enumerated().compactMap { (j, o) -> AskQuestion.Option? in
+                guard let label = o["label"] as? String else { return nil }
+                return AskQuestion.Option(id: j, label: label, detail: (o["description"] as? String) ?? "")
+            }
+            return AskQuestion(id: i, text: text, header: (q["header"] as? String) ?? "",
+                               multiSelect: (q["multiSelect"] as? Bool) ?? false, options: opts)
+        }
+    }
+
+    /// The `updatedInput` the tool expects back: the original input plus
+    /// `answers` (question text -> chosen label(s), comma-separated for multi-select).
+    static func updatedInput(_ input: Any, answers: [String: String]) -> [String: Any] {
+        var d = (input as? [String: Any]) ?? [:]
+        d["answers"] = answers
+        return d
+    }
+}
+
 // MARK: - Cost
 
 enum Pricing {

@@ -3,10 +3,13 @@ import SwiftUI
 /// Right-hand info panel, like Claude's: where it runs, balance, session usage, context, outputs.
 struct InspectorView: View {
     @EnvironmentObject var store: AppStore
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var session: ClaudeSession
     let project: Project
-    @State private var balance: String?
+    @State private var balance: BalanceInfo?
     @State private var loadingBalance = false
+
+    private var theme: AppTheme { .of(colorScheme) }
 
     var body: some View {
         let provider = store.activeProvider
@@ -26,9 +29,28 @@ struct InspectorView: View {
                             Text("Balance").foregroundStyle(.secondary)
                             Spacer()
                             if loadingBalance { ProgressView().controlSize(.mini) }
-                            Text(balance ?? "–").monospacedDigit()
+                            Text(balance?.text ?? "–").monospacedDigit()
                             Button { Task { await refreshBalance() } } label: { Image(systemName: "arrow.clockwise") }
                                 .buttonStyle(.borderless).help("Refresh balance")
+                        }
+                        if let cny = balance?.cny {
+                            let eta = UsageLog.eta(balance: cny, sessionCost: session.costCNY,
+                                                   activeSeconds: session.activeSeconds,
+                                                   pace: UsageLog.dailyPace())
+                            HStack(alignment: .firstTextBaseline) {
+                                Text("ETA").foregroundStyle(.secondary)
+                                Spacer()
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    Text(eta?.text ?? "–").monospacedDigit()
+                                    if let detail = eta?.detail {
+                                        Text(detail).font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            .font(.callout)
+                            .help(eta == nil
+                                  ? "Shows after the first completed task (needs a little spend history)."
+                                  : "Estimated time until the balance runs out at your recent spend. Display only — no limit is enforced.")
                         }
                     }
                     Text("This session").font(.caption).foregroundStyle(.secondary).padding(.top, 4)
@@ -46,7 +68,7 @@ struct InspectorView: View {
                         Text(String(format: "%.0f%%", used / limit * 100)).foregroundStyle(.secondary)
                     }
                     ProgressView(value: min(used / limit, 1))
-                        .tint(used / limit > 0.7 ? .orange : .accentColor)
+                        .tint(used / limit > 0.7 ? .red : theme.accent)
                     Button {
                         session.compact(effort: store.effort, provider: provider)
                     } label: {
@@ -78,6 +100,7 @@ struct InspectorView: View {
             }
             .padding(14)
         }
+        .background(theme.inspectorBG)
         .task(id: provider.id) { await refreshBalance() }
         .onChange(of: session.busy) { if !session.busy { Task { await refreshBalance() } } }
     }

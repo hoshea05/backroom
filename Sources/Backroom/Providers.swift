@@ -136,8 +136,13 @@ enum KeyStore {
 }
 
 /// Account balance, for providers that offer it (DeepSeek: GET /user/balance).
+struct BalanceInfo {
+    let text: String       // what the info panel shows, e.g. "¥12.50"
+    let cny: Double?       // numeric CNY total (nil if there is no positive CNY balance)
+}
+
 enum Balance {
-    static func fetch(_ p: Provider) async -> String? {
+    static func fetch(_ p: Provider) async -> BalanceInfo? {
         guard p.baseURL.contains("api.deepseek.com"), p.needsKey,
               let key = KeyStore.read(p.keychainService),
               let url = URL(string: "https://api.deepseek.com/user/balance") else { return nil }
@@ -147,11 +152,14 @@ enum Balance {
         guard let (data, _) = try? await URLSession.shared.data(for: req),
               let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let infos = o["balance_infos"] as? [[String: Any]] else { return nil }
-        let parts = infos.compactMap { b -> String? in
+        var parts: [String] = []
+        var cny: Double?
+        for b in infos {
             guard let cur = b["currency"] as? String, let total = b["total_balance"] as? String,
-                  (Double(total) ?? 0) > 0 else { return nil }
-            return (cur == "CNY" ? "¥" : cur == "USD" ? "$" : cur + " ") + total
+                  let v = Double(total), v > 0 else { continue }
+            if cur == "CNY" { cny = (cny ?? 0) + v }
+            parts.append((cur == "CNY" ? "¥" : cur == "USD" ? "$" : cur + " ") + total)
         }
-        return parts.isEmpty ? "0" : parts.joined(separator: " · ")
+        return BalanceInfo(text: parts.isEmpty ? "0" : parts.joined(separator: " · "), cny: cny)
     }
 }

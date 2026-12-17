@@ -71,6 +71,44 @@ enum SelfTest {
             }
             exit(0)
         }
+        if env["BACKROOM_SELFTEST_ETA"] != nil {
+            let cases: [(String, Double, Double, Double, (perDay: Double, days: Int)?)] = [
+                ("today pace", 12.5, 0.4, 180, (2.0, 1)),
+                ("4-day avg", 12.5, 0.4, 180, (1.5, 4)),
+                ("session only", 12.5, 0.4, 180, nil),
+                ("no data", 12.5, 0, 0, nil),
+                ("small balance", 0.3, 0.4, 180, (2.0, 1)),
+            ]
+            for (name, bal, cost, active, pace) in cases {
+                let r = UsageLog.eta(balance: bal, sessionCost: cost, activeSeconds: active, pace: pace)
+                print("ETA \(name):", r?.text ?? "nil", "|", r?.detail ?? "")
+            }
+            exit(0)
+        }
+        if env["BACKROOM_SELFTEST_LISTCONT"] != nil {
+            let samples = [
+                "1. first", "  12) item", "9. last item", "- one", "* star", "  - nested",
+                "- [ ] task", "- [x] done", "1. ", "- ", "hello", "1. line\n2. second",
+            ]
+            for s in samples {
+                let sel = NSRange(location: (s as NSString).length, length: 0)
+                if let c = ListContinuation.nextLine(in: s, selection: sel) {
+                    print("LIST [\(s)] -> replace(\(c.replace.location),\(c.replace.length)) [\(c.insert.replacingOccurrences(of: "\n", with: "\\n"))]")
+                } else {
+                    print("LIST [\(s)] -> nil")
+                }
+            }
+            let sample: [String: Any] = ["questions": [
+                ["question": "Pick one?", "header": "Choice", "multiSelect": false,
+                 "options": [["label": "A", "description": "first"], ["label": "B", "description": "second"]]],
+                ["question": "Many?", "header": "Multi", "multiSelect": true,
+                 "options": [["label": "X"], ["label": "Y"]]],
+            ]]
+            let qs = AskUserQuestion.parse(sample)
+            print("ASK count=\(qs.count)", qs.map { "\($0.header):\($0.options.count):\($0.multiSelect)" }.joined(separator: " | "))
+            print("ASK updatedInput keys:", AskUserQuestion.updatedInput(sample, answers: [qs[0].text: "A"]).keys.sorted())
+            exit(0)
+        }
         let prompt = env["BACKROOM_SELFTEST_PROMPT"] ?? "Create hello.txt containing hi, then run `cat hello.txt`."
         let effort = Effort(rawValue: env["BACKROOM_SELFTEST_LEVEL"] ?? "quick") ?? .quick
         let session = ClaudeSession(project: Project(name: "selftest", path: dir))

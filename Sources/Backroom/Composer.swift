@@ -34,6 +34,7 @@ struct ComposerField: NSViewRepresentable {
     @Binding var text: String
     @Binding var height: CGFloat
     var focusToken: UUID
+    var textColor: NSColor = .labelColor
     var onSend: () -> Void
     var onAttach: (Attachment) -> Void
     var onEscape: () -> Void
@@ -47,8 +48,11 @@ struct ComposerField: NSViewRepresentable {
         let tv = ComposerTextView(frame: old.frame)
         tv.autoresizingMask = old.autoresizingMask
         tv.isVerticallyResizable = true
+        tv.isHorizontallyResizable = false
         tv.textContainer?.widthTracksTextView = true
+        tv.textContainer?.heightTracksTextView = false
         tv.font = .systemFont(ofSize: NSFont.systemFontSize + 1)
+        tv.textColor = textColor
         tv.isRichText = false
         tv.allowsUndo = true
         tv.drawsBackground = false
@@ -67,6 +71,7 @@ struct ComposerField: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let tv = context.coordinator.textView else { return }
+        tv.textColor = textColor
         // Only push text in when it changed from outside (sent, slash pick), never while the
         // user is typing or composing with an input method; that would drop keystrokes.
         let c = context.coordinator
@@ -104,9 +109,11 @@ struct ComposerField: NSViewRepresentable {
         func recalc() {
             guard let tv = textView, let lm = tv.layoutManager, let tc = tv.textContainer else { return }
             lm.ensureLayout(for: tc)
-            let h = lm.usedRect(for: tc).height + tv.textContainerInset.height * 2
+            let used = lm.usedRect(for: tc)
+            // The empty line after a trailing newline is an "extra line fragment", not in usedRect.
+            let content = max(used.maxY, lm.extraLineFragmentRect.maxY)
             let line = (tv.font?.boundingRectForFont.height ?? 18)
-            let clamped = min(max(h, line + 12), line * 8 + 12)
+            let clamped = min(max(content + tv.textContainerInset.height * 2, line + 12), line * 8 + 12)
             if abs(clamped - parent.height) > 0.5 { DispatchQueue.main.async { self.parent.height = clamped } }
         }
 
@@ -115,7 +122,16 @@ struct ComposerField: NSViewRepresentable {
                 if textView.hasMarkedText() { return false }              // IME confirm
                 let flags = NSApp.currentEvent?.modifierFlags ?? []
                 if flags.contains(.shift) || flags.contains(.option) {
-                    textView.insertNewlineIgnoringFieldEditor(nil)
+                    if let cont = ListContinuation.nextLine(in: textView.string,
+                                                            selection: textView.selectedRange()),
+                       textView.shouldChangeText(in: cont.replace, replacementString: cont.insert) {
+                        textView.textStorage?.replaceCharacters(in: cont.replace, with: cont.insert)
+                        textView.setSelectedRange(NSRange(location: cont.replace.location
+                                                          + (cont.insert as NSString).length, length: 0))
+                        textView.didChangeText()
+                    } else {
+                        textView.insertNewlineIgnoringFieldEditor(nil)
+                    }
                     return true
                 }
                 parent.onSend()
@@ -170,6 +186,17 @@ struct ComposerField: NSViewRepresentable {
 
 final class ComposerTextView: NSTextView {
     weak var owner: ComposerField.Coordinator?
+    private var laidOutWidth: CGFloat = -1
+
+    /// Wrapping changes with the width (window resize, inspector toggle), so the height has to
+    /// be measured again — otherwise the composer stays one line tall and clips the text.
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        if abs(newSize.width - laidOutWidth) > 0.5 {
+            laidOutWidth = newSize.width
+            DispatchQueue.main.async { [weak self] in self?.owner?.recalc() }
+        }
+    }
 
     private static let imageTypes: [NSPasteboard.PasteboardType] = [
         .png, .tiff, .fileURL, NSPasteboard.PasteboardType("public.jpeg"), NSPasteboard.PasteboardType("public.heic"),
@@ -203,6 +230,52 @@ final class ComposerTextView: NSTextView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         if owner?.takeAttachments(from: sender.draggingPasteboard) == true { return true }
         return super.performDragOperation(sender)
+    }
+}
+
+/// Markdown list continuation for Shift/Option+Return, like Claude Code's terminal:
+/// "1. foo" -> "2. ", "- foo" -> "- ", "- [ ] foo" -> "- [ ] ". Pressing it on an empty
+/// item clears the marker instead of continuing the list.
+enum ListContinuation {
+    private static let ordered = try! NSRegularExpression(pattern: #"^([ \t]*)(\d+)([.)])([ \t]+)(.*)$"#)
+    private static let task = try! NSRegularExpression(pattern: #"^([ \t]*)([-*+])([ \t]+)\[([ xX])\]([ \t]+)(.*)$"#)
+    private static let bullet = try! NSRegularExpression(pattern: #"^([ \t]*)([-*+])([ \t]+)(.*)$"#)
+
+    /// `replace` is the range to overwrite with `insert`; nil when the current line is not a list item.
+    static func nextLine(in text: String, selection: NSRange) -> (replace: NSRange, insert: String)? {
+        let ns = text as NSString
+        guard selection.length == 0, selection.location <= ns.length else { return nil }
+        let head = ns.substring(to: selection.location) as NSString
+        let nl = head.range(of: "\n", options: .backwards).location
+        let start = nl == NSNotFound ? 0 : nl + 1
+        let line = ns.substring(with: NSRange(location: start, length: selection.location - start))
+        let whole = NSRange(location: start, length: selection.location - start)
+        let r = NSRange(location: 0, length: (line as NSString).length)
+
+        if let m = ordered.firstMatch(in: line, range: r) {
+            let indent = g(line, m, 1), num = g(line, m, 2), delim = g(line, m, 3)
+            let space = g(line, m, 4), body = g(line, m, 5)
+            if body.trimmingCharacters(in: .whitespaces).isEmpty { return (whole, "") }
+            let n = (Int(num) ?? 1) + 1
+            return (NSRange(location: selection.location, length: 0), "\n\(indent)\(n)\(delim)\(space)")
+        }
+        if let m = task.firstMatch(in: line, range: r) {
+            let indent = g(line, m, 1), mark = g(line, m, 2), space = g(line, m, 3)
+            let body = g(line, m, 6)
+            if body.trimmingCharacters(in: .whitespaces).isEmpty { return (whole, "") }
+            return (NSRange(location: selection.location, length: 0), "\n\(indent)\(mark)\(space)[ ]\(space)")
+        }
+        if let m = bullet.firstMatch(in: line, range: r) {
+            let indent = g(line, m, 1), mark = g(line, m, 2), space = g(line, m, 3), body = g(line, m, 4)
+            if body.trimmingCharacters(in: .whitespaces).isEmpty { return (whole, "") }
+            return (NSRange(location: selection.location, length: 0), "\n\(indent)\(mark)\(space)")
+        }
+        return nil
+    }
+
+    private static func g(_ s: String, _ m: NSTextCheckingResult, _ i: Int) -> String {
+        let r = m.range(at: i)
+        return r.location == NSNotFound ? "" : (s as NSString).substring(with: r)
     }
 }
 

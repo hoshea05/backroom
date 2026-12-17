@@ -8,9 +8,22 @@ Released headings are never rewritten.
 ### Added
 - App icon: warm arch doorway with an amber slit of light on cream
   (`assets/AppIcon.svg`; `scripts/make-icon.sh` rebuilds `assets/AppIcon.icns`).
+- Usage ETA in the info panel: estimated time until the DeepSeek balance runs out, from
+  your recent daily spend (`~/.claude-ds/backroom-usage.json`) or this session's active
+  burn rate. Display only — no limit is enforced.
+- AskUserQuestion opens as a real question card (options, multi-select, free-text answer,
+  Skip) instead of an Allow / Deny bar, in every mode including Bypass.
+- Shift/Option+Return continues Markdown lists: `1.` → `2.`, `-` → `-`, `- [ ]` → `- [ ]`;
+  pressing it on an empty item clears the marker.
 ### Changed
+- New UI theme (drafts in the project's `design/ui/`): light mode uses **Daylight Native**
+  (clean light macOS panes, amber accent); dark mode uses **Midnight Glass** (navy gradient,
+  translucent sidebar / info panel, frosted composer and question card).
 - The Dock icon no longer bounces. While Backroom is in the background a quiet badge
   shows instead: **!** waits for your approval, **✓** a task finished.
+### Fixed
+- The message box no longer gets stuck one line tall and clips wrapped text: its height is
+  re-measured when the width changes (window resize, inspector) and for a trailing newline.
 
 ## [0.2.0] - 2026-12-17
 ### Changed

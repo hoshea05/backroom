@@ -293,6 +293,26 @@ final class ClaudeSession: ObservableObject {
         items.append(.note(text: (allow ? "Allowed: " : "Denied: ") + req.toolName))
     }
 
+    /// Answers an AskUserQuestion request: allows the tool with `answers` merged into its input.
+    func answerQuestion(_ req: PermissionRequest, answers: [String: String]) {
+        let updated = AskUserQuestion.updatedInput(req.input, answers: answers)
+        write(["type": "control_response",
+               "response": ["subtype": "success", "request_id": req.id,
+                            "response": ["behavior": "allow", "updatedInput": updated]]])
+        pending.removeAll { $0.id == req.id }
+        let summary = answers.map { "\($0.key) → \($0.value)" }.joined(separator: "; ")
+        items.append(.note(text: "Answered: " + String(summary.prefix(160))))
+    }
+
+    /// Skips an AskUserQuestion request (the model is told the owner skipped it).
+    func skipQuestion(_ req: PermissionRequest) {
+        write(["type": "control_response",
+               "response": ["subtype": "success", "request_id": req.id,
+                            "response": ["behavior": "deny", "message": "The owner skipped the question."]]])
+        pending.removeAll { $0.id == req.id }
+        items.append(.note(text: "Skipped: AskUserQuestion"))
+    }
+
     private func write(_ obj: [String: Any]) {
         guard let stdin, var data = try? JSONSerialization.data(withJSONObject: obj) else { return }
         data.append(0x0A)
@@ -399,6 +419,13 @@ final class ClaudeSession: ObservableObject {
             let detail = Self.detail(name, input as? [String: Any] ?? [:])
             var request = PermissionRequest(id: rid, toolName: name, detail: detail, input: input,
                                             suggestions: (req["permission_suggestions"] as? [Any]) ?? [])
+            // AskUserQuestion is not a permission check: the user must pick an answer, in every
+            // mode (including Bypass — Claude Code always routes it through the question dialog).
+            if name == "AskUserQuestion" {
+                pending.append(request)
+                Self.markDock("!")
+                return
+            }
             if mode == .auto {
                 let dict = input as? [String: Any] ?? [:]
                 let path = project.path, prov = provider
@@ -441,6 +468,7 @@ final class ClaudeSession: ObservableObject {
     /// modelUsage is cumulative per process; charge only the growth.
     private func addCost(_ mu: [String: [String: Any]]) {
         let mult = provider.offPeakHalfPrice ? Pricing.multiplier() : 1.0
+        var added = 0.0
         for (model, u) in mu {
             var delta: [String: Any] = [:]
             for key in ["inputTokens", "cacheReadInputTokens", "outputTokens"] {
@@ -448,12 +476,15 @@ final class ClaudeSession: ObservableObject {
                 let before = (lastUsage[model]?[key] as? Double) ?? 0
                 delta[key] = now >= before ? now - before : now
             }
-            costCNY += Pricing.cost(provider.price(for: model), usage: delta) * mult
+            let cost = Pricing.cost(provider.price(for: model), usage: delta) * mult
+            costCNY += cost
+            added += cost
             tokensIn += (delta["inputTokens"] as? Double) ?? 0
             tokensCached += (delta["cacheReadInputTokens"] as? Double) ?? 0
             tokensOut += (delta["outputTokens"] as? Double) ?? 0
         }
         lastUsage = mu
+        if provider.baseURL.contains("api.deepseek.com") { UsageLog.add(added) }
     }
 
     // MARK: Formatting

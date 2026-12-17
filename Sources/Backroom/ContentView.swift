@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject var store: AppStore
+    @Environment(\.colorScheme) private var colorScheme
     @State private var alert: String?
     @State private var renaming: RenameTarget?
     @State private var renameText = ""
@@ -17,6 +18,8 @@ struct ContentView: View {
             }
         }
     }
+
+    private var theme: AppTheme { .of(colorScheme) }
 
     var body: some View {
         NavigationSplitView {
@@ -38,6 +41,7 @@ struct ContentView: View {
                                        description: Text("Pick a project or General on the left."))
             }
         }
+        .tint(theme.accent)
         .alert(alert ?? "", isPresented: Binding(get: { alert != nil }, set: { if !$0 { alert = nil } })) {
             Button("OK") { alert = nil }
         }
@@ -66,6 +70,8 @@ struct ContentView: View {
             store.delete(s, in: sel.projectID)
         }
         .navigationSplitViewColumnWidth(min: 210, ideal: 260)
+        .scrollContentBackground(.hidden)
+        .background(theme.sidebarBG)
         .safeAreaInset(edge: .top) {
             Button {
                 store.newTask(in: AppStore.general.id)
@@ -170,6 +176,7 @@ struct ContentView: View {
 
 struct ChatView: View {
     @EnvironmentObject var store: AppStore
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var session: ClaudeSession
     let project: Project
     @State private var draft = ""
@@ -178,6 +185,8 @@ struct ChatView: View {
     @State private var focusToken = UUID()
     @State private var slashIndex = 0
     @AppStorage("showInspector") private var showInspector = true
+
+    private var theme: AppTheme { .of(colorScheme) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -223,10 +232,15 @@ struct ChatView: View {
             }
             Divider()
             if let req = session.pending.first {
-                ApprovalView(request: req, session: session)
+                if req.toolName == "AskUserQuestion" {
+                    QuestionView(request: req, session: session).id(req.id)
+                } else {
+                    ApprovalView(request: req, session: session)
+                }
             }
             composer
         }
+        .background(ThemedBackground(theme: theme))
         .inspector(isPresented: $showInspector) {
             InspectorView(session: session, project: project)
                 .inspectorColumnWidth(min: 220, ideal: 260, max: 340)
@@ -331,13 +345,14 @@ struct ChatView: View {
             VStack(spacing: 4) {
                 ZStack(alignment: .topLeading) {
                     ComposerField(text: $draft, height: $inputHeight, focusToken: focusToken,
+                                  textColor: NSColor(theme.composerText),
                                   onSend: send,
                                   onAttach: { attachments.append($0) },
                                   onEscape: { if session.busy && session.pending.isEmpty { session.interrupt() } })
                         .frame(height: inputHeight)
                     if draft.isEmpty {
                         Text("Message…   ⇧↩ new line · / commands")
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(theme.placeholder)
                             .padding(.leading, 9).padding(.top, 6)
                             .allowsHitTesting(false)
                     }
@@ -364,15 +379,15 @@ struct ChatView: View {
                             Image(systemName: "arrow.up.circle.fill").font(.system(size: 24))
                         }
                         .buttonStyle(.plain)
-                        .foregroundStyle(empty ? Color.secondary.opacity(0.5) : Color.accentColor)
+                        .foregroundStyle(empty ? theme.secondary.opacity(0.5) : theme.accent)
                         .disabled(empty)
                         .help("Send (Return)")
                     }
                 }
             }
             .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 6)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: .textBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(.quaternary))
+            .background(RoundedRectangle(cornerRadius: theme.composerRadius).fill(theme.composerFill))
+            .overlay(RoundedRectangle(cornerRadius: theme.composerRadius).stroke(theme.composerBorder))
         }
         .padding(12)
     }
@@ -428,8 +443,11 @@ struct ChatView: View {
 }
 
 struct ItemView: View {
+    @Environment(\.colorScheme) private var colorScheme
     let item: ChatItem
     @State private var expanded = false
+
+    private var theme: AppTheme { .of(colorScheme) }
 
     var body: some View {
         switch item {
@@ -463,7 +481,8 @@ struct ItemView: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.12)))
+            .background(RoundedRectangle(cornerRadius: 12).fill(theme.userBubble))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(theme.userBubbleBorder))
         case .assistant(_, let text):
             VStack(alignment: .leading, spacing: 4) {
                 MarkdownView(text: text)
@@ -502,21 +521,24 @@ struct ItemView: View {
         case .note(_, let text):
             Text(text)
                 .font(.caption)
-                .foregroundStyle(.orange)
+                .foregroundStyle(theme.accent)
                 .textSelection(.enabled)
         }
     }
 }
 
 struct ApprovalView: View {
+    @Environment(\.colorScheme) private var colorScheme
     let request: PermissionRequest
     @ObservedObject var session: ClaudeSession
+
+    private var theme: AppTheme { .of(colorScheme) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Image(systemName: request.toolName == "ExitPlanMode" ? "list.bullet.clipboard.fill" : "hand.raised.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(theme.accent)
                 Text(request.toolName == "ExitPlanMode" ? "Approve this plan?" : "Allow \(request.toolName)?").bold()
                 if session.pending.count > 1 {
                     Text("(+\(session.pending.count - 1) more)").foregroundStyle(.secondary)
@@ -542,12 +564,139 @@ struct ApprovalView: View {
                 if !request.suggestions.isEmpty && ["Edit", "Write", "MultiEdit", "NotebookEdit"].contains(request.toolName) {
                     Button("Allow all edits this task") { session.answer(request, allow: true, always: true) }
                 }
-                Button(request.toolName == "ExitPlanMode" ? "Approve" : "Allow") { session.answer(request, allow: true) }
-                    .buttonStyle(.borderedProminent)
+                Button { session.answer(request, allow: true) } label: {
+                    Text(request.toolName == "ExitPlanMode" ? "Approve" : "Allow")
+                        .foregroundStyle(theme.sendIcon)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(theme.accent)
             }
         }
         .padding(12)
-        .background(Color.orange.opacity(0.08))
+        .background(theme.cardFill)
+        .overlay(alignment: .top) { Rectangle().fill(theme.accent).frame(height: 3) }
+        .overlay(alignment: .bottom) { Rectangle().fill(theme.cardBorder).frame(height: 1) }
+    }
+}
+
+/// Claude Code's AskUserQuestion: pick answers instead of Allow / Deny (shown in every mode).
+struct QuestionView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let request: PermissionRequest
+    @ObservedObject var session: ClaudeSession
+    @State private var picks: [Int: Set<String>] = [:]
+    @State private var others: [Int: String] = [:]
+
+    private var theme: AppTheme { .of(colorScheme) }
+    private var questions: [AskQuestion] { AskUserQuestion.parse(request.input) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "questionmark.bubble.fill").foregroundStyle(theme.accent)
+                Text("Claude has a question").bold()
+                if session.pending.count > 1 {
+                    Text("(+\(session.pending.count - 1) more)").foregroundStyle(.secondary)
+                }
+            }
+            if questions.isEmpty {
+                Text(request.detail).font(.system(.caption, design: .monospaced))
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(questions) { q in
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !q.header.isEmpty {
+                                Text(q.header.uppercased()).font(.caption2).foregroundStyle(.secondary)
+                            }
+                            Text(q.text).font(.callout).bold().fixedSize(horizontal: false, vertical: true)
+                            if q.multiSelect {
+                                Text("Pick one or more").font(.caption).foregroundStyle(.secondary)
+                            }
+                            ForEach(q.options) { opt in optionRow(q, opt) }
+                            TextField("Other answer…", text: Binding(
+                                get: { others[q.id] ?? "" },
+                                set: { v in
+                                    others[q.id] = v
+                                    if !v.trimmingCharacters(in: .whitespaces).isEmpty { picks[q.id] = [] }
+                                }))
+                                .textFieldStyle(.roundedBorder)
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: 320)
+            HStack {
+                Button("Skip") { session.skipQuestion(request) }
+                Spacer()
+                Button { submit() } label: {
+                    Text("Send answer").foregroundStyle(theme.sendIcon)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(theme.accent)
+                .disabled(!answeredAll)
+            }
+        }
+        .padding(12)
+        .background(theme.cardFill)
+        .overlay(alignment: .top) { Rectangle().fill(theme.accent).frame(height: 3) }
+        .overlay(alignment: .bottom) { Rectangle().fill(theme.cardBorder).frame(height: 1) }
+    }
+
+    private func optionRow(_ q: AskQuestion, _ opt: AskQuestion.Option) -> some View {
+        let chosen = picks[q.id]?.contains(opt.label) ?? false
+        return Button {
+            var set = picks[q.id] ?? []
+            if q.multiSelect {
+                if chosen { set.remove(opt.label) } else { set.insert(opt.label) }
+            } else {
+                set = chosen ? [] : [opt.label]
+            }
+            picks[q.id] = set
+            if !set.isEmpty { others[q.id] = "" }
+        } label: {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: q.multiSelect
+                      ? (chosen ? "checkmark.square.fill" : "square")
+                      : (chosen ? "largecircle.fill.circle" : "circle"))
+                    .foregroundStyle(chosen ? theme.accent : theme.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(opt.label)
+                    if !opt.detail.isEmpty {
+                        Text(opt.detail).font(.caption).foregroundStyle(theme.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 8).fill(chosen ? theme.optionSelBG : theme.optionBG))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(chosen ? theme.optionSelBorder : theme.optionBorder))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var answerValues: [String: String] {
+        var out: [String: String] = [:]
+        for q in questions {
+            let other = (others[q.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !other.isEmpty { out[q.text] = other; continue }
+            let picked = q.options.map(\.label).filter { picks[q.id]?.contains($0) == true }
+            if !picked.isEmpty { out[q.text] = picked.joined(separator: ", ") }
+        }
+        return out
+    }
+
+    private var answeredAll: Bool {
+        !questions.isEmpty && questions.allSatisfy { q in
+            let other = (others[q.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return !other.isEmpty || !(picks[q.id]?.isEmpty ?? true)
+        }
+    }
+
+    private func submit() {
+        session.answerQuestion(request, answers: answerValues)
     }
 }
 
@@ -648,21 +797,25 @@ struct LoadingConversation: View {
 /// Claude-style permission mode picker: title, description, checkmark.
 struct ModeChip: View {
     @EnvironmentObject var store: AppStore
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var session: ClaudeSession
     @AppStorage("allowBypass") private var allowBypass = false
     @State private var open = false
 
+    private var theme: AppTheme { .of(colorScheme) }
     private var modes: [PermissionMode] {
         [.auto, .manual, .acceptEdits, .plan] + (allowBypass ? [.bypass] : [])
     }
 
     var body: some View {
+        let bypass = session.mode == .bypass
         Button { open.toggle() } label: {
             Text(session.mode.label)
                 .font(.callout)
                 .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary.opacity(0.6)))
-                .foregroundStyle(session.mode == .bypass ? Color.orange : Color.primary)
+                .background(RoundedRectangle(cornerRadius: 6).fill(bypass ? theme.chipBG : Color.primary.opacity(0.07)))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(bypass ? theme.chipBorder : Color.clear))
+                .foregroundStyle(bypass ? theme.chipText : theme.text)
         }
         .buttonStyle(.plain)
         .help("Permission mode: \(session.mode.help)")
