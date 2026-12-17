@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Build Backroom.app (release) into dist/, ad-hoc signed. Optional: --install copies it to ~/Applications.
+# Build Backroom.app (release) into dist/. Optional: --install copies it to /Applications.
 set -euo pipefail
 cd "${0:A:h}/.."
 VERSION="${VERSION:-0.1.0}"
@@ -33,8 +33,7 @@ else
 fi
 echo "Built $APP ($VERSION)"
 if [[ "${1:-}" == "--install" ]]; then
-  mkdir -p ~/Applications
-  rm -rf ~/Applications/Backroom.app
-  ditto "$APP" ~/Applications/Backroom.app
-  echo "Installed ~/Applications/Backroom.app"
+  rm -rf /Applications/Backroom.app
+  ditto "$APP" /Applications/Backroom.app
+  echo "Installed /Applications/Backroom.app"
 fi

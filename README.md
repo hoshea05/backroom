@@ -61,7 +61,7 @@ Backroom reuses it instead of reinventing it.
 ```sh
 security add-generic-password -s deepseek-api-key -a "$USER" -w   # paste key
 ./scripts/setup-ds-config.sh      # creates ~/.claude-ds (your ~/.claude is untouched)
-./scripts/build-app.sh --install  # builds dist/Backroom.app and copies it to ~/Applications
+./scripts/build-app.sh --install  # builds dist/Backroom.app and copies it to /Applications
 ```
 Terminal alternative: `./scripts/dsc <project-folder>` runs the same setup in the terminal.
 
