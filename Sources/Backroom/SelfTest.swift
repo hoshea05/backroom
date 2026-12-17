@@ -43,6 +43,13 @@ enum SelfTest {
             }
             exit(0)
         }
+        if let file = env["BACKROOM_SELFTEST_HANDOFF"] {
+            Task {
+                let t = await HandOff.make(for: file, provider: AppStore().activeProvider)
+                print("HANDOFF:\n" + (t ?? "nil")); exit(0)
+            }
+            return
+        }
         if let file = env["BACKROOM_SELFTEST_TITLE"] {
             Task {
                 let t = await TitleMaker.make(for: file, provider: AppStore().activeProvider)

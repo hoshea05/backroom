@@ -32,6 +32,24 @@ enum ProviderCall {
     }
 }
 
+/// A hand-off note so a fresh session can pick up where a long one stopped.
+enum HandOff {
+    static func make(for file: String, provider: Provider) async -> String? {
+        let first = SessionIndex.excerpt(file, limit: 1500)
+        let last = SessionIndex.tail(file)
+        guard !last.isEmpty else { return nil }
+        let system = """
+        You write a hand-off note so a new coding session can continue this conversation without its history.
+        Use the same language as the user's messages. At most 180 words, plain bullet points:
+        goal; decisions and owner preferences; what is done (with file names); what is next or still open.
+        No greetings, no commentary.
+        """
+        return await ProviderCall.complete(provider, system: system,
+                                           user: "Start of the conversation:\n\(first)\n\nLatest part:\n\(last)",
+                                           maxTokens: 700, timeout: 60)
+    }
+}
+
 /// Short conversation titles, in the conversation's own language.
 enum TitleMaker {
     static func make(for file: String, provider: Provider) async -> String? {

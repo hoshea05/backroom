@@ -21,9 +21,9 @@ Backroom reuses it instead of reinventing it.
 
   | Effort | What happens | Use it for |
   |---|---|---|
-  | Quick | Just do it (low thinking). | questions, one-line fixes, running a script |
-  | Standard (default) | Short plan → build → 1 fast reviewer on the diff (only if files changed), medium thinking. | everyday changes |
-  | Thorough | Plan + 2 fast critics → **you approve the plan** → build and test → 2 fast reviewers → 1 pro verdict (the only pro call) → ≤1 fix round, high thinking. | features, hard bugs, data, releases |
+  | Quick | Just do it (low thinking), one-line progress notes. | questions, one-line fixes, running a script |
+  | Standard (default) | Direction card if unclear → short plan → build → 1 fast reviewer on the diff (only if files changed), medium thinking. | everyday changes |
+  | Thorough | Direction card → plan + 2 fast critics → **you approve the plan** → build and test → 2 fast reviewers → 1 pro verdict (the only pro call) → ≤1 fix round, high thinking. | features, hard bugs, data, releases |
 
 - **Permission modes** (chip next to Send, menu like Claude Code's, changeable
   mid-task): **Auto** (the app asks the provider's fast model whether each command is low-risk;

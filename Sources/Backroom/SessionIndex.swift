@@ -78,6 +78,28 @@ enum SessionIndex {
         return nil
     }
 
+    /// The latest messages (newest last), used to hand a long conversation to a fresh session.
+    static func tail(_ path: String, limit: Int = 14000) -> String {
+        var parts: [String] = []
+        var size = 0
+        for o in history(path).reversed() {
+            guard let msg = o["message"] as? [String: Any] else { continue }
+            var text = ""
+            if let s = msg["content"] as? String { text = s }
+            else if let arr = msg["content"] as? [[String: Any]] {
+                text = arr.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
+                    .filter { !$0.hasPrefix("<") }.joined(separator: " ")
+            }
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.isEmpty || text.hasPrefix("<") { continue }
+            let line = (o["type"] as? String == "user" ? "User: " : "Assistant: ") + String(text.prefix(1500))
+            parts.append(line)
+            size += line.count
+            if size > limit { break }
+        }
+        return parts.reversed().joined(separator: "\n")
+    }
+
     /// A short excerpt (first user messages and replies) used to summarize a title.
     static func excerpt(_ path: String, limit: Int = 2500) -> String {
         var out = ""

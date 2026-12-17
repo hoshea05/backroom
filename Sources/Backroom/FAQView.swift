@@ -24,9 +24,9 @@ struct FAQView: View {
 
         | Effort | What happens | Use it for |
         |---|---|---|
-        | Quick | `\(main)` just does it | questions, explanations, one-line fixes, running a script |
-        | Standard (default) | `\(main)` writes a short plan and builds; if files changed, 1 × `\(fast)` reviews the diff | everyday changes, small features, UI tweaks |
-        | Thorough | `\(main)` plans, 2 × `\(fast)` critique, **you approve the plan**, `\(main)` builds and tests, 2 × `\(fast)` review in parallel, **1 × `\(pro)`** decides what to fix (the only pro call), 1 fix round | new features, hard bugs, anything touching data or a release |
+        | Quick | `\(main)` just does it, one-line progress notes | questions, explanations, one-line fixes, running a script |
+        | Standard (default) | a **direction card** if the task is unclear; `\(main)` writes a short plan and builds; if files changed, 1 × `\(fast)` reviews the diff | everyday changes, small features, UI tweaks |
+        | Thorough | always a **direction card** first; `\(main)` plans, 2 × `\(fast)` critique, **you approve the plan**, `\(main)` builds and tests, 2 × `\(fast)` review in parallel, **1 × `\(pro)`** decides what to fix (the only pro call), 1 fix round | new features, hard bugs, anything touching data or a release |
 
         Thinking depth: low on Quick, medium on Standard, high on Thorough. Only Thorough uses the
         pro model, once (the final verdict). Thorough stops for your approval of the plan, so it

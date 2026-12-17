@@ -281,6 +281,9 @@ struct ChatView: View {
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in pinBottom(proxy) }
             }
             Divider()
+            if session.contextUsed > ContextGuard.threshold, !session.busy, session.pending.isEmpty {
+                ContextGuard(session: session, project: project)
+            }
             if let req = session.pending.first {
                 if req.toolName == "AskUserQuestion" {
                     QuestionView(request: req, session: session).id(req.id)

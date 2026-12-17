@@ -191,6 +191,20 @@ final class AppStore: ObservableObject {
         selection = .newTask(project: projectID, token: UUID())
     }
 
+    /// Start a fresh session in the same project with a hand-off note in the input (not sent),
+    /// so a long conversation stops resending its whole history. Returns false if it failed.
+    func continueFresh(from s: ClaudeSession, project: Project) async -> Bool {
+        guard let id = s.sessionID else { return false }
+        let file = SessionIndex.folder(for: project.path) + "/" + id + ".jsonl"
+        let title = SessionIndex.names()[id] ?? sessionLists[project.id]?.first { $0.id == id }?.title ?? "the previous session"
+        guard let note = await HandOff.make(for: file, provider: activeProvider) else { return false }
+        newTask(in: project.id)
+        if let sel = selection, let fresh = session(for: sel) {
+            fresh.draft = "Continuing from \u{201C}\(title)\u{201D}:\n\(note)\n\n"
+        }
+        return true
+    }
+
     func refresh(_ projectID: UUID) {
         guard let p = project(projectID) else { return }
         sessionLists[projectID] = SessionIndex.list(projectPath: p.path)

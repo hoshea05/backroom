@@ -70,9 +70,9 @@ enum Effort: String, CaseIterable, Identifiable {
 
     var help: String {
         switch self {
-        case .quick: return "Just do it. Low thinking. Questions, explanations, one-line fixes, running a script."
-        case .standard: return "Short plan, build, then one fast reviewer on the diff (only if files changed). Everyday changes."
-        case .thorough: return "Plan + 2 fast critics, you approve it; build and test; 2 fast reviewers; one pro verdict; 1 fix round. Features, hard bugs, data, releases."
+        case .quick: return "Just do it, with a one-line progress note after each step. Low thinking. Questions, one-line fixes, running a script."
+        case .standard: return "Asks a direction card when the task is unclear; short plan, build, one fast reviewer on the diff. Progress notes as it goes. Everyday changes."
+        case .thorough: return "Always asks a direction card first; plan + 2 fast critics, you approve it; build and test; 2 fast reviewers; one pro verdict; 1 fix round. Features, hard bugs, data, releases."
         }
     }
 
@@ -91,7 +91,14 @@ enum Effort: String, CaseIterable, Identifiable {
     /// Appended to Claude Code's system prompt. "opus" = the provider's pro model.
     /// Subagents default to the fast model; only steps that explicitly say pro use it.
     var protocolText: String? {
-        let common = """
+        // Every level reports as it goes, so the owner can redirect early.
+        let reporting = """
+        WORKING STYLE (set by the owner in the Backroom app):
+        - Keep the owner posted while you work: after each meaningful step write ONE short line of plain text,
+          e.g. "Step 2/4 done: ETA math in UsageLog.swift. Next: info panel." No long prose between steps.
+        - If the plan changes, you take a detour, or something unexpected happens, say so in one line before continuing.
+        """
+        let common = reporting + "\n" + """
         REVIEW MODE (set by the owner in the Backroom app). For any task that changes files:
         - First read the project's CLAUDE.md, CLAUDE.local.md and the docs they point to. Follow documented scripts step by step.
         - Run the project's own build/test command after changes and report the real output.
@@ -104,11 +111,14 @@ enum Effort: String, CaseIterable, Identifiable {
         """
         switch self {
         case .quick:
-            return nil
+            return reporting
         case .standard:
             return common + """
 
             Mode STANDARD:
+            0. Direction: restate the task in 1-2 lines. If the request is unclear, or there is more than one reasonable approach,
+               ask with the AskUserQuestion tool (2-4 concrete options, recommended first, each with its trade-off) and wait.
+               Otherwise start right away.
             1. Write a short plan yourself (3-6 lines), then implement. Run tests.
             2. If you changed any files, one reviewer subagent (default fast model — do NOT pass opus) reviews the diff against the request and project rules.
             3. Fix real issues once.
@@ -117,6 +127,8 @@ enum Effort: String, CaseIterable, Identifiable {
             return common + """
 
             Mode THOROUGH:
+            0. Direction: restate the task in 1-2 lines, then ALWAYS ask with the AskUserQuestion tool: 2-4 concrete approaches
+               (recommended first, each with its trade-off). Wait for the answer before planning.
             1. Plan: write the plan yourself from the requirements and docs; 2 subagents (default fast model) critique it in parallel; revise it.
             2. Show the final plan to the owner (use ExitPlanMode if available, else ask) and WAIT for approval before changing any file. If the owner redirects, re-plan.
             3. Implement. Run tests.

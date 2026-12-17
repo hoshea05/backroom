@@ -6,6 +6,13 @@ Released headings are never rewritten.
 
 ## [Unreleased]
 ### Added
+- Direction cards: Standard asks a question card (2–4 approaches) when a task is unclear;
+  Thorough always asks one before planning, so work starts in the direction you picked.
+- Progress notes: on every level the model writes one short line after each step
+  ("Step 2/4 done: … Next: …") so you can redirect it early.
+- Long-conversation banner at 300k context: Compact, or **New session** that opens a fresh
+  session in the same project with a hand-off note in the input (goal, decisions, done,
+  next) for you to check and send.
 - App icon: warm arch doorway with an amber slit of light on cream
   (`assets/AppIcon.svg`; `scripts/make-icon.sh` rebuilds `assets/AppIcon.icns`).
 - Usage ETA in the info panel: estimated time until the DeepSeek balance runs out, from
