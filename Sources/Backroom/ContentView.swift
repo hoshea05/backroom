@@ -147,13 +147,13 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(s.title).lineLimit(1)
                 Text(s.date, format: .relative(presentation: .named))
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .ui(11).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
             if store.titling.contains(s.id) { ProgressView().controlSize(.mini) }
             if s.fromClaude {
                 Text("Claude")
-                    .font(.caption2)
+                    .ui(11)
                     .padding(.horizontal, 4)
                     .background(Capsule().stroke(.secondary.opacity(0.5)))
                     .foregroundStyle(.secondary)
@@ -176,6 +176,7 @@ struct ContentView: View {
 }
 
 struct ChatView: View {
+    @Environment(\.textZoom) private var textZoom
     @EnvironmentObject var store: AppStore
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var session: ClaudeSession
@@ -380,7 +381,7 @@ struct ChatView: View {
                             focusToken = UUID()
                         } label: {
                             HStack {
-                                Text("/" + cmd).font(.system(.body, design: .monospaced))
+                                Text("/" + cmd).ui(14, mono: true)
                                 Text(SlashCommands.descriptions[cmd] ?? "").foregroundStyle(.secondary).lineLimit(1)
                                 Spacer()
                             }
@@ -405,7 +406,7 @@ struct ChatView: View {
                                 } else {
                                     VStack(spacing: 2) {
                                         if let icon = a.thumbnail { Image(nsImage: icon).resizable().frame(width: 32, height: 32) }
-                                        Text(a.name).font(.caption2).lineLimit(1).truncationMode(.middle)
+                                        Text(a.name).ui(11).lineLimit(1).truncationMode(.middle)
                                     }
                                     .frame(width: 88, height: 64)
                                     .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary.opacity(0.5)))
@@ -423,7 +424,7 @@ struct ChatView: View {
             VStack(spacing: 4) {
                 ZStack(alignment: .topLeading) {
                     ComposerField(text: $draft, height: $inputHeight, focusToken: focusToken,
-                                  textColor: NSColor(theme.composerText),
+                                  textColor: NSColor(theme.composerText), fontSize: 14 * textZoom,
                                   onSend: send,
                                   onAttach: { attachments.append($0) },
                                   onEscape: { if session.busy && session.pending.isEmpty { session.interrupt() } })
@@ -550,14 +551,14 @@ struct ItemView: View {
                     HStack(spacing: 6) {
                         ForEach(files, id: \.self) { f in
                             Label(URL(fileURLWithPath: f).lastPathComponent, systemImage: "doc")
-                                .font(.caption)
+                                .ui(12)
                                 .padding(.horizontal, 6).padding(.vertical, 3)
                                 .background(Capsule().fill(.quaternary.opacity(0.6)))
                                 .help(f)
                         }
                     }
                 }
-                if !text.isEmpty { Text(text).textSelection(.enabled) }
+                if !text.isEmpty { Text(text).ui(14).textSelection(.enabled) }
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -569,7 +570,7 @@ struct ItemView: View {
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(text, forType: .string)
-                } label: { Label("Copy", systemImage: "doc.on.doc").font(.caption) }
+                } label: { Label("Copy", systemImage: "doc.on.doc").ui(12) }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
             }
@@ -584,12 +585,12 @@ struct ItemView: View {
                         Text(name).bold()
                         Text(summary).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                     }
-                    .font(.system(.callout, design: .monospaced))
+                    .ui(13, mono: true)
                 }
                 .buttonStyle(.plain)
                 if expanded, let result {
                     Text(result)
-                        .font(.system(.caption, design: .monospaced))
+                        .ui(12, mono: true)
                         .textSelection(.enabled)
                         .padding(8)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -600,7 +601,7 @@ struct ItemView: View {
             ThinkingView(text: text, seconds: seconds)
         case .note(_, let text):
             Text(text)
-                .font(.caption)
+                .ui(12)
                 .foregroundStyle(theme.accent)
                 .textSelection(.enabled)
         }
@@ -632,7 +633,7 @@ struct ApprovalView: View {
                     MarkdownView(text: request.detail)
                 } else {
                     Text(request.detail)
-                        .font(.system(.caption, design: .monospaced))
+                        .ui(12, mono: true)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -680,18 +681,18 @@ struct QuestionView: View {
                 }
             }
             if questions.isEmpty {
-                Text(request.detail).font(.system(.caption, design: .monospaced))
+                Text(request.detail).ui(12, mono: true)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(questions) { q in
                         VStack(alignment: .leading, spacing: 6) {
                             if !q.header.isEmpty {
-                                Text(q.header.uppercased()).font(.caption2).foregroundStyle(.secondary)
+                                Text(q.header.uppercased()).ui(11).foregroundStyle(.secondary)
                             }
-                            Text(q.text).font(.callout).bold().fixedSize(horizontal: false, vertical: true)
+                            Text(q.text).ui(13).bold().fixedSize(horizontal: false, vertical: true)
                             if q.multiSelect {
-                                Text("Pick one or more").font(.caption).foregroundStyle(.secondary)
+                                Text("Pick one or more").ui(12).foregroundStyle(.secondary)
                             }
                             ForEach(q.options) { opt in optionRow(q, opt) }
                             TextField("Other answer…", text: Binding(
@@ -743,7 +744,7 @@ struct QuestionView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(opt.label)
                     if !opt.detail.isEmpty {
-                        Text(opt.detail).font(.caption).foregroundStyle(theme.secondary)
+                        Text(opt.detail).ui(12).foregroundStyle(theme.secondary)
                     }
                 }
                 Spacer(minLength: 0)
@@ -805,7 +806,7 @@ struct ImportedView: View {
                     Text(info.size > 3_000_000
                          ? "Long conversation (\(ByteCountFormatter.string(fromByteCount: Int64(info.size), countStyle: .file))). Continuing resends its history; a New Task is cheaper."
                          : "Continuing copies it into \(project.name); the original stays untouched.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .ui(12).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Continue with \(store.activeProvider.name)", action: onContinue)
@@ -891,7 +892,7 @@ struct ModeChip: View {
         let bypass = session.mode == .bypass
         Button { open.toggle() } label: {
             Text(session.mode.label)
-                .font(.callout)
+                .ui(13)
                 .padding(.horizontal, 8).padding(.vertical, 3)
                 .background(RoundedRectangle(cornerRadius: 6).fill(bypass ? theme.chipBG : Color.primary.opacity(0.07)))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(bypass ? theme.chipBorder : Color.clear))
@@ -902,14 +903,14 @@ struct ModeChip: View {
         .popover(isPresented: $open, arrowEdge: .top) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Permission mode · this session")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .ui(12).foregroundStyle(.secondary)
                     .padding(.horizontal, 10).padding(.bottom, 4)
                 ForEach(modes, id: \.self) { m in
                     Button { pick(m) } label: {
                         HStack(alignment: .top) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(m.label)
-                                Text(m.help).font(.caption).foregroundStyle(.secondary)
+                                Text(m.help).ui(12).foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 16)
                             if m == session.mode {
@@ -1013,13 +1014,13 @@ struct ThinkingView: View {
                         .font(.system(size: 10, weight: .semibold)).frame(width: 10)
                     Text(seconds >= 1 ? "Thought for \(Int(seconds.rounded()))s" : "Thought")
                 }
-                .font(.callout).foregroundStyle(.secondary)
+                .ui(13).foregroundStyle(.secondary)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             if open {
                 Text(text)
-                    .font(.callout).foregroundStyle(.secondary)
+                    .ui(13).foregroundStyle(.secondary)
                     .textSelection(.enabled)
                     .padding(.leading, 16)
                     .fixedSize(horizontal: false, vertical: true)

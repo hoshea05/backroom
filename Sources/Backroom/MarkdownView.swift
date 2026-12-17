@@ -5,26 +5,32 @@ import MarkdownUI
 /// Remote images are never fetched; a small label is shown instead.
 struct MarkdownView: View {
     let text: String
+    @Environment(\.textZoom) private var zoom
 
     var body: some View {
         Markdown(text)
-            .markdownTheme(Self.theme)
+            .markdownTheme(zoom == 1 ? Self.theme : Self.theme(size: 14 * zoom))
             .markdownImageProvider(NoRemoteImages())
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @MainActor static let theme: Theme = Theme.gitHub
+    @MainActor static let theme: Theme = theme(size: 14)
+
+    /// The chat theme at a given body size (text zoom); headings and code scale with it.
+    @MainActor static func theme(size: CGFloat) -> Theme {
+        Theme.gitHub
         .text {
             ForegroundColor(.primary)
             BackgroundColor(nil)
-            FontSize(14)
+            FontSize(size)
         }
         .code {
             FontFamilyVariant(.monospaced)
             FontSize(.em(0.88))
             BackgroundColor(Color.secondary.opacity(0.15))
         }
+    }
 }
 
 struct NoRemoteImages: ImageProvider {

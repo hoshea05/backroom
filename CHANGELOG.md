@@ -5,7 +5,14 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Added
+- Text zoom like the Claude app: View → **Zoom In** (⌘+), **Zoom Out** (⌘−), **Actual Size**
+  (⌘0), or Settings → **Text size** (80%–150%). Chat, input, sidebar and info panel scale
+  together.
 ### Changed
+- One type scale across the window (sidebar 13, chat 14, info panel 13, notes 12; draft in
+  the project's `design/ui/type-scale.html`): the info panel is no longer smaller than the
+  rest, and its headings are quiet gray instead of bold.
 - Less crowded layout: messages and the input bar keep a ~760pt reading width with side
   margins and more space between messages; the rate badge reads just **Peak** / **Off-peak ½**
   (time in its tooltip); the info panel drops rows already shown elsewhere (provider, effort,

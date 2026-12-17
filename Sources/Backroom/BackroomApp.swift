@@ -6,13 +6,26 @@ struct BackroomApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var store = AppStore()
 
+    @AppStorage(TextZoom.key) private var textZoom = 1.0
+
     var body: some Scene {
         WindowGroup("Backroom") {
             ContentView()
                 .environmentObject(store)
+                .environment(\.textZoom, textZoom)
+                .ui(13)   // base size; chat text and notes set their own
                 .frame(minWidth: 900, minHeight: 580)
         }
         .commands {
+            CommandGroup(after: .toolbar) {
+                Button("Zoom In") { textZoom = TextZoom.bigger(textZoom) }
+                    .keyboardShortcut("=", modifiers: .command)
+                Button("Zoom Out") { textZoom = TextZoom.smaller(textZoom) }
+                    .keyboardShortcut("-", modifiers: .command)
+                Button("Actual Size") { textZoom = 1 }
+                    .keyboardShortcut("0", modifiers: .command)
+                Divider()
+            }
             CommandGroup(replacing: .newItem) {
                 Button("New Session") { store.newTask(in: AppStore.general.id) }
                     .keyboardShortcut("n", modifiers: .command)

@@ -174,3 +174,37 @@ enum ChatLayout {
     /// Max width of messages and the input bar; wider windows get side margins.
     static let width: CGFloat = 760
 }
+
+/// One type scale for the main window (sidebar 13, chat 14, info panel 13, notes 12),
+/// times the zoom the owner picks with ⌘+ / ⌘− / ⌘0 or in Settings.
+enum TextZoom {
+    static let key = "textZoom"
+    static let steps: [Double] = [0.8, 0.9, 1.0, 1.1, 1.2, 1.35, 1.5]
+    static func bigger(_ z: Double) -> Double { steps.first { $0 > z + 0.001 } ?? steps.last! }
+    static func smaller(_ z: Double) -> Double { steps.last { $0 < z - 0.001 } ?? steps.first! }
+}
+
+private struct TextZoomKey: EnvironmentKey { static let defaultValue = 1.0 }
+extension EnvironmentValues {
+    var textZoom: Double {
+        get { self[TextZoomKey.self] }
+        set { self[TextZoomKey.self] = newValue }
+    }
+}
+
+private struct UIFont: ViewModifier {
+    @Environment(\.textZoom) private var zoom
+    let size: CGFloat
+    let weight: Font.Weight
+    let mono: Bool
+    func body(content: Content) -> some View {
+        content.font(.system(size: size * zoom, weight: weight, design: mono ? .monospaced : .default))
+    }
+}
+
+extension View {
+    /// A font from the app's type scale, scaled by the text zoom.
+    func ui(_ size: CGFloat, _ weight: Font.Weight = .regular, mono: Bool = false) -> some View {
+        modifier(UIFont(size: size, weight: weight, mono: mono))
+    }
+}

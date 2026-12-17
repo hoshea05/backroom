@@ -35,6 +35,7 @@ struct ComposerField: NSViewRepresentable {
     @Binding var height: CGFloat
     var focusToken: UUID
     var textColor: NSColor = .labelColor
+    var fontSize: CGFloat = 14
     var onSend: () -> Void
     var onAttach: (Attachment) -> Void
     var onEscape: () -> Void
@@ -75,6 +76,10 @@ struct ComposerField: NSViewRepresentable {
         // Only push text in when it changed from outside (sent, slash pick), never while the
         // user is typing or composing with an input method; that would drop keystrokes.
         let c = context.coordinator
+        if tv.font?.pointSize != fontSize {
+            tv.font = .systemFont(ofSize: fontSize)
+            c.recalc()
+        }
         if text != c.lastText, !tv.hasMarkedText() {
             c.lastText = text
             if tv.string != text {

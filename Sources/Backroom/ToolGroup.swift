@@ -252,7 +252,7 @@ struct ToolGroupView: View {
                     Image(systemName: open ? "chevron.down" : "chevron.right")
                         .font(.system(size: 9, weight: .semibold))
                 }
-                .font(.callout)
+                .ui(13)
                 .foregroundStyle(.secondary)
                 .contentShape(Rectangle())
             }
@@ -278,7 +278,7 @@ struct DiffCount: View {
             if added > 0 { Text("+\(added)").foregroundStyle(.green) }
             if removed > 0 { Text("−\(removed)").foregroundStyle(.red) }
         }
-        .font(.system(.callout, design: .monospaced))
+        .ui(13, mono: true)
     }
 }
 
@@ -303,14 +303,14 @@ struct StepRowView: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .font(.callout)
+                .ui(13)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             if open {
                 ScrollView {
                     Text(row.detail.trimmingCharacters(in: .whitespacesAndNewlines))
-                        .font(row.kind == nil ? .callout : .system(.caption, design: .monospaced))
+                        .ui(row.kind == nil ? 13 : 12, mono: row.kind != nil)
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)

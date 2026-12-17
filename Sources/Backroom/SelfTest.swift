@@ -23,6 +23,7 @@ enum SelfTest {
                     }
                 }
             }.padding(16).frame(width: 640).background(Color(nsColor: .windowBackgroundColor))
+                .environment(\.textZoom, Double(env["BACKROOM_SELFTEST_ZOOM"] ?? "1") ?? 1)
             let r = ImageRenderer(content: view)
             if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
                let png = rep.representation(using: .png, properties: [:]) {

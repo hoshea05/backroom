@@ -44,18 +44,18 @@ struct InspectorView: View {
                                 VStack(alignment: .trailing, spacing: 2) {
                                     Text(eta?.text ?? "–").monospacedDigit()
                                     if let detail = eta?.detail {
-                                        Text(detail).font(.caption2).foregroundStyle(.secondary)
+                                        Text(detail).ui(12).foregroundStyle(.secondary)
                                     }
                                 }
                             }
-                            .font(.callout)
+                            .ui(13)
                             .help(eta == nil
                                   ? "Shows after the first completed task (needs a little spend history)."
                                   : "Estimated time until the balance runs out at your recent spend. Display only — no limit is enforced.")
                         }
                     }
                     if session.tokensIn + session.tokensCached + session.tokensOut > 0 {
-                        Text("This session").font(.caption).foregroundStyle(.secondary).padding(.top, 4)
+                        Text("This session").ui(12).foregroundStyle(.secondary).padding(.top, 4)
                         row("Tokens", Self.short(session.tokensIn + session.tokensCached + session.tokensOut))
                         row("Cache hit", cacheHit)
                         row("Cost (est.)", String(format: "¥%.2f", session.costCNY))
@@ -113,7 +113,7 @@ struct InspectorView: View {
                         }
                         if session.outputs.count > 5 {
                             Button(showAllOutputs ? "Show fewer" : "Show all (\(session.outputs.count))") { showAllOutputs.toggle() }
-                                .buttonStyle(.borderless).font(.caption)
+                                .buttonStyle(.borderless).ui(12)
                         }
                     }
                 }
@@ -138,7 +138,7 @@ struct InspectorView: View {
 
     private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.headline)
+            Text(title).ui(13, .medium).foregroundStyle(.secondary)
             content()
         }
     }
@@ -149,7 +149,7 @@ struct InspectorView: View {
             Spacer()
             Text(v).multilineTextAlignment(.trailing).lineLimit(2).truncationMode(.middle).monospacedDigit()
         }
-        .font(.callout)
+        .ui(13)
     }
 
     static func short(_ n: Double) -> String {

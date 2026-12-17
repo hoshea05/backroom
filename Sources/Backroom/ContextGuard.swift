@@ -17,10 +17,10 @@ struct ContextGuard: View {
             HStack(spacing: 10) {
                 Image(systemName: "gauge.with.dots.needle.67percent").foregroundStyle(.orange)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Long conversation: \(session.contextUsed / 1000)k tokens resent with every step").font(.callout)
+                    Text("Long conversation: \(session.contextUsed / 1000)k tokens resent with every step").ui(13)
                     Text(failed ? "Could not write the hand-off note. Try again or Compact."
                                 : "Compact it, or continue in a fresh session from a short hand-off note.")
-                        .font(.caption).foregroundStyle(failed ? .red : .secondary)
+                        .ui(12).foregroundStyle(failed ? .red : .secondary)
                 }
                 Spacer(minLength: 8)
                 Button(session.compacting ? "Compacting…" : "Compact") {
@@ -63,13 +63,13 @@ struct CheckpointCard: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "pause.circle.fill").foregroundStyle(.orange).font(.title3)
+            Image(systemName: "pause.circle.fill").foregroundStyle(.orange).ui(16)
             VStack(alignment: .leading, spacing: 3) {
-                Text("Paused after \(steps) steps to check the direction").font(.callout).bold()
+                Text("Paused after \(steps) steps to check the direction").ui(13).bold()
                 if let lastNote, !lastNote.isEmpty {
-                    Text("Last: " + lastNote).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Text("Last: " + lastNote).ui(12).foregroundStyle(.secondary).lineLimit(2)
                 }
-                Text("Continue, or type a correction below and press Return.").font(.caption).foregroundStyle(.secondary)
+                Text("Continue, or type a correction below and press Return.").ui(12).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
             Button("Continue") {

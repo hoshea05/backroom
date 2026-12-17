@@ -10,7 +10,7 @@ struct RateBadge: View {
                 Circle().fill(peak ? Color.orange : Color.green).frame(width: 7, height: 7)
                 Text(peak ? "Peak" : "Off-peak ½")
             }
-            .font(.caption)
+            .ui(12)
             .padding(.horizontal, 8).padding(.vertical, 3)
             .background(Capsule().fill(.quaternary.opacity(0.5)))
             .help((until.map { (peak ? "Full price until " : "Half price until ") + Self.time($0, from: ctx.date) + ". " } ?? "")
