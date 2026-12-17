@@ -138,10 +138,10 @@ final class AppStore: ObservableObject {
         case .newTask:
             s = ClaudeSession(project: project)
         case .session(_, let id):
-            s = ClaudeSession(project: project, resume: sessionLists[project.id]?.first { $0.id == id })
+            s = ClaudeSession(project: project, resume: sessionLists[project.id]?.first { $0.id == id }, background: true)
         case .claude(_, let file):
             guard let info = claudeLists[project.id]?.first(where: { $0.file == file }) else { return nil }
-            s = ClaudeSession(project: project, resume: info)   // read-only view until continued
+            s = ClaudeSession(project: project, resume: info, background: true)   // read-only until continued
         }
         s.onSessionID = { [weak self, weak s] sid in
             guard let self, let s else { return }

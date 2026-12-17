@@ -1,0 +1,33 @@
+# Changelog
+
+Changes collect under **Unreleased** and ship together. A release bumps the version in
+`scripts/build-app.sh` (`VERSION`) and installs with `./scripts/build-app.sh --install`.
+Released headings are never rewritten.
+
+## [Unreleased]
+### Changed
+- Permission mode menu: number keys removed (they did not work); click to pick.
+### Fixed
+- Opening a long conversation no longer freezes the window: it loads in the background
+  with a "Loading conversation…" indicator, then jumps to the newest message. Sending is
+  held until it has loaded.
+
+## [0.1.0] - 2026-12-17
+First version: Claude Code on DeepSeek (or Ollama / any Anthropic-compatible endpoint) in a
+native window.
+### Added
+- Sidebar with General and projects; drag to reorder and move; Delete without confirmation.
+- Claude Code conversations listed inside matching projects; Continue copies them over.
+- Effort levels Quick / Standard / Thorough; permission modes Auto / Manual / Accept edits /
+  Plan / Bypass, changeable mid-task.
+- Attachments (paste, drop, 📎), Markdown replies, folded tool rows and "Thought for Ns".
+- Info panel: balance, tokens, cost estimate, context with Compact, files changed.
+- Settings: providers with Keychain keys, import from Claude Code, blocked folders; FAQ (⌘?).
+- AI session titles: automatic after the first answer, plus Summarize Title / Summarize All
+  Titles; default names cut to 24 characters.
+### Fixed
+- Chat and imported conversations open at the newest message and follow streaming replies.
+- Drafts and attachments survive switching conversations.
+- The approval bar no longer captures Esc / Return typed in the input.
+- Return in the slash menu completes only commands that start with what you typed.
+- Quitting stops running Claude Code processes.

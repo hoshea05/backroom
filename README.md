@@ -25,7 +25,7 @@ Backroom reuses it instead of reinventing it.
   | Standard (default) | Short plan → build → one reviewer on the pro model. | everyday changes |
   | Thorough | Pro plan → 2 plan reviewers → **you approve the plan** → build and test → 3 parallel reviewers → pro verdict → ≤2 fix rounds. | features, hard bugs, data, releases |
 
-- **Permission modes** (chip next to Send, menu like Claude Code's, keys 1–4, changeable
+- **Permission modes** (chip next to Send, menu like Claude Code's, changeable
   mid-task): **Auto** (the app asks the provider's fast model whether each command is low-risk;
   pushes, uploads, deletes outside the project, sudo, keys and release scripts are asked;
   failures ask), Manual, Accept edits, Plan, and Bypass (enable in Settings). Claude Code's own

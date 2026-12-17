@@ -97,7 +97,7 @@ enum SessionIndex {
         return String(out.prefix(limit))
     }
 
-    /// Transcript events for showing an old conversation (main thread only).
+    /// Transcript events for showing an old conversation (pure; safe off the main thread).
     static func history(_ path: String) -> [[String: Any]] {
         guard let data = FileManager.default.contents(atPath: path) else { return [] }
         return data.split(separator: 0x0A).compactMap { line in

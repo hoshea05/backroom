@@ -184,7 +184,9 @@ struct ChatView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        if session.items.isEmpty {
+                        if session.loading {
+                            LoadingConversation()
+                        } else if session.items.isEmpty {
                             Text(project.id == AppStore.general.id ? "New session (General). Runs on \(store.activeProvider.name) in your home folder; move it to a project anytime." : "New task in \(project.name). Runs on \(store.activeProvider.name); nothing goes to Claude.")
                                 .foregroundStyle(.secondary)
                                 .padding(.top, 40)
@@ -216,6 +218,7 @@ struct ChatView: View {
                     if session.busy { DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) } }
                 }
                 .onChange(of: session.busy) { proxy.scrollTo("bottom", anchor: .bottom) }
+                .onChange(of: session.loading) { DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) } }
                 .onAppear { DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) } }
             }
             Divider()
@@ -232,7 +235,7 @@ struct ChatView: View {
             draft = session.draft
             attachments = session.draftAttachments
             // Focus the input for a new task; leave keyboard focus in the sidebar when browsing.
-            if session.items.isEmpty { focusToken = UUID() }
+            if session.sessionID == nil { focusToken = UUID() }
         }
         .onDisappear {
             session.draft = draft
@@ -412,7 +415,7 @@ struct ChatView: View {
         }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if text == "/clear" { draft = ""; store.newTask(in: project.id); return }
-        guard !text.isEmpty || !attachments.isEmpty, !session.busy else { return }
+        guard !text.isEmpty || !attachments.isEmpty, !session.busy, !session.loading else { return }
         let provider = store.activeProvider
         if provider.needsKey && !KeyStore.hasKey(provider.keychainService) {
             session.items.append(.note(text: "No API key for \(provider.name). Add it in Settings → Providers."))
@@ -560,6 +563,7 @@ struct ImportedView: View {
         VStack(spacing: 0) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
+                    if session.loading { LoadingConversation() }
                     ForEach(session.items) { ItemView(item: $0) }
                 }
                 .padding(16)
@@ -601,7 +605,19 @@ struct FAQToolbarButton: View {
     }
 }
 
-/// Claude-style permission mode picker: title, description, checkmark, number keys 1-4.
+/// Shown while a long conversation is read from disk.
+struct LoadingConversation: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text("Loading conversation…").foregroundStyle(.secondary)
+        }
+        .padding(.top, 40)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// Claude-style permission mode picker: title, description, checkmark.
 struct ModeChip: View {
     @EnvironmentObject var store: AppStore
     @ObservedObject var session: ClaudeSession
@@ -627,7 +643,7 @@ struct ModeChip: View {
                 Text("Permission mode · this session")
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(.horizontal, 10).padding(.bottom, 4)
-                ForEach(Array(modes.enumerated()), id: \.element) { i, m in
+                ForEach(modes, id: \.self) { m in
                     Button { pick(m) } label: {
                         HStack(alignment: .top) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -637,8 +653,6 @@ struct ModeChip: View {
                             Spacer(minLength: 16)
                             if m == session.mode {
                                 Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
-                            } else if i < 9 {
-                                Text("\(i + 1)").foregroundStyle(.secondary).monospacedDigit()
                             }
                         }
                         .padding(.horizontal, 10).padding(.vertical, 6)
@@ -656,10 +670,6 @@ struct ModeChip: View {
             }
             .padding(.vertical, 10)
             .frame(width: 330)
-            .onKeyPress(phases: .down) { press in
-                if let n = Int(press.characters), n >= 1, n <= modes.count { pick(modes[n - 1]); return .handled }
-                return .ignored
-            }
         }
     }
 

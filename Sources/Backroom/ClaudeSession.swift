@@ -11,6 +11,8 @@ final class ClaudeSession: ObservableObject {
     @Published var running = false
     @Published var costCNY: Double = 0
     @Published var sessionID: String?
+    /// True while an old conversation is read from disk (large ones take a moment).
+    @Published var loading = false
     // Session stats for the info panel.
     @Published var tokensIn: Double = 0
     @Published var tokensOut: Double = 0
@@ -43,14 +45,25 @@ final class ClaudeSession: ObservableObject {
     private var lastUsage: [String: [String: Any]] = [:]
     private var startedEffort: Effort?
 
-    init(project: Project, resume: SessionInfo? = nil) {
+    /// `background: true` reads the transcript off the main thread so the window never stalls.
+    init(project: Project, resume: SessionInfo? = nil, background: Bool = false) {
         self.project = project
         Self.live.add(self)
-        if let resume {
-            sessionID = resume.id
-            replay(SessionIndex.history(resume.file))
+        guard let resume else { return }
+        sessionID = resume.id
+        guard background else { replay(SessionIndex.history(resume.file)); return }
+        loading = true
+        let file = resume.file
+        Task.detached(priority: .userInitiated) {
+            let events = Events(list: SessionIndex.history(file))
+            await MainActor.run {
+                self.replay(events.list)
+                self.loading = false
+            }
         }
     }
+
+    private struct Events: @unchecked Sendable { let list: [[String: Any]] }
 
     /// Show an old conversation from its transcript.
     private var replaying = false

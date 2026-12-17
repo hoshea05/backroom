@@ -33,7 +33,7 @@ struct FAQView: View {
         review steps for that message. Change the models in **Settings → Providers**.
 
         ## Permission modes
-        Click the mode chip next to **Send** (or press 1–4 in its menu). It can change at any
+        Click the mode chip next to **Send**. It can change at any
         time, even while a task runs.
 
         | Mode | What runs without asking |
