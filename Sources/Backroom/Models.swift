@@ -71,7 +71,7 @@ enum Effort: String, CaseIterable, Identifiable {
     var help: String {
         switch self {
         case .quick: return "Just do it, with a one-line progress note after each step. Low thinking. Questions, one-line fixes, running a script."
-        case .standard: return "Asks a direction card when the task is unclear; short plan, build, one fast reviewer on the diff. Progress notes as it goes. Everyday changes."
+        case .standard: return "Asks a direction card when the task is unclear; short plan, build; one fast reviewer when the diff is over ~20 lines. Progress notes as it goes. Everyday changes."
         case .thorough: return "Always asks a direction card first; plan + 2 fast critics, you approve it; build and test; 2 fast reviewers; one pro verdict; 1 fix round. Features, hard bugs, data, releases."
         }
     }
@@ -120,7 +120,9 @@ enum Effort: String, CaseIterable, Identifiable {
                ask with the AskUserQuestion tool (2-4 concrete options, recommended first, each with its trade-off) and wait.
                Otherwise start right away.
             1. Write a short plan yourself (3-6 lines), then implement. Run tests.
-            2. If you changed any files, one reviewer subagent (default fast model — do NOT pass opus) reviews the diff against the request and project rules.
+            2. Check the size of your change (git diff --stat, or count the lines you wrote).
+               Over ~20 changed lines: one reviewer subagent (default fast model — do NOT pass opus) reviews the diff against the request and project rules.
+               20 lines or fewer: skip the subagent; re-read your own diff once against the request.
             3. Fix real issues once.
             """
         case .thorough:
@@ -248,7 +250,9 @@ enum AskUserQuestion {
 // MARK: - Cost
 
 enum Pricing {
-    /// DeepSeek peak = Mon-Fri 01-04 and 06-10 UTC; off-peak is half price.
+    /// DeepSeek peak = Mon-Fri 01-04 and 06-10 UTC (09-12 and 14-18 Beijing); off-peak is half
+    /// price (api-docs.deepseek.com/quick_start/pricing). Chinese public holidays are off-peak
+    /// all day there; they are not detected here, so those days show as peak.
     static func multiplier(at date: Date = Date()) -> Double {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "UTC")!
@@ -257,6 +261,19 @@ enum Pricing {
         let weekday = (2...6).contains(wd)
         let peak = weekday && ((1..<4).contains(h) || (6..<10).contains(h))
         return peak ? 1.0 : 0.5
+    }
+
+    /// When the rate next changes (peak windows start and end on the hour, UTC).
+    static func nextChange(after date: Date = Date()) -> Date? {
+        let now = multiplier(at: date)
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        guard var t = cal.dateInterval(of: .hour, for: date)?.start else { return nil }
+        for _ in 0..<(24 * 7) {
+            t = t.addingTimeInterval(3600)
+            if multiplier(at: t) != now { return t }
+        }
+        return nil
     }
 
     /// usage: a modelUsage entry from Claude Code's result event.

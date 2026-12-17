@@ -39,7 +39,7 @@ struct InspectorView: View {
                                                    activeSeconds: session.activeSeconds,
                                                    pace: UsageLog.dailyPace())
                             HStack(alignment: .firstTextBaseline) {
-                                Text("ETA").foregroundStyle(.secondary)
+                                Text("Est. runs out in").foregroundStyle(.secondary)
                                 Spacer()
                                 VStack(alignment: .trailing, spacing: 2) {
                                     Text(eta?.text ?? "–").monospacedDigit()

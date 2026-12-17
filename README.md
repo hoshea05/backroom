@@ -74,5 +74,8 @@ Terminal alternative: `./scripts/dsc <project-folder>` runs the same setup in th
 - Backroom itself sends nothing anywhere. Its data (projects, providers, blocked folders,
   indexes) lives in `~/.claude-ds`.
 
+## Development
+Commit, release and deploy rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
 ## License
 MIT

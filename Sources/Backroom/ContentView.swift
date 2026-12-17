@@ -281,6 +281,9 @@ struct ChatView: View {
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in pinBottom(proxy) }
             }
             Divider()
+            if let steps = session.checkpoint, !session.busy {
+                CheckpointCard(session: session, steps: steps)
+            }
             if session.contextUsed > ContextGuard.threshold, !session.busy, session.pending.isEmpty {
                 ContextGuard(session: session, project: project)
             }
@@ -326,6 +329,7 @@ struct ChatView: View {
                     ForEach(store.providers) { Text($0.name).tag($0.id) }
                 }
                 .help("Model provider (edit in Settings)")
+                if store.activeProvider.offPeakHalfPrice { RateBadge() }
                 FAQToolbarButton()
                 Button {
                     store.newTask(in: project.id)

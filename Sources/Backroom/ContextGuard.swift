@@ -45,3 +45,40 @@ struct ContextGuard: View {
         }
     }
 }
+
+/// Shown when Backroom paused a long turn: what it did last, Continue, or type a correction.
+struct CheckpointCard: View {
+    @EnvironmentObject var store: AppStore
+    @ObservedObject var session: ClaudeSession
+    let steps: Int
+
+    private var lastNote: String? {
+        for item in session.items.reversed() {
+            if case .assistant(_, let t) = item {
+                return t.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: .newlines).last
+            }
+        }
+        return nil
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "pause.circle.fill").foregroundStyle(.orange).font(.title3)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Paused after \(steps) steps to check the direction").font(.callout).bold()
+                if let lastNote, !lastNote.isEmpty {
+                    Text("Last: " + lastNote).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Text("Continue, or type a correction below and press Return.").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Button("Continue") {
+                session.send("Continue where you left off.", effort: store.effort, provider: store.activeProvider)
+            }
+            .buttonStyle(.borderedProminent)
+            Button("Stop") { session.checkpoint = nil }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(Color.orange.opacity(0.08))
+    }
+}

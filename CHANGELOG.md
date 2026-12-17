@@ -1,11 +1,15 @@
 # Changelog
 
-Changes collect under **Unreleased** and ship together. A release bumps the version in
-`scripts/build-app.sh` (`VERSION`) and installs with `./scripts/build-app.sh --install`.
-Released headings are never rewritten.
+Changes collect under **Unreleased** and ship together as a patch release by default.
+Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released headings are
+never rewritten.
 
 ## [Unreleased]
 ### Added
+- Rate badge in the toolbar: DeepSeek **Peak** or **Off-peak · ½ price**, and until when (your
+  Mac's time). Hours from DeepSeek's pricing page: peak is Mon–Fri 01–04 and 06–10 UTC.
+- Check-in pause (Settings → **Pause to check in after**, default 25 steps): a long turn
+  stops and shows what it did last, with **Continue** or room to type a correction.
 - Direction cards: Standard asks a question card (2–4 approaches) when a task is unclear;
   Thorough always asks one before planning, so work starts in the direction you picked.
 - Progress notes: on every level the model writes one short line after each step
@@ -19,7 +23,7 @@ Released headings are never rewritten.
   next) for you to check and send.
 - App icon: warm arch doorway with an amber slit of light on cream
   (`assets/AppIcon.svg`; `scripts/make-icon.sh` rebuilds `assets/AppIcon.icns`).
-- Usage ETA in the info panel: estimated time until the DeepSeek balance runs out, from
+- **Est. runs out in** (info panel): estimated time until the DeepSeek balance runs out, from
   your recent daily spend (`~/.claude-ds/backroom-usage.json`) or this session's active
   burn rate. Display only — no limit is enforced.
 - AskUserQuestion opens as a real question card (options, multi-select, free-text answer,
@@ -29,6 +33,8 @@ Released headings are never rewritten.
 - Jump-to-bottom arrow: when you scroll far up in a long conversation, a small ↓ button
   (bottom-right) takes you back to the newest message.
 ### Changed
+- Standard skips its reviewer subagent when the change is 20 lines or fewer (it re-reads its
+  own diff instead).
 - Tool steps fold like the Claude app: one headline such as "Created and edited
   code-review.md, ran a command +30 −1" (live: "Writing code-review.md"). Expanding shows a
   compact card with one line per step; runs of reads, searches, new files and edits share a
