@@ -150,14 +150,10 @@ struct PermissionRequest: Identifiable {
     let suggestions: [Any]
 }
 
-// MARK: - Cost (DeepSeek prices, CNY per 1M tokens; editable in Settings later)
+// MARK: - Cost
 
 enum Pricing {
-    struct Rate { let hit: Double; let miss: Double; let out: Double }
-    static let flash = Rate(hit: 0.04, miss: 2.0, out: 8.0)
-    static let pro = Rate(hit: 0.3, miss: 9.0, out: 27.0)
-
-    /// Peak = Mon-Fri 01-04 and 06-10 UTC; off-peak is half price.
+    /// DeepSeek peak = Mon-Fri 01-04 and 06-10 UTC; off-peak is half price.
     static func multiplier(at date: Date = Date()) -> Double {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "UTC")!
@@ -168,12 +164,11 @@ enum Pricing {
         return peak ? 1.0 : 0.5
     }
 
-    /// modelUsage entry from Claude Code's result event.
-    static func cny(model: String, usage: [String: Any]) -> Double {
-        let rate = model.contains("pro") ? pro : flash
+    /// usage: a modelUsage entry from Claude Code's result event.
+    static func cost(_ p: Provider.Price, usage: [String: Any]) -> Double {
         let input = (usage["inputTokens"] as? Double) ?? 0
         let cached = (usage["cacheReadInputTokens"] as? Double) ?? 0
         let output = (usage["outputTokens"] as? Double) ?? 0
-        return (input * rate.miss + cached * rate.hit + output * rate.out) / 1_000_000
+        return (input * p.input + cached * p.cacheHit + output * p.output) / 1_000_000
     }
 }

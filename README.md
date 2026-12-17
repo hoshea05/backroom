@@ -11,7 +11,11 @@ project `CLAUDE.md`, subagents), and DeepSeek officially supports it through an
 Anthropic-compatible endpoint, so Backroom reuses it instead of reinventing it.
 
 ## Features (v0.1)
-- Project list; each project keeps its own conversation (resume, or **New Task**).
+- Projects with their past conversations underneath (like the Claude app): open, continue,
+  rename, move to Trash; projects can be renamed, reordered and removed from the list.
+- **Providers** (Settings → Providers): DeepSeek, local Ollama, or any Anthropic-compatible
+  endpoint. Edit base URL, models (main / pro / fast), API key (stored in the Keychain) and
+  prices; switch the active one from the toolbar.
 - Streaming chat with tool calls (commands, edited files) and their output.
 - **Approval bar** for every action Claude Code would ask about: Allow / Deny /
   Allow all edits this task.

@@ -10,12 +10,22 @@ enum SelfTest {
 
     static func run(dir: String) {
         let env = ProcessInfo.processInfo.environment
+        if env["BACKROOM_SELFTEST_LIST"] != nil {
+            let list = SessionIndex.list(projectPath: dir)
+            for s in list { print("SESSION:", s.id.prefix(8), s.date, s.title) }
+            if let first = list.first {
+                let replayed = ClaudeSession(project: Project(name: "x", path: dir), resume: first)
+                print("REPLAY items:", replayed.items.count)
+                for item in replayed.items.prefix(6) { print("  ", item.id.prefix(10), String(describing: item).prefix(110)) }
+            }
+            exit(0)
+        }
         let prompt = env["BACKROOM_SELFTEST_PROMPT"] ?? "Create hello.txt containing hi, then run `cat hello.txt`."
         let level = SlowLevel(rawValue: env["BACKROOM_SELFTEST_LEVEL"] ?? "off") ?? .off
         let session = ClaudeSession(project: Project(name: "selftest", path: dir))
         var answered = 0
         var started = Date()
-        session.send(prompt, level: level, thinking: .low)
+        session.send(prompt, level: level, thinking: .low, provider: ProviderStore.load().first ?? .deepSeek)
         started = Date()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
             MainActor.assumeIsolated {

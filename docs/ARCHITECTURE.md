@@ -7,7 +7,8 @@ Backroom.app (SwiftUI)
        -p --input-format stream-json --output-format stream-json --verbose
        --permission-prompt-tool stdio   (approvals come back to the app)
        --append-system-prompt <slow-cook protocol>   (when a level is on)
-       --resume <session id>            (continue the last task)
+       --settings <provider json>       (base URL, models, key helper of the active provider)
+       --resume <session id>            (continue a saved conversation)
 ```
 
 - `ClaudeSession.swift`: process lifecycle, writes user turns and `control_response`s to
@@ -15,6 +16,11 @@ Backroom.app (SwiftUI)
   `user` (tool_result), `control_request/can_use_tool` (approval), `result` (usage → cost).
 - `Models.swift`: projects, slow-cook protocol text, DeepSeek prices, blocked-folder check.
 - `ContentView.swift`: sidebar, chat, approval bar, toolbar (level, thinking, New Task), settings.
+- `Providers.swift`: provider profiles (`~/.claude-ds/backroom-providers.json`); keys in the
+  login Keychain via `/usr/bin/security`, read by Claude Code's `apiKeyHelper`.
+- `SessionIndex.swift`: lists past conversations from Claude Code's transcripts
+  (`~/.claude-ds/projects/<slug>/*.jsonl`), custom titles, replay, move to Trash.
+- `SettingsView.swift`: General and Providers tabs.
 - `SelfTest.swift`: headless pipeline check used during development
   (`BACKROOM_SELFTEST_DIR=<empty dir> .build/debug/Backroom`).
 

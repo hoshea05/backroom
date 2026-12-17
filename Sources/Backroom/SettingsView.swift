@@ -1,0 +1,164 @@
+import SwiftUI
+
+struct SettingsView: View {
+    var body: some View {
+        TabView {
+            GeneralSettings()
+                .tabItem { Label("General", systemImage: "gearshape") }
+            ProviderSettings()
+                .tabItem { Label("Providers", systemImage: "server.rack") }
+        }
+        .frame(width: 620, height: 520)
+    }
+}
+
+struct GeneralSettings: View {
+    @EnvironmentObject var store: AppStore
+
+    var body: some View {
+        Form {
+            Picker("Default slow-cook level", selection: Binding(get: { store.slowLevel }, set: { store.slowLevel = $0 })) {
+                ForEach(SlowLevel.allCases) { Text($0.label).tag($0) }
+            }
+            Picker("Thinking effort", selection: Binding(get: { store.thinking }, set: { store.thinking = $0 })) {
+                ForEach(Thinking.allCases) { Text($0.rawValue).tag($0) }
+            }
+            LabeledContent("Config folder", value: Paths.configDir.replacingOccurrences(of: Paths.home, with: "~"))
+            LabeledContent("Blocked folders", value: "\(Paths.blockedRoots().count) in blocked-paths.txt")
+            HStack {
+                Button("Open config folder") { NSWorkspace.shared.open(URL(fileURLWithPath: Paths.configDir)) }
+                Button("Edit blocked folders") {
+                    if !FileManager.default.fileExists(atPath: Paths.blockedFile) {
+                        FileManager.default.createFile(atPath: Paths.blockedFile,
+                                                       contents: Data("# One folder per line. Backroom never runs inside these.\n".utf8))
+                    }
+                    NSWorkspace.shared.open(URL(fileURLWithPath: Paths.blockedFile))
+                }
+            }
+        }
+        .padding(20)
+    }
+}
+
+struct ProviderSettings: View {
+    @EnvironmentObject var store: AppStore
+    @State private var selected: Provider.ID?
+
+    var body: some View {
+        HSplitView {
+            VStack(spacing: 0) {
+                List(selection: $selected) {
+                    ForEach(store.providers) { p in
+                        HStack {
+                            Text(p.name)
+                            Spacer()
+                            if p.id == store.activeProvider.id {
+                                Text("Active").font(.caption).foregroundStyle(.green)
+                            }
+                        }
+                        .tag(p.id)
+                    }
+                }
+                HStack {
+                    Menu {
+                        Button("DeepSeek") { add(.deepSeek) }
+                        Button("Ollama (local)") { add(.ollama) }
+                        Button("Custom (Anthropic-compatible)") { add(.custom()) }
+                    } label: { Image(systemName: "plus") }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    Button {
+                        if let id = selected, store.providers.count > 1 {
+                            store.providers.removeAll { $0.id == id }
+                            store.saveProviders()
+                            selected = store.providers.first?.id
+                        }
+                    } label: { Image(systemName: "minus") }
+                    .buttonStyle(.borderless)
+                    .disabled(store.providers.count <= 1)
+                    Spacer()
+                }
+                .padding(6)
+            }
+            .frame(minWidth: 170, maxWidth: 200)
+
+            if let i = store.providers.firstIndex(where: { $0.id == selected }) {
+                ProviderEditor(provider: $store.providers[i])
+                    .id(store.providers[i].id)
+            } else {
+                Text("Select a provider").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .onAppear { selected = selected ?? store.activeProvider.id }
+    }
+
+    private func add(_ template: Provider) {
+        var p = template
+        p.id = UUID()
+        store.providers.append(p)
+        store.saveProviders()
+        selected = p.id
+    }
+}
+
+struct ProviderEditor: View {
+    @EnvironmentObject var store: AppStore
+    @Binding var provider: Provider
+    @State private var keyDraft = ""
+    @State private var keyStatus = ""
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Name", text: $provider.name)
+                TextField("Base URL", text: $provider.baseURL)
+                    .help("Anthropic-compatible endpoint. DeepSeek: https://api.deepseek.com/anthropic · Ollama: http://localhost:11434")
+            }
+            Section("Models") {
+                TextField("Main", text: $provider.mainModel)
+                TextField("Pro (plans, verdicts)", text: $provider.proModel)
+                TextField("Fast (subagents)", text: $provider.fastModel)
+            }
+            Section("API key") {
+                Toggle("Needs an API key", isOn: Binding(
+                    get: { provider.needsKey },
+                    set: { provider.keychainService = $0 ? "backroom-\(provider.id.uuidString.prefix(8))" : "" }))
+                if provider.needsKey {
+                    LabeledContent("Keychain item", value: provider.keychainService)
+                    HStack {
+                        SecureField(KeyStore.hasKey(provider.keychainService) ? "Saved · paste to replace" : "Paste key",
+                                    text: $keyDraft)
+                        Button("Save") {
+                            keyStatus = KeyStore.save(keyDraft, service: provider.keychainService) ? "Saved" : "Failed"
+                            keyDraft = ""
+                        }
+                        .disabled(keyDraft.isEmpty)
+                    }
+                    if !keyStatus.isEmpty { Text(keyStatus).font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+            Section("Prices per 1M tokens (for the cost estimate)") {
+                priceRow("Main", $provider.mainPrice)
+                priceRow("Pro", $provider.proPrice)
+                Toggle("Half price off-peak (DeepSeek hours)", isOn: $provider.offPeakHalfPrice)
+            }
+            HStack {
+                Spacer()
+                Button("Use this provider") { store.activeProvider = provider }
+                    .disabled(provider.id == store.activeProvider.id)
+            }
+        }
+        .formStyle(.grouped)
+        .onChange(of: provider) { store.saveProviders() }
+    }
+
+    private func priceRow(_ label: String, _ price: Binding<Provider.Price>) -> some View {
+        HStack {
+            Text(label).frame(width: 40, alignment: .leading)
+            TextField("Input", value: price.input, format: .number)
+            TextField("Cached", value: price.cacheHit, format: .number)
+            TextField("Output", value: price.output, format: .number)
+        }
+        .textFieldStyle(.roundedBorder)
+    }
+}

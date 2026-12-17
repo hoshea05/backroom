@@ -3,39 +3,29 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject var store: AppStore
     @State private var alert: String?
+    @State private var renaming: RenameTarget?
+    @State private var renameText = ""
+    @State private var confirmDelete: (SessionInfo, UUID)?
+
+    enum RenameTarget: Identifiable {
+        case project(UUID)
+        case session(SessionInfo, UUID)
+        var id: String {
+            switch self {
+            case .project(let p): return "p" + p.uuidString
+            case .session(let s, _): return "s" + s.id
+            }
+        }
+    }
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $store.selection) {
-                Section("Projects") {
-                    ForEach(store.projects) { p in
-                        Label(p.name, systemImage: "folder")
-                            .tag(p.id)
-                            .help(p.path)
-                            .contextMenu {
-                                Button("Show in Finder") {
-                                    NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: p.path)
-                                }
-                                Button("Remove from list", role: .destructive) { store.remove(p) }
-                            }
-                    }
-                }
-            }
-            .navigationSplitViewColumnWidth(min: 180, ideal: 210)
-            .safeAreaInset(edge: .bottom) {
-                Button {
-                    alert = store.addProject()
-                } label: {
-                    Label("Add Project", systemImage: "plus")
-                }
-                .buttonStyle(.borderless)
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            sidebar
         } detail: {
-            if let id = store.selection, let p = store.projects.first(where: { $0.id == id }) {
-                ChatView(session: store.session(for: p), project: p)
-                    .id(p.id)
+            if let sel = store.selection, let project = store.project(sel.projectID),
+               let session = store.session(for: sel) {
+                ChatView(session: session, project: project)
+                    .id(sel)
             } else {
                 ContentUnavailableView("Add a project", systemImage: "folder.badge.plus",
                                        description: Text("Pick a code folder to start."))
@@ -43,6 +33,85 @@ struct ContentView: View {
         }
         .alert(alert ?? "", isPresented: Binding(get: { alert != nil }, set: { if !$0 { alert = nil } })) {
             Button("OK") { alert = nil }
+        }
+        .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name", text: $renameText)
+            Button("Save") {
+                switch renaming {
+                case .project(let id): store.renameProject(id, to: renameText)
+                case .session(let s, let pid): store.renameSession(s, in: pid, to: renameText)
+                case nil: break
+                }
+                renaming = nil
+            }
+            Button("Cancel", role: .cancel) { renaming = nil }
+        }
+        .confirmationDialog("Move this conversation to the Trash?",
+                            isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })) {
+            Button("Move to Trash", role: .destructive) {
+                if let (s, pid) = confirmDelete { store.deleteSession(s, in: pid) }
+                confirmDelete = nil
+            }
+        }
+    }
+
+    private var sidebar: some View {
+        List(selection: $store.selection) {
+            ForEach(store.projects) { p in
+                DisclosureGroup(isExpanded: Binding(
+                    get: { store.expanded.contains(p.id) },
+                    set: { if $0 { store.expanded.insert(p.id); store.refresh(p.id) } else { store.expanded.remove(p.id) } })
+                ) {
+                    Button {
+                        store.newTask(in: p.id)
+                    } label: {
+                        Label("New Task", systemImage: "plus.bubble")
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                    if case .newTask(let pid, let token) = store.selection, pid == p.id {
+                        Label("New task", systemImage: "bubble.left")
+                            .tag(Selection.newTask(project: pid, token: token))
+                    }
+                    ForEach(store.sessionLists[p.id] ?? []) { s in
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(s.title).lineLimit(1)
+                            Text(s.date, format: .relative(presentation: .named))
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                        .tag(Selection.session(project: p.id, id: s.id))
+                        .contextMenu {
+                            Button("Rename…") { renameText = s.title; renaming = .session(s, p.id) }
+                            Button("Move to Trash…", role: .destructive) { confirmDelete = (s, p.id) }
+                        }
+                    }
+                } label: {
+                    Label(p.name, systemImage: "folder")
+                        .help(p.path)
+                        .contextMenu {
+                            Button("New Task") { store.newTask(in: p.id) }
+                            Button("Rename…") { renameText = p.name; renaming = .project(p.id) }
+                            Button("Move Up") { store.moveProject(p.id, by: -1) }
+                            Button("Move Down") { store.moveProject(p.id, by: 1) }
+                            Button("Show in Finder") {
+                                NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: p.path)
+                            }
+                            Divider()
+                            Button("Remove from list", role: .destructive) { store.removeProject(p.id) }
+                        }
+                }
+            }
+        }
+        .navigationSplitViewColumnWidth(min: 200, ideal: 240)
+        .safeAreaInset(edge: .bottom) {
+            Button {
+                alert = store.addProject()
+            } label: {
+                Label("Add Project", systemImage: "plus")
+            }
+            .buttonStyle(.borderless)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
@@ -59,9 +128,7 @@ struct ChatView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         if session.items.isEmpty {
-                            Text(project.lastSessionID == nil
-                                 ? "New task in \(project.name). Runs on DeepSeek; nothing goes to Claude."
-                                 : "Continues the last task in \(project.name). Use New Task to start fresh.")
+                            Text("New task in \(project.name). Runs on \(store.activeProvider.name); nothing goes to Claude.")
                                 .foregroundStyle(.secondary)
                                 .padding(.top, 40)
                                 .frame(maxWidth: .infinity)
@@ -82,6 +149,7 @@ struct ChatView: View {
                 .onChange(of: session.items.count) {
                     withAnimation { proxy.scrollTo(session.busy ? "busy" : session.items.last?.id, anchor: .bottom) }
                 }
+                .onAppear { proxy.scrollTo(session.items.last?.id, anchor: .bottom) }
             }
             Divider()
             if let req = session.pending.first {
@@ -102,16 +170,18 @@ struct ChatView: View {
                     ForEach(Thinking.allCases) { Text("Think: \($0.rawValue)").tag($0) }
                 }
                 .help("Model thinking effort")
+                Picker("Provider", selection: Binding(get: { store.activeProvider.id },
+                                                      set: { id in if let p = store.providers.first(where: { $0.id == id }) { store.activeProvider = p } })) {
+                    ForEach(store.providers) { Text($0.name).tag($0.id) }
+                }
+                .help("Model provider (edit in Settings)")
                 Button {
-                    store.newTask(for: project)
+                    store.newTask(in: project.id)
                 } label: {
                     Label("New Task", systemImage: "square.and.pencil")
                 }
-                .help("Start a fresh conversation")
+                .help("Start a fresh conversation in this project")
             }
-        }
-        .onAppear {
-            if session.sessionID == nil { session.sessionID = project.lastSessionID }
         }
     }
 
@@ -139,14 +209,19 @@ struct ChatView: View {
                 Text(String(format: "¥%.2f", session.costCNY))
                     .font(.caption).monospacedDigit()
                     .foregroundStyle(.secondary)
-                    .help("DeepSeek cost of this session (estimate, CNY)")
+                    .help("Estimated cost of this conversation since it was opened")
             }
         }
         .padding(12)
     }
 
     private func send() {
-        session.send(draft, level: store.slowLevel, thinking: store.thinking)
+        let provider = store.activeProvider
+        if provider.needsKey && !KeyStore.hasKey(provider.keychainService) {
+            session.items.append(.note(text: "No API key for \(provider.name). Add it in Settings → Providers."))
+            return
+        }
+        session.send(draft, level: store.slowLevel, thinking: store.thinking, provider: provider)
         draft = ""
     }
 }
@@ -233,34 +308,5 @@ struct ApprovalView: View {
         }
         .padding(12)
         .background(Color.orange.opacity(0.08))
-    }
-}
-
-struct SettingsView: View {
-    @EnvironmentObject var store: AppStore
-
-    var body: some View {
-        Form {
-            Picker("Default slow-cook level", selection: Binding(get: { store.slowLevel }, set: { store.slowLevel = $0 })) {
-                ForEach(SlowLevel.allCases) { Text($0.label).tag($0) }
-            }
-            Picker("Thinking effort", selection: Binding(get: { store.thinking }, set: { store.thinking = $0 })) {
-                ForEach(Thinking.allCases) { Text($0.rawValue).tag($0) }
-            }
-            LabeledContent("Config folder", value: Paths.configDir.replacingOccurrences(of: Paths.home, with: "~"))
-            LabeledContent("Blocked folders", value: "\(Paths.blockedRoots().count) in blocked-paths.txt")
-            HStack {
-                Button("Open config folder") { NSWorkspace.shared.open(URL(fileURLWithPath: Paths.configDir)) }
-                Button("Edit blocked folders") {
-                    if !FileManager.default.fileExists(atPath: Paths.blockedFile) {
-                        FileManager.default.createFile(atPath: Paths.blockedFile,
-                                                       contents: Data("# One folder per line. Backroom never runs inside these.\n".utf8))
-                    }
-                    NSWorkspace.shared.open(URL(fileURLWithPath: Paths.blockedFile))
-                }
-            }
-        }
-        .padding(20)
-        .frame(width: 460)
     }
 }

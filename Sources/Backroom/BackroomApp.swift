@@ -10,7 +10,7 @@ struct BackroomApp: App {
         WindowGroup("Backroom") {
             ContentView()
                 .environmentObject(store)
-                .frame(minWidth: 860, minHeight: 560)
+                .frame(minWidth: 900, minHeight: 580)
         }
         Settings {
             SettingsView()
@@ -31,13 +31,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
+/// Sidebar row identity: a fresh task in a project, or a saved session.
+enum Selection: Hashable {
+    case newTask(project: UUID, token: UUID)
+    case session(project: UUID, id: String)
+
+    var projectID: UUID {
+        switch self {
+        case .newTask(let p, _), .session(let p, _): return p
+        }
+    }
+}
+
 @MainActor
 final class AppStore: ObservableObject {
     @Published var projects: [Project] = ProjectStore.load()
-    @Published var selection: Project.ID?
+    @Published var providers: [Provider] = ProviderStore.load()
+    @Published var sessionLists: [UUID: [SessionInfo]] = [:]
+    @Published var selection: Selection?
+    @Published var expanded: Set<UUID> = []
     @AppStorage("slowLevel") var slowLevelRaw = SlowLevel.medium.rawValue
     @AppStorage("thinking") var thinkingRaw = Thinking.high.rawValue
-    private var sessions: [Project.ID: ClaudeSession] = [:]
+    @AppStorage("activeProvider") var activeProviderRaw = ""
+    private var sessions: [Selection: ClaudeSession] = [:]
 
     var slowLevel: SlowLevel {
         get { SlowLevel(rawValue: slowLevelRaw) ?? .medium }
@@ -47,35 +63,73 @@ final class AppStore: ObservableObject {
         get { Thinking(rawValue: thinkingRaw) ?? .high }
         set { thinkingRaw = newValue.rawValue; objectWillChange.send() }
     }
-
-    init() {
-        selection = projects.first?.id
+    var activeProvider: Provider {
+        get { providers.first { $0.id.uuidString == activeProviderRaw } ?? providers.first ?? .deepSeek }
+        set { activeProviderRaw = newValue.id.uuidString; objectWillChange.send() }
     }
 
-    func session(for project: Project) -> ClaudeSession {
-        if let s = sessions[project.id] { return s }
-        let s = ClaudeSession(project: project)
-        s.onSessionID = { [weak self] sid in self?.remember(sid, for: project.id) }
-        sessions[project.id] = s
+    init() {
+        for p in projects { sessionLists[p.id] = SessionIndex.list(projectPath: p.path) }
+        if let first = projects.first {
+            expanded.insert(first.id)
+            selection = .newTask(project: first.id, token: UUID())
+        }
+    }
+
+    func project(_ id: UUID) -> Project? { projects.first { $0.id == id } }
+
+    // MARK: Sessions
+
+    func session(for sel: Selection) -> ClaudeSession? {
+        if let s = sessions[sel] { return s }
+        guard let project = project(sel.projectID) else { return nil }
+        let s: ClaudeSession
+        switch sel {
+        case .newTask:
+            s = ClaudeSession(project: project)
+        case .session(_, let id):
+            let info = sessionLists[project.id]?.first { $0.id == id }
+            s = ClaudeSession(project: project, resume: info)
+        }
+        s.onSessionID = { [weak self, weak s] sid in
+            guard let self, let s else { return }
+            let key = Selection.session(project: project.id, id: sid)
+            if self.sessions[key] == nil {
+                self.sessions[key] = s
+                self.refresh(project.id)
+                if case .newTask = self.selection, self.sessions[self.selection!] === s { self.selection = key }
+            }
+        }
+        s.onTurnEnd = { [weak self] in self?.refresh(project.id) }
+        sessions[sel] = s
         return s
     }
 
-    /// Drop the running process and start a fresh conversation.
-    func newTask(for project: Project) {
-        sessions[project.id]?.stop()
-        sessions[project.id] = nil
-        if let i = projects.firstIndex(where: { $0.id == project.id }) {
-            projects[i].lastSessionID = nil
-            ProjectStore.save(projects)
-        }
-        objectWillChange.send()
+    func newTask(in projectID: UUID) {
+        expanded.insert(projectID)
+        selection = .newTask(project: projectID, token: UUID())
     }
 
-    func remember(_ sid: String, for id: Project.ID) {
-        guard let i = projects.firstIndex(where: { $0.id == id }) else { return }
-        projects[i].lastSessionID = sid
-        ProjectStore.save(projects)
+    func refresh(_ projectID: UUID) {
+        guard let p = project(projectID) else { return }
+        sessionLists[projectID] = SessionIndex.list(projectPath: p.path)
     }
+
+    func renameSession(_ s: SessionInfo, in projectID: UUID, to title: String) {
+        SessionIndex.rename(s.id, to: title)
+        refresh(projectID)
+    }
+
+    func deleteSession(_ s: SessionInfo, in projectID: UUID) {
+        let key = Selection.session(project: projectID, id: s.id)
+        sessions[key]?.stop()
+        sessions[key] = nil
+        SessionIndex.trash(s)
+        if selection == key { newTask(in: projectID) }
+        refresh(projectID)
+    }
+
+    // MARK: Projects
 
     @discardableResult
     func addProject() -> String? {
@@ -89,15 +143,38 @@ final class AppStore: ObservableObject {
         let p = Project(name: url.lastPathComponent, path: url.path)
         projects.append(p)
         ProjectStore.save(projects)
-        selection = p.id
+        sessionLists[p.id] = SessionIndex.list(projectPath: p.path)
+        newTask(in: p.id)
         return nil
     }
 
-    func remove(_ project: Project) {
-        sessions[project.id]?.stop()
-        sessions[project.id] = nil
-        projects.removeAll { $0.id == project.id }
+    func renameProject(_ id: UUID, to name: String) {
+        guard let i = projects.firstIndex(where: { $0.id == id }),
+              !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        projects[i].name = name
         ProjectStore.save(projects)
-        if selection == project.id { selection = projects.first?.id }
     }
+
+    func moveProject(_ id: UUID, by offset: Int) {
+        guard let i = projects.firstIndex(where: { $0.id == id }) else { return }
+        let j = i + offset
+        guard projects.indices.contains(j) else { return }
+        projects.swapAt(i, j)
+        ProjectStore.save(projects)
+    }
+
+    /// Removes from the list only; the folder and its transcripts stay on disk.
+    func removeProject(_ id: UUID) {
+        for (key, s) in sessions where key.projectID == id { s.stop(); sessions[key] = nil }
+        projects.removeAll { $0.id == id }
+        sessionLists[id] = nil
+        ProjectStore.save(projects)
+        if selection?.projectID == id {
+            selection = projects.first.map { .newTask(project: $0.id, token: UUID()) }
+        }
+    }
+
+    // MARK: Providers
+
+    func saveProviders() { ProviderStore.save(providers) }
 }

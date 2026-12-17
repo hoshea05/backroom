@@ -14,6 +14,9 @@ final class ClaudeSession: ObservableObject {
 
     let project: Project
     var onSessionID: ((String) -> Void)?
+    var onTurnEnd: (() -> Void)?
+    private var provider: Provider = .deepSeek
+    private var startedProvider: Provider?
 
     private var process: Process?
     private var stdin: FileHandle?
@@ -22,8 +25,28 @@ final class ClaudeSession: ObservableObject {
     private var startedLevel: SlowLevel?
     private var startedThinking: Thinking?
 
-    init(project: Project) {
+    init(project: Project, resume: SessionInfo? = nil) {
         self.project = project
+        if let resume {
+            sessionID = resume.id
+            replay(SessionIndex.history(resume.file))
+        }
+    }
+
+    /// Show an old conversation from its transcript.
+    private func replay(_ events: [[String: Any]]) {
+        for o in events {
+            if o["type"] as? String == "user", let msg = o["message"] as? [String: Any] {
+                var text = ""
+                if let s = msg["content"] as? String { text = s }
+                else if let arr = msg["content"] as? [[String: Any]] {
+                    text = arr.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
+                }
+                text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty && !text.hasPrefix("<") { items.append(.user(text: text)) }
+            }
+            handle(o)
+        }
     }
 
     // MARK: Start / stop
@@ -49,7 +72,7 @@ final class ClaudeSession: ObservableObject {
         return s.isEmpty ? fallback : s + ":" + fallback
     }()
 
-    func start(level: SlowLevel, thinking: Thinking, resume: String?) {
+    func start(level: SlowLevel, thinking: Thinking, provider: Provider, resume: String?) {
         guard process == nil else { return }
         if Paths.isBlocked(project.path) {
             items.append(.note(text: "Blocked folder. Backroom will not run here."))
@@ -61,6 +84,7 @@ final class ClaudeSession: ObservableObject {
         }
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
                     "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", "default"]
+        args += ["--settings", provider.settingsJSON()]
         if let text = level.protocolText { args += ["--append-system-prompt", text] }
         if let resume { args += ["--resume", resume] }
 
@@ -113,6 +137,8 @@ final class ClaudeSession: ObservableObject {
             running = true
             startedLevel = level
             startedThinking = thinking
+            startedProvider = provider
+            self.provider = provider
         } catch {
             items.append(.note(text: "Could not start claude: \(error.localizedDescription)"))
         }
@@ -123,23 +149,23 @@ final class ClaudeSession: ObservableObject {
     }
 
     /// Settings changed: restart on the same session so the next turn uses them.
-    func ensure(level: SlowLevel, thinking: Thinking) {
-        if running, level == startedLevel, thinking == startedThinking { return }
+    func ensure(level: SlowLevel, thinking: Thinking, provider: Provider) {
+        if running, level == startedLevel, thinking == startedThinking, provider == startedProvider { return }
         if running {
             process?.terminationHandler = nil
             process?.terminate()
             process = nil
             running = false
         }
-        start(level: level, thinking: thinking, resume: sessionID)
+        start(level: level, thinking: thinking, provider: provider, resume: sessionID)
     }
 
     // MARK: Send
 
-    func send(_ text: String, level: SlowLevel, thinking: Thinking) {
+    func send(_ text: String, level: SlowLevel, thinking: Thinking, provider: Provider) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        ensure(level: level, thinking: thinking)
+        ensure(level: level, thinking: thinking, provider: provider)
         guard running else { return }
         items.append(.user(text: trimmed))
         write(["type": "user", "message": ["role": "user", "content": trimmed]])
@@ -242,9 +268,10 @@ final class ClaudeSession: ObservableObject {
             let detail = Self.detail(name, input as? [String: Any] ?? [:])
             pending.append(PermissionRequest(id: rid, toolName: name, detail: detail, input: input,
                                              suggestions: (req["permission_suggestions"] as? [Any]) ?? []))
-            NSApp.requestUserAttention(.criticalRequest)
+            NSApp?.requestUserAttention(.criticalRequest)
         case "result":
             busy = false
+            onTurnEnd?()
             if let mu = o["modelUsage"] as? [String: [String: Any]] { addCost(mu) }
             if (o["is_error"] as? Bool) == true {
                 items.append(.note(text: "Error: " + ((o["result"] as? String) ?? "unknown")))
@@ -256,7 +283,7 @@ final class ClaudeSession: ObservableObject {
 
     /// modelUsage is cumulative per process; charge only the growth.
     private func addCost(_ mu: [String: [String: Any]]) {
-        let mult = Pricing.multiplier()
+        let mult = provider.offPeakHalfPrice ? Pricing.multiplier() : 1.0
         for (model, u) in mu {
             var delta: [String: Any] = [:]
             for key in ["inputTokens", "cacheReadInputTokens", "outputTokens"] {
@@ -264,7 +291,7 @@ final class ClaudeSession: ObservableObject {
                 let before = (lastUsage[model]?[key] as? Double) ?? 0
                 delta[key] = now >= before ? now - before : now
             }
-            costCNY += Pricing.cny(model: model, usage: delta) * mult
+            costCNY += Pricing.cost(provider.price(for: model), usage: delta) * mult
         }
         lastUsage = mu
     }
