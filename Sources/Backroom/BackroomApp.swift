@@ -54,7 +54,9 @@ final class AppStore: ObservableObject {
     @Published var providers: [Provider] = ProviderStore.load()
     @Published var sessionLists: [UUID: [SessionInfo]] = [:]
     @Published var claudeLists: [UUID: [SessionInfo]] = [:]
-    @Published var selection: Selection?
+    @Published var selection: Selection? {
+        didSet { if let p = selection?.projectID { expanded.insert(p) } }
+    }
     @Published var expanded: Set<UUID> = []
     @AppStorage("effort") var effortRaw = Effort.thorough.rawValue
     @AppStorage("activeProvider") var activeProviderRaw = ""
