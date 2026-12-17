@@ -987,66 +987,6 @@ enum DisplayBlock: Identifiable {
     }
 }
 
-struct ToolGroupView: View {
-    let items: [ChatItem]
-    let live: Bool
-    @State private var open = false
-
-    private var thinkingOnly: Bool { items.allSatisfy { if case .thinking = $0 { return true }; return false } }
-
-    private var tools: [(name: String, summary: String, done: Bool, failed: Bool)] {
-        items.compactMap {
-            if case .tool(_, let n, let s, let r, let e) = $0 { return (n, s, r != nil, e) }
-            return nil
-        }
-    }
-
-    var body: some View {
-        let t = tools
-        let failed = t.contains { $0.failed } || items.contains {
-            if case .note(_, let s) = $0 { return s.hasPrefix("Denied:") }; return false
-        }
-        VStack(alignment: .leading, spacing: 6) {
-            Button { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: open ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold)).frame(width: 10)
-                    if live && t.contains(where: { !$0.done }) {
-                        ProgressView().controlSize(.mini)
-                    }
-                    Text(title(t)).lineLimit(1)
-                    if failed { Image(systemName: "exclamationmark.circle").foregroundStyle(.red) }
-                }
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            if open {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(items) { ItemView(item: $0) }
-                }
-                .padding(.leading, 16)
-            }
-        }
-    }
-
-    private func title(_ t: [(name: String, summary: String, done: Bool, failed: Bool)]) -> String {
-        if t.isEmpty {
-            let secs = items.reduce(0.0) { if case .thinking(_, _, let s) = $1 { return $0 + s }; return $0 }
-            return secs >= 1 ? "Thought for \(Int(secs.rounded()))s" : "Thought"
-        }
-        if live, let current = t.last(where: { !$0.done }) {
-            return current.name.replacingOccurrences(of: "↳ ", with: "") + "  " + current.summary
-        }
-        let names = Set(t.map { $0.name.replacingOccurrences(of: "↳ ", with: "") })
-        if t.count == 1, let one = t.first { return one.name + "  " + one.summary }
-        if names == ["Bash"] { return "Ran \(t.count) commands" }
-        if names.isSubset(of: ["Read", "Glob", "Grep", "LS"]) { return "Read \(t.count) files" }
-        return "Used \(t.count) tools"
-    }
-}
-
 /// Collapsed model reasoning, like Claude's "Thought for 8s".
 struct ThinkingView: View {
     let text: String

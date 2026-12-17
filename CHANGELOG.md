@@ -18,6 +18,11 @@ Released headings are never rewritten.
 - Jump-to-bottom arrow: when you scroll far up in a long conversation, a small ↓ button
   (bottom-right) takes you back to the newest message.
 ### Changed
+- Tool steps fold like the Claude app: one headline such as "Created and edited
+  code-review.md, ran a command +30 −1" (live: "Writing code-review.md"). Expanding shows a
+  compact card with one line per step; runs of reads, searches, new files and edits share a
+  line, a subagent's steps count toward its own line, and thinking between tools and
+  "Allowed" notes are left out. Each line opens to its command and output, or the edit.
 - New UI theme (drafts in the project's `design/ui/`): light mode uses **Daylight Native**
   (clean light macOS panes, amber accent); dark mode uses **Midnight Glass** (navy gradient,
   translucent sidebar / info panel, frosted composer and question card).

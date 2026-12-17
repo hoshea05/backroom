@@ -392,6 +392,7 @@ final class ClaudeSession: ObservableObject {
                         outputs.removeAll { $0 == f }
                         outputs.append(f)
                     }
+                    ToolMeta.store["t-" + tid] = ToolMeta.make(raw, input, detail: Self.detail(raw, input))
                     items.append(.tool(id: tid, name: name, summary: Self.summary(name, input),
                                        result: nil, isError: false))
                 default: break

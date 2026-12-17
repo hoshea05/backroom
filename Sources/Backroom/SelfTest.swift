@@ -19,7 +19,7 @@ enum SelfTest {
                 ForEach(blocks) { b in
                     switch b {
                     case .single(let item): ItemView(item: item)
-                    case .tools(_, let items): ToolGroupView(items: items, live: false)
+                    case .tools(_, let items): ToolGroupView(items: items, live: false, open: env["BACKROOM_SELFTEST_OPEN"] != nil)
                     }
                 }
             }.padding(16).frame(width: 640).background(Color(nsColor: .windowBackgroundColor))
