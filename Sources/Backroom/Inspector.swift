@@ -9,6 +9,7 @@ struct InspectorView: View {
     let project: Project
     @State private var balance: BalanceInfo?
     @State private var loadingBalance = false
+    @State private var showAllOutputs = false
 
     private var theme: AppTheme { .of(colorScheme) }
 
@@ -17,11 +18,10 @@ struct InspectorView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 section("Environment") {
-                    row("Folder", project.path.replacingOccurrences(of: Paths.home, with: "~"))
-                    row("Provider", provider.name)
+                    // Provider, Effort and Mode already show in the toolbar and the input bar.
+                    row("Folder", URL(fileURLWithPath: project.path).lastPathComponent)
+                        .help(project.path.replacingOccurrences(of: Paths.home, with: "~"))
                     row("Model", store.effort.worker(provider).replacingOccurrences(of: "[1m]", with: ""))
-                    row("Effort", store.effort.label)
-                    row("Mode", session.mode.label)
                 }
 
                 section("Usage") {
@@ -54,11 +54,13 @@ struct InspectorView: View {
                                   : "Estimated time until the balance runs out at your recent spend. Display only — no limit is enforced.")
                         }
                     }
-                    Text("This session").font(.caption).foregroundStyle(.secondary).padding(.top, 4)
-                    row("Tokens", Self.short(session.tokensIn + session.tokensCached + session.tokensOut))
-                    row("Cache hit", cacheHit)
-                    row("Cost (est.)", String(format: "¥%.2f", session.costCNY))
-                    row("Active", Self.duration(session.activeSeconds))
+                    if session.tokensIn + session.tokensCached + session.tokensOut > 0 {
+                        Text("This session").font(.caption).foregroundStyle(.secondary).padding(.top, 4)
+                        row("Tokens", Self.short(session.tokensIn + session.tokensCached + session.tokensOut))
+                        row("Cache hit", cacheHit)
+                        row("Cost (est.)", String(format: "¥%.2f", session.costCNY))
+                        row("Active", Self.duration(session.activeSeconds))
+                    }
                 }
 
                 section("Context") {
@@ -93,7 +95,8 @@ struct InspectorView: View {
 
                 if !session.outputs.isEmpty {
                     section("Outputs") {
-                        ForEach(session.outputs.reversed(), id: \.self) { f in
+                        let all = Array(session.outputs.reversed())
+                        ForEach(showAllOutputs ? all : Array(all.prefix(5)), id: \.self) { f in
                             Button {
                                 NSWorkspace.shared.open(URL(fileURLWithPath: f))
                             } label: {
@@ -107,6 +110,10 @@ struct InspectorView: View {
                                     NSWorkspace.shared.selectFile(f, inFileViewerRootedAtPath: "")
                                 }
                             }
+                        }
+                        if session.outputs.count > 5 {
+                            Button(showAllOutputs ? "Show fewer" : "Show all (\(session.outputs.count))") { showAllOutputs.toggle() }
+                                .buttonStyle(.borderless).font(.caption)
                         }
                     }
                 }

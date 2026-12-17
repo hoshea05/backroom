@@ -5,6 +5,12 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Changed
+- Less crowded layout: messages and the input bar keep a ~760pt reading width with side
+  margins and more space between messages; the rate badge reads just **Peak** / **Off-peak ½**
+  (time in its tooltip); the info panel drops rows already shown elsewhere (provider, effort,
+  mode), hides session stats until there are any, and lists the 5 latest output files with
+  **Show all**.
 
 ## [0.2.1] - 2026-12-17
 ### Added

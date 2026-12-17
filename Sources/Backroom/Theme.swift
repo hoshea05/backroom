@@ -169,3 +169,8 @@ struct WindowTheme: NSViewRepresentable {
         DispatchQueue.main.async { nsView.apply() }
     }
 }
+
+enum ChatLayout {
+    /// Max width of messages and the input bar; wider windows get side margins.
+    static let width: CGFloat = 760
+}

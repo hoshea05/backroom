@@ -196,7 +196,7 @@ struct ChatView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) {
-                    LazyVStack(alignment: .leading, spacing: 10) {
+                    LazyVStack(alignment: .leading, spacing: 16) {
                         if session.loading {
                             LoadingConversation()
                         } else if session.items.isEmpty {
@@ -229,7 +229,10 @@ struct ChatView: View {
                                                    value: ChatMetrics(y: g.frame(in: .named("chat")).minY))
                         })
                     }
-                    .padding(16)
+                    // A comfortable reading width, centered, like the Claude app.
+                    .frame(maxWidth: ChatLayout.width)
+                    .padding(.horizontal, 28).padding(.vertical, 20)
+                    .frame(maxWidth: .infinity)
                 }
                 .coordinateSpace(name: "chat")
                 .defaultScrollAnchor(.bottom)
@@ -464,7 +467,9 @@ struct ChatView: View {
             .background(RoundedRectangle(cornerRadius: theme.composerRadius).fill(theme.composerFill))
             .overlay(RoundedRectangle(cornerRadius: theme.composerRadius).stroke(theme.composerBorder))
         }
-        .padding(12)
+        .frame(maxWidth: ChatLayout.width)
+        .padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 14)
+        .frame(maxWidth: .infinity)
     }
 
     private func pickFiles() {
