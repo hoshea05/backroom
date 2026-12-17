@@ -40,13 +40,14 @@ Backroom reuses it instead of reinventing it.
 - **Providers** (Settings → Providers): DeepSeek, local Ollama, or any Anthropic-compatible
   endpoint: base URL, models (main / pro / fast), API key (Keychain), prices. Switch from the
   toolbar.
-- Replies render Markdown (headings, lists, tables, code blocks, quotes). **FAQ** (⌘?) explains
+- **FAQ** (⌘?) explains
   the Effort levels with the active provider's model names.
 - **Claude-style input:** Return sends, Shift+Return adds a line (Return while typing with an
   input method only confirms the text), `/` shows commands
   (skills, `/compact`, `/clear`…), Esc stops, ⌘N starts a new session.
 - **Info panel** (right): folder, provider, model, DeepSeek balance, session tokens, cache hit,
   cost estimate, active time, context used with a **Compact** button, and files changed.
+- Replies are rendered with [MarkdownUI](https://github.com/gonzalezreal/swift-markdown-ui) (remote images are never fetched); consecutive tool calls fold into one line ("Ran 3 commands") that expands on click.
 - Streaming chat with tool calls, and an **approval bar** for every action Claude Code would
   ask about (Allow / Deny / Allow all edits this task).
 - Dock badge when a task finishes in the background. Blocked folders (`blocked-paths.txt`) are refused.

@@ -186,8 +186,14 @@ struct ChatView: View {
                                 .padding(.top, 40)
                                 .frame(maxWidth: .infinity)
                         }
-                        ForEach(session.items) { item in
-                            ItemView(item: item).id(item.id)
+                        let blocks = DisplayBlock.group(session.items)
+                        ForEach(blocks) { block in
+                            switch block {
+                            case .single(let item): ItemView(item: item).id(item.id)
+                            case .tools(let id, let items):
+                                ToolGroupView(items: items, live: session.busy && block.id == blocks.last?.id)
+                                    .id(id)
+                            }
                         }
                         if session.busy {
                             HStack(spacing: 6) {
@@ -302,11 +308,7 @@ struct ChatView: View {
                     }
                 }
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                Button { pickFiles() } label: { Image(systemName: "paperclip") }
-                    .buttonStyle(.borderless)
-                    .help("Attach files or images (or drop / paste them)")
-                    .padding(.bottom, 8)
+            VStack(spacing: 4) {
                 ZStack(alignment: .topLeading) {
                     ComposerField(text: $draft, height: $inputHeight, focusToken: focusToken,
                                   onSend: send,
@@ -320,18 +322,37 @@ struct ChatView: View {
                             .allowsHitTesting(false)
                     }
                 }
-                .padding(4)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .textBackgroundColor)))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(.quaternary))
-                ModeChip(session: session)
-                if session.busy {
-                    Button("Stop") { session.interrupt() }
+                HStack(spacing: 10) {
+                    Button { pickFiles() } label: {
+                        Image(systemName: "paperclip").font(.system(size: 14, weight: .medium))
+                            .frame(width: 26, height: 26)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help("Attach files or images (or drop / paste them)")
+                    Spacer()
+                    ModeChip(session: session)
+                    if session.busy {
+                        Button { session.interrupt() } label: {
+                            Image(systemName: "stop.circle.fill").font(.system(size: 24))
+                        }
+                        .buttonStyle(.plain)
                         .help("Stop (Esc)")
-                } else {
-                    Button("Send") { send() }
-                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty)
+                    } else {
+                        let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty
+                        Button { send() } label: {
+                            Image(systemName: "arrow.up.circle.fill").font(.system(size: 24))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(empty ? Color.secondary.opacity(0.5) : Color.accentColor)
+                        .disabled(empty)
+                        .help("Send (Return)")
+                    }
                 }
             }
+            .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 6)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: .textBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(.quaternary))
         }
         .padding(12)
     }
@@ -582,7 +603,6 @@ struct ModeChip: View {
         }
         .buttonStyle(.plain)
         .help("Permission mode: \(session.mode.help)")
-        .padding(.bottom, 6)
         .popover(isPresented: $open, arrowEdge: .top) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Permission mode · this session")
@@ -637,5 +657,93 @@ enum QuickLook {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("backroom-\(UUID().uuidString).png")
         try? data.write(to: url)
         NSWorkspace.shared.open(url)
+    }
+}
+
+/// Consecutive tool calls (and their allow/deny notes) fold into one line, like Claude.
+enum DisplayBlock: Identifiable {
+    case single(ChatItem)
+    case tools(id: String, items: [ChatItem])
+
+    var id: String {
+        switch self {
+        case .single(let i): return i.id
+        case .tools(let id, _): return id
+        }
+    }
+
+    static func isFoldable(_ item: ChatItem) -> Bool {
+        switch item {
+        case .tool: return true
+        case .note(_, let t): return t.hasPrefix("Allowed:") || t.hasPrefix("Auto-allowed") || t.hasPrefix("Denied:")
+        default: return false
+        }
+    }
+
+    static func group(_ items: [ChatItem]) -> [DisplayBlock] {
+        var out: [DisplayBlock] = []
+        var run: [ChatItem] = []
+        func flush() {
+            if !run.isEmpty { out.append(.tools(id: "g-" + run[0].id, items: run)); run = [] }
+        }
+        for item in items {
+            if isFoldable(item) { run.append(item) } else { flush(); out.append(.single(item)) }
+        }
+        flush()
+        return out
+    }
+}
+
+struct ToolGroupView: View {
+    let items: [ChatItem]
+    let live: Bool
+    @State private var open = false
+
+    private var tools: [(name: String, summary: String, done: Bool, failed: Bool)] {
+        items.compactMap {
+            if case .tool(_, let n, let s, let r, let e) = $0 { return (n, s, r != nil, e) }
+            return nil
+        }
+    }
+
+    var body: some View {
+        let t = tools
+        let failed = t.contains { $0.failed } || items.contains {
+            if case .note(_, let s) = $0 { return s.hasPrefix("Denied:") }; return false
+        }
+        VStack(alignment: .leading, spacing: 6) {
+            Button { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: open ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold)).frame(width: 10)
+                    if live && t.contains(where: { !$0.done }) {
+                        ProgressView().controlSize(.mini)
+                    }
+                    Text(title(t)).lineLimit(1)
+                    if failed { Image(systemName: "exclamationmark.circle").foregroundStyle(.red) }
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(items) { ItemView(item: $0) }
+                }
+                .padding(.leading, 16)
+            }
+        }
+    }
+
+    private func title(_ t: [(name: String, summary: String, done: Bool, failed: Bool)]) -> String {
+        if live, let current = t.last(where: { !$0.done }) {
+            return current.name.replacingOccurrences(of: "↳ ", with: "") + "  " + current.summary
+        }
+        let names = Set(t.map { $0.name.replacingOccurrences(of: "↳ ", with: "") })
+        if t.count == 1, let one = t.first { return one.name + "  " + one.summary }
+        if names == ["Bash"] { return "Ran \(t.count) commands" }
+        if names.isSubset(of: ["Read", "Glob", "Grep", "LS"]) { return "Read \(t.count) files" }
+        return "Used \(t.count) tools"
     }
 }

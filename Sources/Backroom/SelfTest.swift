@@ -11,9 +11,28 @@ enum SelfTest {
 
     static func run(dir: String) {
         let env = ProcessInfo.processInfo.environment
+        if let out = env["BACKROOM_SELFTEST_RENDERCHAT"], let file = env["BACKROOM_SELFTEST_FILE"] {
+            let info = SessionInfo(id: "x", title: "x", date: Date(), file: file)
+            let s = ClaudeSession(project: Project(name: "x", path: dir), resume: info)
+            let blocks = DisplayBlock.group(s.items)
+            let view = VStack(alignment: .leading, spacing: 10) {
+                ForEach(blocks) { b in
+                    switch b {
+                    case .single(let item): ItemView(item: item)
+                    case .tools(_, let items): ToolGroupView(items: items, live: false)
+                    }
+                }
+            }.padding(16).frame(width: 640).background(Color(nsColor: .windowBackgroundColor))
+            let r = ImageRenderer(content: view)
+            if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+               let png = rep.representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: out)); print("RENDERED")
+            }
+            exit(0)
+        }
         if let out = env["BACKROOM_SELFTEST_RENDER"] {
             let store = AppStore()
-            let view = MarkdownView(text: FAQView.faq(store.activeProvider)).padding(24).frame(width: 640)
+            let md = env["BACKROOM_SELFTEST_MD"].flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? FAQView.faq(store.activeProvider); let view = MarkdownView(text: md).padding(24).frame(width: 640)
                 .background(Color(nsColor: .windowBackgroundColor))
             let r = ImageRenderer(content: view)
             r.scale = 1
