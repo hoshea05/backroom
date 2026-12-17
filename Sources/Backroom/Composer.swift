@@ -67,7 +67,17 @@ struct ComposerField: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let tv = context.coordinator.textView else { return }
-        if tv.string != text { tv.string = text; context.coordinator.recalc() }
+        // Only push text in when it changed from outside (sent, slash pick), never while the
+        // user is typing or composing with an input method; that would drop keystrokes.
+        let c = context.coordinator
+        if text != c.lastText, !tv.hasMarkedText() {
+            c.lastText = text
+            if tv.string != text {
+                tv.string = text
+                tv.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+                c.recalc()
+            }
+        }
         if context.coordinator.lastFocus != focusToken {
             context.coordinator.lastFocus = focusToken
             DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }
@@ -80,11 +90,13 @@ struct ComposerField: NSViewRepresentable {
         var parent: ComposerField
         weak var textView: ComposerTextView?
         var lastFocus: UUID?
+        var lastText = ""
 
         init(_ parent: ComposerField) { self.parent = parent; self.lastFocus = parent.focusToken }
 
         func textDidChange(_ notification: Notification) {
             guard let tv = textView else { return }
+            lastText = tv.string
             parent.text = tv.string
             recalc()
         }

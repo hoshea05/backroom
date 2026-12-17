@@ -23,7 +23,14 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-codesign --force --sign - "$APP"
+# Sign with a stable identity so macOS keeps folder-access approvals across rebuilds.
+# Uses $SIGN_IDENTITY, else the first "Apple Development" identity, else ad-hoc.
+IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')}"
+if [[ -n "$IDENTITY" ]]; then
+  codesign --force --sign "$IDENTITY" "$APP" && echo "Signed with a stable identity"
+else
+  codesign --force --sign - "$APP" && echo "Signed ad-hoc (folder approvals may be asked again after rebuilds)"
+fi
 echo "Built $APP ($VERSION)"
 if [[ "${1:-}" == "--install" ]]; then
   mkdir -p ~/Applications
