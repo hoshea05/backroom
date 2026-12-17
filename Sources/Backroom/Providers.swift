@@ -107,6 +107,22 @@ enum KeyStore {
         return run(["add-generic-password", "-U", "-s", service, "-a", NSUserName(), "-w", key]) == 0
     }
 
+    /// Reads a key (used only to ask the provider for the account balance).
+    static func read(_ service: String) -> String? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+        p.arguments = ["find-generic-password", "-s", service, "-w"]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return nil }
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else { return nil }
+        let s = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (s?.isEmpty ?? true) ? nil : s
+    }
+
     private static func run(_ args: [String]) -> Int32 {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/security")
@@ -116,5 +132,26 @@ enum KeyStore {
         do { try p.run() } catch { return -1 }
         p.waitUntilExit()
         return p.terminationStatus
+    }
+}
+
+/// Account balance, for providers that offer it (DeepSeek: GET /user/balance).
+enum Balance {
+    static func fetch(_ p: Provider) async -> String? {
+        guard p.baseURL.contains("api.deepseek.com"), p.needsKey,
+              let key = KeyStore.read(p.keychainService),
+              let url = URL(string: "https://api.deepseek.com/user/balance") else { return nil }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        req.timeoutInterval = 10
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let infos = o["balance_infos"] as? [[String: Any]] else { return nil }
+        let parts = infos.compactMap { b -> String? in
+            guard let cur = b["currency"] as? String, let total = b["total_balance"] as? String,
+                  (Double(total) ?? 0) > 0 else { return nil }
+            return (cur == "CNY" ? "¥" : cur == "USD" ? "$" : cur + " ") + total
+        }
+        return parts.isEmpty ? "0" : parts.joined(separator: " · ")
     }
 }

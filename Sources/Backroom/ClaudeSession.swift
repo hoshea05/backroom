@@ -11,6 +11,16 @@ final class ClaudeSession: ObservableObject {
     @Published var running = false
     @Published var costCNY: Double = 0
     @Published var sessionID: String?
+    // Session stats for the info panel.
+    @Published var tokensIn: Double = 0
+    @Published var tokensOut: Double = 0
+    @Published var tokensCached: Double = 0
+    @Published var contextUsed: Int = 0
+    @Published var contextWindow: Int = 1_000_000
+    @Published var outputs: [String] = []          // files written or edited, newest last
+    @Published var activeSeconds: Double = 0
+    @Published var compacting = false
+    private var turnStart: Date?
 
     let project: Project
     var onSessionID: ((String) -> Void)?
@@ -42,7 +52,11 @@ final class ClaudeSession: ObservableObject {
                     text = arr.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
                 }
                 text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !text.isEmpty && !text.hasPrefix("<") { items.append(.user(text: text)) }
+                if text.hasPrefix("This session is being continued from a previous conversation") {
+                    items.append(.note(text: "Conversation compacted (earlier part summarized)"))
+                } else if !text.isEmpty && !text.hasPrefix("<") {
+                    items.append(.user(text: text))
+                }
             }
             handle(o)
         }
@@ -162,14 +176,31 @@ final class ClaudeSession: ObservableObject {
 
     // MARK: Send
 
-    func send(_ text: String, effort: Effort, provider: Provider) {
+    func send(_ text: String, images: [Attachment] = [], effort: Effort, provider: Provider) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty || !images.isEmpty else { return }
         ensure(effort: effort, provider: provider)
         guard running else { return }
-        items.append(.user(text: trimmed))
-        write(["type": "user", "message": ["role": "user", "content": trimmed]])
+        let shown = trimmed + (images.isEmpty ? "" : (trimmed.isEmpty ? "" : "\n") + images.map { "🖼 " + $0.name }.joined(separator: "  "))
+        items.append(.user(text: shown))
+        if images.isEmpty {
+            write(["type": "user", "message": ["role": "user", "content": trimmed]])
+        } else {
+            var blocks: [[String: Any]] = images.map {
+                ["type": "image", "source": ["type": "base64", "media_type": $0.mediaType,
+                                             "data": $0.data.base64EncodedString()]]
+            }
+            if !trimmed.isEmpty { blocks.append(["type": "text", "text": trimmed]) }
+            write(["type": "user", "message": ["role": "user", "content": blocks]])
+        }
+        if trimmed == "/compact" { compacting = true }
         busy = true
+        turnStart = Date()
+    }
+
+    func compact(effort: Effort, provider: Provider) {
+        guard !busy else { return }
+        send("/compact", effort: effort, provider: provider)
     }
 
     func interrupt() {
@@ -219,6 +250,13 @@ final class ClaudeSession: ObservableObject {
             if o["subtype"] as? String == "init", let sid = o["session_id"] as? String {
                 sessionID = sid
                 onSessionID?(sid)
+                if let cmds = o["slash_commands"] as? [String], !cmds.isEmpty { SlashCommands.known = cmds }
+            }
+            if o["subtype"] as? String == "compact_boundary", let m = o["compact_metadata"] as? [String: Any] {
+                let pre = (m["pre_tokens"] as? Int) ?? 0, post = (m["post_tokens"] as? Int) ?? 0
+                contextUsed = post
+                compacting = false
+                items.append(.note(text: "Compacted: \(pre.formatted()) → \(post.formatted()) tokens"))
             }
         case "assistant":
             guard let msg = o["message"] as? [String: Any],
@@ -226,6 +264,11 @@ final class ClaudeSession: ObservableObject {
             let mid = (msg["id"] as? String) ?? UUID().uuidString
             // Subagent (reviewer) output: hide its prose, keep its tool rows marked with ↳.
             let isSub = o["parent_tool_use_id"] is String
+            if !isSub, let u = msg["usage"] as? [String: Any] {
+                let used = ((u["input_tokens"] as? Int) ?? 0) + ((u["cache_read_input_tokens"] as? Int) ?? 0)
+                    + ((u["cache_creation_input_tokens"] as? Int) ?? 0)
+                if used > 0 { contextUsed = used }
+            }
             for block in content {
                 switch block["type"] as? String {
                 case "text":
@@ -241,6 +284,12 @@ final class ClaudeSession: ObservableObject {
                     let tid = (block["id"] as? String) ?? UUID().uuidString
                     let name = (isSub ? "↳ " : "") + ((block["name"] as? String) ?? "tool")
                     let input = block["input"] as? [String: Any] ?? [:]
+                    let raw = (block["name"] as? String) ?? ""
+                    if ["Write", "Edit", "MultiEdit", "NotebookEdit"].contains(raw),
+                       let f = (input["file_path"] as? String) ?? (input["notebook_path"] as? String) {
+                        outputs.removeAll { $0 == f }
+                        outputs.append(f)
+                    }
                     items.append(.tool(id: tid, name: name, summary: Self.summary(name, input),
                                        result: nil, isError: false))
                 default: break
@@ -271,8 +320,18 @@ final class ClaudeSession: ObservableObject {
             NSApp?.requestUserAttention(.criticalRequest)
         case "result":
             busy = false
+            compacting = false
+            if let t = turnStart { activeSeconds += Date().timeIntervalSince(t); turnStart = nil }
             onTurnEnd?()
-            if let mu = o["modelUsage"] as? [String: [String: Any]] { addCost(mu) }
+            if let mu = o["modelUsage"] as? [String: [String: Any]] {
+                addCost(mu)
+                let w = mu.values.compactMap { $0["contextWindow"] as? Int }.max() ?? 0
+                if w > 0 { contextWindow = w }
+            }
+            if let app = NSApp, !app.isActive {
+                app.requestUserAttention(.informationalRequest)
+                app.dockTile.badgeLabel = "✓"
+            }
             if (o["is_error"] as? Bool) == true {
                 items.append(.note(text: "Error: " + ((o["result"] as? String) ?? "unknown")))
             }
@@ -292,6 +351,9 @@ final class ClaudeSession: ObservableObject {
                 delta[key] = now >= before ? now - before : now
             }
             costCNY += Pricing.cost(provider.price(for: model), usage: delta) * mult
+            tokensIn += (delta["inputTokens"] as? Double) ?? 0
+            tokensCached += (delta["cacheReadInputTokens"] as? Double) ?? 0
+            tokensOut += (delta["outputTokens"] as? Double) ?? 0
         }
         lastUsage = mu
     }

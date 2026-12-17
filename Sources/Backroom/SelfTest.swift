@@ -50,7 +50,10 @@ enum SelfTest {
         let session = ClaudeSession(project: Project(name: "selftest", path: dir))
         var answered = 0
         var started = Date()
-        session.send(prompt, effort: effort, provider: ProviderStore.load().first ?? .deepSeek)
+        var imgs: [Attachment] = []
+        if let path = env["BACKROOM_SELFTEST_IMAGE"], let img = NSImage(contentsOfFile: path),
+           let att = ComposerField.Coordinator.attachment(img, name: "test") { imgs.append(att) }
+        session.send(prompt, images: imgs, effort: effort, provider: ProviderStore.load().first ?? .deepSeek)
         started = Date()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
             MainActor.assumeIsolated {

@@ -168,6 +168,11 @@ struct ChatView: View {
     @ObservedObject var session: ClaudeSession
     let project: Project
     @State private var draft = ""
+    @State private var inputHeight: CGFloat = 30
+    @State private var attachments: [Attachment] = []
+    @State private var focusToken = UUID()
+    @State private var slashIndex = 0
+    @AppStorage("showInspector") private var showInspector = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -204,6 +209,14 @@ struct ChatView: View {
             }
             composer
         }
+        .inspector(isPresented: $showInspector) {
+            InspectorView(session: session, project: project)
+                .inspectorColumnWidth(min: 220, ideal: 260, max: 340)
+        }
+        .onAppear { focusToken = UUID() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            NSApp.dockTile.badgeLabel = nil
+        }
         .navigationTitle(project.name)
         .navigationSubtitle(project.path.replacingOccurrences(of: Paths.home, with: "~"))
         .toolbar {
@@ -225,48 +238,107 @@ struct ChatView: View {
                     Label("New Task", systemImage: "square.and.pencil")
                 }
                 .help("Start a fresh conversation in this project")
+                Button {
+                    showInspector.toggle()
+                } label: {
+                    Label("Info", systemImage: "sidebar.right")
+                }
+                .help("Show or hide the info panel")
             }
         }
     }
 
+    private var suggestions: [String] { SlashCommands.suggestions(for: draft) }
+
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("Describe the task…  (⌘↩ to send)", text: $draft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .lineLimit(1...8)
-                .padding(8)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
-                .onKeyPress(.return, phases: .down) { press in
-                    if press.modifiers.contains(.command) { send(); return .handled }
-                    return .ignored
+        VStack(alignment: .leading, spacing: 6) {
+            if !suggestions.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(suggestions.enumerated()), id: \.element) { i, cmd in
+                        Button {
+                            draft = "/" + cmd + " "
+                            focusToken = UUID()
+                        } label: {
+                            HStack {
+                                Text("/" + cmd).font(.system(.body, design: .monospaced))
+                                Text(SlashCommands.descriptions[cmd] ?? "").foregroundStyle(.secondary).lineLimit(1)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(i == 0 ? Color.accentColor.opacity(0.15) : .clear)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-            VStack(alignment: .trailing, spacing: 4) {
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
+            }
+            if !attachments.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(attachments) { a in
+                            ZStack(alignment: .topTrailing) {
+                                if let img = a.thumbnail {
+                                    Image(nsImage: img).resizable().scaledToFill()
+                                        .frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 6))
+                                }
+                                Button { attachments.removeAll { $0.id == a.id } } label: {
+                                    Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .black.opacity(0.6))
+                                }
+                                .buttonStyle(.plain).padding(2)
+                            }
+                            .help(a.name)
+                        }
+                    }
+                }
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                ZStack(alignment: .topLeading) {
+                    ComposerField(text: $draft, height: $inputHeight, focusToken: focusToken,
+                                  onSend: send,
+                                  onImage: { attachments.append($0) },
+                                  onEscape: { if session.busy && session.pending.isEmpty { session.interrupt() } })
+                        .frame(height: inputHeight)
+                    if draft.isEmpty {
+                        Text("Message…   ⇧↩ new line · / commands")
+                            .foregroundStyle(.tertiary)
+                            .padding(.leading, 9).padding(.top, 6)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .padding(4)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .textBackgroundColor)))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(.quaternary))
                 if session.busy {
                     Button("Stop") { session.interrupt() }
-                        .keyboardShortcut(".", modifiers: .command)
+                        .help("Stop (Esc)")
                 } else {
                     Button("Send") { send() }
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty)
                 }
-                Text(String(format: "¥%.2f", session.costCNY))
-                    .font(.caption).monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .help("Estimated cost of this conversation since it was opened")
             }
         }
         .padding(12)
     }
 
     private func send() {
+        // Return with the slash menu open picks the first command.
+        if let first = suggestions.first, draft != "/" + first {
+            draft = "/" + first + " "
+            return
+        }
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text == "/clear" { draft = ""; store.newTask(in: project.id); return }
+        guard !text.isEmpty || !attachments.isEmpty, !session.busy else { return }
         let provider = store.activeProvider
         if provider.needsKey && !KeyStore.hasKey(provider.keychainService) {
             session.items.append(.note(text: "No API key for \(provider.name). Add it in Settings → Providers."))
             return
         }
-        session.send(draft, effort: store.effort, provider: provider)
+        session.send(text, images: attachments, effort: store.effort, provider: provider)
         draft = ""
+        attachments = []
     }
 }
 
@@ -283,7 +355,15 @@ struct ItemView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.12)))
         case .assistant(_, let text):
-            MarkdownView(text: text)
+            VStack(alignment: .leading, spacing: 4) {
+                MarkdownView(text: text)
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                } label: { Label("Copy", systemImage: "doc.on.doc").font(.caption) }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+            }
         case .tool(_, let name, let summary, let result, let isError):
             VStack(alignment: .leading, spacing: 4) {
                 Button {

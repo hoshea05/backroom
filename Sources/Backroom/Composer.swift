@@ -1,0 +1,191 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+
+/// An image the user pasted or dropped into the composer.
+struct Attachment: Identifiable {
+    let id = UUID()
+    let name: String
+    let data: Data          // PNG or JPEG
+    let mediaType: String
+    var thumbnail: NSImage? { NSImage(data: data) }
+}
+
+/// Claude-style input: Return sends, Shift/Option+Return inserts a newline, Return while an
+/// input method is composing (e.g. Pinyin) only confirms the text. Grows up to ~8 lines.
+/// Pasting or dropping images attaches them instead of inserting text.
+struct ComposerField: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var height: CGFloat
+    var focusToken: UUID
+    var onSend: () -> Void
+    var onImage: (Attachment) -> Void
+    var onEscape: () -> Void
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        let old = scroll.documentView as! NSTextView
+        let tv = ComposerTextView(frame: old.frame)
+        tv.autoresizingMask = old.autoresizingMask
+        tv.isVerticallyResizable = true
+        tv.textContainer?.widthTracksTextView = true
+        tv.font = .systemFont(ofSize: NSFont.systemFontSize + 1)
+        tv.isRichText = false
+        tv.allowsUndo = true
+        tv.drawsBackground = false
+        tv.textContainerInset = NSSize(width: 4, height: 6)
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.registerForDraggedTypes([.fileURL, .png, .tiff])
+        tv.delegate = context.coordinator
+        tv.owner = context.coordinator
+        scroll.documentView = tv
+        context.coordinator.textView = tv
+        DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let tv = context.coordinator.textView else { return }
+        if tv.string != text { tv.string = text; context.coordinator.recalc() }
+        if context.coordinator.lastFocus != focusToken {
+            context.coordinator.lastFocus = focusToken
+            DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: ComposerField
+        weak var textView: ComposerTextView?
+        var lastFocus: UUID?
+
+        init(_ parent: ComposerField) { self.parent = parent; self.lastFocus = parent.focusToken }
+
+        func textDidChange(_ notification: Notification) {
+            guard let tv = textView else { return }
+            parent.text = tv.string
+            recalc()
+        }
+
+        func recalc() {
+            guard let tv = textView, let lm = tv.layoutManager, let tc = tv.textContainer else { return }
+            lm.ensureLayout(for: tc)
+            let h = lm.usedRect(for: tc).height + tv.textContainerInset.height * 2
+            let line = (tv.font?.boundingRectForFont.height ?? 18)
+            let clamped = min(max(h, line + 12), line * 8 + 12)
+            if abs(clamped - parent.height) > 0.5 { DispatchQueue.main.async { self.parent.height = clamped } }
+        }
+
+        func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            if selector == #selector(NSResponder.insertNewline(_:)) {
+                if textView.hasMarkedText() { return false }              // IME confirm
+                let flags = NSApp.currentEvent?.modifierFlags ?? []
+                if flags.contains(.shift) || flags.contains(.option) {
+                    textView.insertNewlineIgnoringFieldEditor(nil)
+                    return true
+                }
+                parent.onSend()
+                return true
+            }
+            if selector == #selector(NSResponder.cancelOperation(_:)) {
+                parent.onEscape()
+                return true
+            }
+            return false
+        }
+
+        /// Returns true when the pasteboard held images and they were attached.
+        func takeImages(from pb: NSPasteboard) -> Bool {
+            var found = false
+            if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
+                for url in urls {
+                    guard let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image),
+                          let img = NSImage(contentsOf: url), let att = Self.attachment(img, name: url.lastPathComponent)
+                    else { continue }
+                    parent.onImage(att)
+                    found = true
+                }
+            }
+            if !found, let img = NSImage(pasteboard: pb), pb.types?.contains(where: { $0 == .png || $0 == .tiff }) == true,
+               let att = Self.attachment(img, name: "Pasted image") {
+                parent.onImage(att)
+                found = true
+            }
+            return found
+        }
+
+        /// Downscale to at most 2000 px on the long side and encode as PNG (JPEG if large).
+        static func attachment(_ image: NSImage, name: String) -> Attachment? {
+            guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+            let maxSide: CGFloat = 2000
+            let w = CGFloat(cg.width), h = CGFloat(cg.height)
+            let scale = min(1, maxSide / max(w, h))
+            let size = NSSize(width: (w * scale).rounded(), height: (h * scale).rounded())
+            guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height),
+                                             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            NSImage(cgImage: cg, size: size).draw(in: NSRect(origin: .zero, size: size))
+            NSGraphicsContext.restoreGraphicsState()
+            if let png = rep.representation(using: .png, properties: [:]), png.count < 3_000_000 {
+                return Attachment(name: name, data: png, mediaType: "image/png")
+            }
+            guard let jpg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else { return nil }
+            return Attachment(name: name, data: jpg, mediaType: "image/jpeg")
+        }
+    }
+}
+
+final class ComposerTextView: NSTextView {
+    weak var owner: ComposerField.Coordinator?
+
+    override func paste(_ sender: Any?) {
+        if owner?.takeImages(from: .general) == true { return }
+        pasteAsPlainText(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if owner?.takeImages(from: sender.draggingPasteboard) == true { return true }
+        return super.performDragOperation(sender)
+    }
+}
+
+/// Built-in Claude Code commands that need an interactive terminal; hidden from suggestions.
+enum SlashCommands {
+    static let hidden: Set<String> = [
+        "config", "color", "agents", "mcp", "heapdump", "doctor", "output-style", "fast", "focus",
+        "auto-mode-setup", "__remote-workflow", "workflow-launch-exec", "model", "effort", "rename",
+        "autocompact", "reload-plugins", "reload-skills", "usage", "loop",
+    ]
+    static let descriptions: [String: String] = [
+        "compact": "Summarize the conversation to free context",
+        "clear": "Start a new task",
+        "context": "Show what fills the context",
+        "init": "Create a CLAUDE.md for this project",
+        "code-review": "Review the current changes",
+        "security-review": "Security review of pending changes",
+        "simplify": "Clean up the changed code",
+        "roundtable": "Expert panel discussion",
+        "pm": "Project manager check",
+    ]
+    /// Last list Claude Code reported (kept between sessions).
+    static var known: [String] {
+        get { UserDefaults.standard.stringArray(forKey: "slashCommands") ?? ["compact", "clear", "context", "init"] }
+        set { UserDefaults.standard.set(newValue, forKey: "slashCommands") }
+    }
+    static func suggestions(for draft: String) -> [String] {
+        guard draft.hasPrefix("/"), !draft.contains(" "), !draft.contains("\n") else { return [] }
+        let q = draft.dropFirst().lowercased()
+        let all = (known + ["clear"]).filter { !hidden.contains($0) }
+        var seen = Set<String>()
+        return all.filter { seen.insert($0).inserted && (q.isEmpty || $0.lowercased().hasPrefix(q) || $0.lowercased().contains(q)) }
+            .prefix(8).map { $0 }
+    }
+}

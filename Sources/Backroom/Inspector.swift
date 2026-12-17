@@ -1,0 +1,120 @@
+import SwiftUI
+
+/// Right-hand info panel, like Claude's: where it runs, balance, session usage, context, outputs.
+struct InspectorView: View {
+    @EnvironmentObject var store: AppStore
+    @ObservedObject var session: ClaudeSession
+    let project: Project
+    @State private var balance: String?
+    @State private var loadingBalance = false
+
+    var body: some View {
+        let provider = store.activeProvider
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                section("Environment") {
+                    row("Folder", project.path.replacingOccurrences(of: Paths.home, with: "~"))
+                    row("Provider", provider.name)
+                    row("Model", provider.mainModel.replacingOccurrences(of: "[1m]", with: ""))
+                    row("Effort", store.effort.label)
+                }
+
+                section("Usage") {
+                    if provider.baseURL.contains("api.deepseek.com") {
+                        HStack {
+                            Text("Balance").foregroundStyle(.secondary)
+                            Spacer()
+                            if loadingBalance { ProgressView().controlSize(.mini) }
+                            Text(balance ?? "–").monospacedDigit()
+                            Button { Task { await refreshBalance() } } label: { Image(systemName: "arrow.clockwise") }
+                                .buttonStyle(.borderless).help("Refresh balance")
+                        }
+                    }
+                    Text("This session").font(.caption).foregroundStyle(.secondary).padding(.top, 4)
+                    row("Tokens", Self.short(session.tokensIn + session.tokensCached + session.tokensOut))
+                    row("Cache hit", cacheHit)
+                    row("Cost (est.)", String(format: "¥%.2f", session.costCNY))
+                    row("Active", Self.duration(session.activeSeconds))
+                }
+
+                section("Context") {
+                    let used = Double(session.contextUsed), limit = Double(max(session.contextWindow, 1))
+                    HStack {
+                        Text("\(Self.short(used)) / \(Self.short(limit))").monospacedDigit()
+                        Spacer()
+                        Text(String(format: "%.0f%%", used / limit * 100)).foregroundStyle(.secondary)
+                    }
+                    ProgressView(value: min(used / limit, 1))
+                        .tint(used / limit > 0.7 ? .orange : .accentColor)
+                    Button {
+                        session.compact(effort: store.effort, provider: provider)
+                    } label: {
+                        Label(session.compacting ? "Compacting…" : "Compact", systemImage: "rectangle.compress.vertical")
+                    }
+                    .disabled(session.busy || session.sessionID == nil)
+                    .help("Summarize the conversation so far to free context (same as /compact)")
+                }
+
+                if !session.outputs.isEmpty {
+                    section("Outputs") {
+                        ForEach(session.outputs.reversed(), id: \.self) { f in
+                            Button {
+                                NSWorkspace.shared.open(URL(fileURLWithPath: f))
+                            } label: {
+                                Label(URL(fileURLWithPath: f).lastPathComponent, systemImage: "doc.text")
+                                    .lineLimit(1)
+                            }
+                            .buttonStyle(.borderless)
+                            .help(f)
+                            .contextMenu {
+                                Button("Show in Finder") {
+                                    NSWorkspace.shared.selectFile(f, inFileViewerRootedAtPath: "")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(14)
+        }
+        .task(id: provider.id) { await refreshBalance() }
+        .onChange(of: session.busy) { if !session.busy { Task { await refreshBalance() } } }
+    }
+
+    private var cacheHit: String {
+        let total = session.tokensIn + session.tokensCached
+        return total > 0 ? String(format: "%.0f%%", session.tokensCached / total * 100) : "–"
+    }
+
+    private func refreshBalance() async {
+        loadingBalance = true
+        balance = await Balance.fetch(store.activeProvider)
+        loadingBalance = false
+    }
+
+    private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.headline)
+            content()
+        }
+    }
+
+    private func row(_ k: String, _ v: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(k).foregroundStyle(.secondary)
+            Spacer()
+            Text(v).multilineTextAlignment(.trailing).lineLimit(2).truncationMode(.middle).monospacedDigit()
+        }
+        .font(.callout)
+    }
+
+    static func short(_ n: Double) -> String {
+        n >= 1_000_000 ? String(format: "%.1fM", n / 1_000_000)
+            : n >= 1_000 ? String(format: "%.1fk", n / 1_000) : String(format: "%.0f", n)
+    }
+
+    static func duration(_ s: Double) -> String {
+        let m = Int(s) / 60, sec = Int(s) % 60
+        return m > 0 ? "\(m)m \(sec)s" : "\(sec)s"
+    }
+}

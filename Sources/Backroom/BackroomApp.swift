@@ -12,6 +12,15 @@ struct BackroomApp: App {
                 .environmentObject(store)
                 .frame(minWidth: 900, minHeight: 580)
         }
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("New Session") { store.newTask(in: AppStore.general.id) }
+                    .keyboardShortcut("n", modifiers: .command)
+            }
+            CommandGroup(replacing: .help) {
+                OpenFAQButton()
+            }
+        }
         Settings {
             SettingsView()
                 .environmentObject(store)
@@ -20,11 +29,7 @@ struct BackroomApp: App {
             FAQView()
                 .environmentObject(store)
         }
-        .commands {
-            CommandGroup(replacing: .help) {
-                OpenFAQButton()
-            }
-        }
+
     }
 }
 

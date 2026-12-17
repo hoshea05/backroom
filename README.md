@@ -35,9 +35,14 @@ Backroom reuses it instead of reinventing it.
   toolbar.
 - Replies render Markdown (headings, lists, tables, code blocks, quotes). **FAQ** (⌘?) explains
   the Effort levels with the active provider's model names.
+- **Claude-style input:** Return sends, Shift+Return adds a line (Return while typing with an
+  input method only confirms the text), paste or drop screenshots, `/` shows commands
+  (skills, `/compact`, `/clear`…), Esc stops, ⌘N starts a new session.
+- **Info panel** (right): folder, provider, model, DeepSeek balance, session tokens, cache hit,
+  cost estimate, active time, context used with a **Compact** button, and files changed.
 - Streaming chat with tool calls, and an **approval bar** for every action Claude Code would
   ask about (Allow / Deny / Allow all edits this task).
-- Cost estimate from provider prices. Blocked folders (`blocked-paths.txt`) are refused.
+- Dock badge when a task finishes in the background. Blocked folders (`blocked-paths.txt`) are refused.
 
 ## Requirements
 - macOS 14+, Xcode command line tools (Swift 5.9+)
