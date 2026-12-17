@@ -195,6 +195,7 @@ struct ChatView: View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
+                    VStack(spacing: 0) {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         if session.loading {
                             LoadingConversation()
@@ -219,15 +220,16 @@ struct ChatView: View {
                                 Text("Working…").foregroundStyle(.secondary)
                             }
                         }
-                        // Fixed anchor: the last item may sit inside a folded group with no id of its own.
-                        Color.clear.frame(height: 1).id("bottom")
+                    }
+                    // The newest-message anchor lives outside the LazyVStack so its geometry is
+                    // always reported, even after scrolling far up in a long conversation.
+                    Color.clear.frame(height: 1).id("bottom")
+                        .background(GeometryReader { g in
+                            Color.clear.preference(key: ChatMetricsKey.self,
+                                                   value: ChatMetrics(y: g.frame(in: .named("chat")).minY))
+                        })
                     }
                     .padding(16)
-                    .background(GeometryReader { g in
-                        Color.clear.preference(key: ChatMetricsKey.self,
-                                               value: ChatMetrics(topY: g.frame(in: .named("chat")).minY,
-                                                                  height: g.size.height))
-                    })
                 }
                 .coordinateSpace(name: "chat")
                 .defaultScrollAnchor(.bottom)
@@ -240,8 +242,7 @@ struct ChatView: View {
                         }
                 })
                 .onPreferenceChange(ChatMetricsKey.self) { m in
-                    metrics.topY = m.topY
-                    metrics.height = m.height
+                    metrics.markerY = m.y
                     updateJumpToBottom()
                 }
                 .overlay(alignment: .bottomTrailing) {
@@ -928,11 +929,9 @@ struct ModeChip: View {
     }
 }
 
-/// Chat content position/size relative to the scroll viewport, for the jump-to-bottom arrow.
-/// Measured on the (non-lazy) content container so it keeps reporting even when scrolled far up.
+/// Vertical position of the newest-message anchor in the scroll viewport, for the jump-to-bottom arrow.
 private struct ChatMetrics: Equatable {
-    var topY: CGFloat = 0
-    var height: CGFloat = 0
+    var y: CGFloat = 0
 }
 private struct ChatMetricsKey: PreferenceKey {
     static var defaultValue = ChatMetrics()
@@ -940,10 +939,9 @@ private struct ChatMetricsKey: PreferenceKey {
 }
 /// Reference box so per-scroll measurements do not invalidate the whole view.
 private final class ScrollMetricsBox {
-    var topY: CGFloat = 0
-    var height: CGFloat = 0
+    var markerY: CGFloat = 0
     var viewport: CGFloat = 0
-    var distanceFromBottom: CGFloat { topY + height - viewport }
+    var distanceFromBottom: CGFloat { markerY - viewport }
 }
 
 /// Opens image data in the default viewer.
