@@ -10,6 +10,11 @@ never rewritten.
   (⌘0), or Settings → **Text size** (80%–150%). Chat, input, sidebar and info panel scale
   together.
 ### Changed
+- Sidebar redrawn by hand to match the HTML draft (`design/ui/type-scale.html`): plain project
+  rows with a small chevron, a soft grey selection pill instead of system blue, a bordered
+  **New Session** button, and the dark sidebar colour from the draft. Fixes rows drawn over
+  each other when a project is expanded or collapsed, and over-large, bold conversation titles.
+  Arrow keys move through the conversations and Delete removes the selected one.
 - One type scale across the window (sidebar 13, chat 14, info panel 13, notes 12; draft in
   the project's `design/ui/type-scale.html`): the info panel is no longer smaller than the
   rest, and its headings are quiet gray instead of bold.

@@ -23,7 +23,7 @@ struct ContentView: View {
 
     var body: some View {
         NavigationSplitView {
-            sidebar
+            SidebarView(alert: $alert, renaming: $renaming, renameText: $renameText)
         } detail: {
             if let sel = store.selection, let project = store.project(sel.projectID),
                let session = store.session(for: sel) {
@@ -57,120 +57,6 @@ struct ContentView: View {
                 renaming = nil
             }
             Button("Cancel", role: .cancel) { renaming = nil }
-        }
-    }
-
-    private var sidebar: some View {
-        List(selection: $store.selection) {
-            ForEach(store.allProjects) { p in
-                projectGroup(p)
-            }
-        }
-        .onDeleteCommand {
-            guard let sel = store.selection, let s = store.info(for: sel) else { return }
-            store.delete(s, in: sel.projectID)
-        }
-        .navigationSplitViewColumnWidth(min: 210, ideal: 260)
-        .scrollContentBackground(.hidden)
-        .background(theme.sidebarBG)
-        .safeAreaInset(edge: .top) {
-            Button {
-                store.newTask(in: AppStore.general.id)
-            } label: {
-                Label("New Session", systemImage: "square.and.pencil")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .buttonStyle(.bordered)
-            .help("A new conversation not tied to a project (runs in your home folder). Move it to a project later.")
-            .padding(.horizontal, 10)
-            .padding(.top, 6)
-        }
-        .safeAreaInset(edge: .bottom) {
-            Button {
-                alert = store.addProject()
-            } label: {
-                Label("Add Project", systemImage: "plus")
-            }
-            .buttonStyle(.borderless)
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    @ViewBuilder
-    private func projectGroup(_ p: Project) -> some View {
-        let isGeneral = p.id == AppStore.general.id
-        DisclosureGroup(isExpanded: Binding(
-            get: { store.expanded.contains(p.id) },
-            set: { open in
-                // Load the list before the rows appear, and skip the row animation: changing the
-                // rows while they slide in drew old and new rows on top of each other.
-                if open { store.refresh(p.id) }
-                var t = Transaction()
-                t.disablesAnimations = true
-                withTransaction(t) {
-                    if open { store.expanded.insert(p.id) } else { store.expanded.remove(p.id) }
-                }
-            })
-        ) {
-            if case .newTask(let pid, let token) = store.selection, pid == p.id {
-                Label("New session", systemImage: "bubble.left")
-                    .tag(Selection.newTask(project: pid, token: token))
-            }
-            ForEach(store.conversations(in: p.id)) { s in
-                sessionRow(s, in: p)
-            }
-        } label: {
-            ProjectHeader(project: p, isGeneral: isGeneral) { store.newTask(in: p.id) }
-                .help(p.path)
-                .contentShape(Rectangle())
-                .modifier(ProjectDrag(enabled: !isGeneral, id: AppStore.dragID(project: p.id)))
-                .dropDestination(for: String.self) { items, _ in store.drop(items, onto: p.id) }
-                .contextMenu {
-                    Button("New Session") { store.newTask(in: p.id) }
-                    Button("Summarize All Titles") { store.summarizeAll(in: p.id) }
-                        .help("Give every conversation without a name of its own a short title")
-                    if !isGeneral {
-                        Button("Rename…") { renameText = p.name; renaming = .project(p.id) }
-                        Button("Show in Finder") {
-                            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: p.path)
-                        }
-                        Divider()
-                        Button("Remove from list", role: .destructive) { store.removeProject(p.id) }
-                    }
-                }
-        }
-    }
-
-    private func sessionRow(_ s: SessionInfo, in p: Project) -> some View {
-        HStack(spacing: 6) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(s.title).lineLimit(1)
-                Text(s.date, format: .relative(presentation: .named))
-                    .ui(11).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-            if store.titling.contains(s.id) { ProgressView().controlSize(.mini) }
-            if s.fromClaude {
-                Text("Claude")
-                    .ui(11)
-                    .padding(.horizontal, 4)
-                    .background(Capsule().stroke(.secondary.opacity(0.5)))
-                    .foregroundStyle(.secondary)
-                    .help("From Claude Code. Opens read-only until you continue it.")
-            }
-        }
-        .tag(s.fromClaude ? Selection.claude(project: p.id, file: s.file) : Selection.session(project: p.id, id: s.id))
-        .draggable(AppStore.dragID(session: s, in: p.id))
-        .contextMenu {
-            Menu("Move to") {
-                ForEach(store.allProjects.filter { $0.id != p.id }) { dest in
-                    Button(dest.name) { alert = store.move(s, from: p.id, to: dest.id) }
-                }
-            }
-            Button("Rename…") { renameText = s.title; renaming = .session(s, p.id) }
-            Button("Summarize Title") { store.summarizeTitle(s, in: p.id) }
-            Button(s.fromClaude ? "Hide" : "Delete", role: .destructive) { store.delete(s, in: p.id) }
         }
     }
 }
@@ -816,34 +702,6 @@ struct ImportedView: View {
         }
         .navigationTitle(info.title)
         .navigationSubtitle(project.name)
-    }
-}
-
-/// Project row: name on the left, a + on hover (like the Claude app) for a new session in it.
-struct ProjectHeader: View {
-    let project: Project
-    let isGeneral: Bool
-    let onNew: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Label(project.name, systemImage: isGeneral ? "tray" : "folder")
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            Button(action: onNew) {
-                Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 18, height: 18)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
-            .opacity(hover ? 1 : 0)
-            .help("New session in \(project.name)")
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .onHover { hover = $0 }
     }
 }
 

@@ -78,7 +78,7 @@ struct AppTheme {
         text: Color(hex: 0xE9EDF8),
         secondary: Color(hex: 0x8E9BBB),
         windowBG: Color(hex: 0x0D1428),
-        sidebarBG: Color(hex: 0x1B2542).opacity(0.94),
+        sidebarBG: Color(hex: 0x121C33),
         inspectorBG: Color.white.opacity(0.05),
         userBubble: Color.white.opacity(0.10),
         userBubbleBorder: Color.white.opacity(0.16),
