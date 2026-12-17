@@ -22,8 +22,7 @@ final class ClaudeSession: ObservableObject {
     private var stdin: FileHandle?
     private var buffer = Data()
     private var lastUsage: [String: [String: Any]] = [:]
-    private var startedLevel: SlowLevel?
-    private var startedThinking: Thinking?
+    private var startedEffort: Effort?
 
     init(project: Project, resume: SessionInfo? = nil) {
         self.project = project
@@ -72,7 +71,7 @@ final class ClaudeSession: ObservableObject {
         return s.isEmpty ? fallback : s + ":" + fallback
     }()
 
-    func start(level: SlowLevel, thinking: Thinking, provider: Provider, resume: String?) {
+    func start(effort: Effort, provider: Provider, resume: String?) {
         guard process == nil else { return }
         if Paths.isBlocked(project.path) {
             items.append(.note(text: "Blocked folder. Backroom will not run here."))
@@ -87,12 +86,12 @@ final class ClaudeSession: ObservableObject {
         args += ["--settings", provider.settingsJSON()]
         // A resumed conversation keeps its old model name otherwise.
         if !provider.mainModel.isEmpty { args += ["--model", provider.mainModel] }
-        if let text = level.protocolText { args += ["--append-system-prompt", text] }
+        if let text = effort.protocolText { args += ["--append-system-prompt", text] }
         if let resume { args += ["--resume", resume] }
 
         var env = ProcessInfo.processInfo.environment
         env["CLAUDE_CONFIG_DIR"] = Paths.configDir
-        env["CLAUDE_CODE_EFFORT_LEVEL"] = thinking.rawValue
+        env["CLAUDE_CODE_EFFORT_LEVEL"] = effort.thinking
         env["PATH"] = Self.loginPath
         env.removeValue(forKey: "ANTHROPIC_API_KEY")
         env.removeValue(forKey: "ANTHROPIC_AUTH_TOKEN")
@@ -137,8 +136,7 @@ final class ClaudeSession: ObservableObject {
             process = p
             stdin = inPipe.fileHandleForWriting
             running = true
-            startedLevel = level
-            startedThinking = thinking
+            startedEffort = effort
             startedProvider = provider
             self.provider = provider
         } catch {
@@ -151,23 +149,23 @@ final class ClaudeSession: ObservableObject {
     }
 
     /// Settings changed: restart on the same session so the next turn uses them.
-    func ensure(level: SlowLevel, thinking: Thinking, provider: Provider) {
-        if running, level == startedLevel, thinking == startedThinking, provider == startedProvider { return }
+    func ensure(effort: Effort, provider: Provider) {
+        if running, effort == startedEffort, provider == startedProvider { return }
         if running {
             process?.terminationHandler = nil
             process?.terminate()
             process = nil
             running = false
         }
-        start(level: level, thinking: thinking, provider: provider, resume: sessionID)
+        start(effort: effort, provider: provider, resume: sessionID)
     }
 
     // MARK: Send
 
-    func send(_ text: String, level: SlowLevel, thinking: Thinking, provider: Provider) {
+    func send(_ text: String, effort: Effort, provider: Provider) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        ensure(level: level, thinking: thinking, provider: provider)
+        ensure(effort: effort, provider: provider)
         guard running else { return }
         items.append(.user(text: trimmed))
         write(["type": "user", "message": ["role": "user", "content": trimmed]])

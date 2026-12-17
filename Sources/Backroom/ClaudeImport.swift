@@ -72,46 +72,141 @@ enum ClaudeImport {
 
     // MARK: Conversations
 
-    struct Group: Identifiable {
-        var id: String { cwd }
-        let cwd: String
-        var sessions: [SessionInfo]
-        var name: String {
-            cwd == Paths.home ? "Home (~)" : URL(fileURLWithPath: cwd).lastPathComponent
-        }
+    static var cacheFile: String { Paths.configDir + "/backroom-claude-index.json" }
+    static var overridesFile: String { Paths.configDir + "/backroom-claude-assign.json" }
+
+    /// Per transcript: header and how often each project path / blocked path appears in it.
+    struct Entry: Codable {
+        var mtime: Double
+        var size: Int
+        var cwd: String
+        var title: String
+        var counts: [String: Int]      // project path -> occurrences
+        var touchesBlocked: Bool
     }
 
-    /// Claude Code conversations grouped by the folder they ran in. Blocked and missing folders are left out.
-    static func conversations() -> [Group] {
+    /// Manual "Move to" choices: transcript file -> project id ("" = hide).
+    static func overrides() -> [String: String] {
+        guard let data = FileManager.default.contents(atPath: overridesFile),
+              let d = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return d
+    }
+
+    static func setOverride(file: String, project: UUID?) {
+        var d = overrides()
+        d[file] = project?.uuidString ?? ""
+        if let data = try? JSONEncoder().encode(d) { FileManager.default.createFile(atPath: overridesFile, contents: data) }
+    }
+
+    /// Claude Code conversations that belong to the given projects. Runs off the main thread.
+    /// A conversation belongs to a project when it ran inside the project folder, or (for
+    /// conversations started elsewhere, e.g. the home folder) when the project path appears in
+    /// it at least 3 times. Anything that mentions a blocked folder is left out entirely.
+    nonisolated static func assign(projects: [Project]) -> [UUID: [SessionInfo]] {
         let fm = FileManager.default
-        guard let dirs = try? fm.contentsOfDirectory(atPath: claudeProjects) else { return [] }
-        var groups: [String: [SessionInfo]] = [:]
-        for d in dirs {
+        var cache: [String: Entry] = [:]
+        if let data = fm.contents(atPath: cacheFile),
+           let c = try? JSONDecoder().decode([String: Entry].self, from: data) { cache = c }
+        let blocked = Paths.blockedRoots()
+        let manual = overrides()
+        let paths = projects.map(\.path)
+        var result: [UUID: [SessionInfo]] = [:]
+        var newCache: [String: Entry] = [:]
+
+        for d in (try? fm.contentsOfDirectory(atPath: claudeProjects)) ?? [] {
             let dir = claudeProjects + "/" + d
             for f in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where f.hasSuffix(".jsonl") && !f.hasPrefix("agent-") {
-                let path = dir + "/" + f
-                guard let attrs = try? fm.attributesOfItem(atPath: path),
-                      let date = attrs[.modificationDate] as? Date,
-                      let (cwd, title) = header(path),
-                      fm.fileExists(atPath: cwd), !Paths.isBlocked(cwd) else { continue }
+                let file = dir + "/" + f
+                guard let attrs = try? fm.attributesOfItem(atPath: file),
+                      let date = attrs[.modificationDate] as? Date else { continue }
                 let size = (attrs[.size] as? Int) ?? 0
-                groups[cwd, default: []].append(SessionInfo(id: String(f.dropLast(6)), title: title, date: date,
-                                                            file: path, size: size, cwd: cwd))
+                var entry = cache[file]
+                let stale = entry == nil || entry!.mtime != date.timeIntervalSince1970 || entry!.size != size
+                    || paths.contains { entry!.counts[$0] == nil }
+                if stale {
+                    guard let (cwd, title) = header(file), let raw = fm.contents(atPath: file) else { continue }
+                    let data = actions(raw)
+                    var counts: [String: Int] = [:]
+                    for p in paths {
+                        counts[p] = occurrences(of: p, in: data)
+                            + occurrences(of: p.replacingOccurrences(of: Paths.home, with: "~"), in: data)
+                    }
+                    let touches = blocked.contains { occurrences(of: $0, in: data, limit: 1) > 0 }
+                    entry = Entry(mtime: date.timeIntervalSince1970, size: size, cwd: cwd, title: title,
+                                  counts: counts, touchesBlocked: touches)
+                }
+                guard let e = entry else { continue }
+                newCache[file] = e
+                if e.touchesBlocked || Paths.isBlocked(e.cwd) { continue }
+
+                var target: Project?
+                if let m = manual[file] {
+                    target = projects.first { $0.id.uuidString == m }
+                } else if let inside = projects.filter({ e.cwd == $0.path || e.cwd.hasPrefix($0.path + "/") })
+                            .max(by: { $0.path.count < $1.path.count }) {
+                    target = inside
+                } else if let best = projects.max(by: { (e.counts[$0.path] ?? 0) < (e.counts[$1.path] ?? 0) }),
+                          (e.counts[best.path] ?? 0) >= 3 {
+                    target = best
+                }
+                guard let target else { continue }
+                let id = String(f.dropLast(6))
+                result[target.id, default: []].append(
+                    SessionInfo(id: id, title: SessionIndex.names()[id] ?? e.title, date: date, file: file,
+                                size: size, cwd: e.cwd, fromClaude: true))
             }
         }
-        return groups.map { Group(cwd: $0.key, sessions: $0.value.sorted { $0.date > $1.date }) }
-            .sorted { ($0.sessions.first?.date ?? .distantPast) > ($1.sessions.first?.date ?? .distantPast) }
+        let enc = JSONEncoder()
+        if let data = try? enc.encode(newCache) { fm.createFile(atPath: cacheFile, contents: data) }
+        return result
     }
 
-    private static func header(_ path: String) -> (String, String)? {
+    /// Only what the assistant itself wrote or did (text and tool inputs). Injected context
+    /// such as memory, rules and attachments mentions every project, so it is ignored.
+    nonisolated static func actions(_ raw: Data) -> Data {
+        var out = Data()
+        for line in raw.split(separator: 0x0A) {
+            // Cheap pre-filter before parsing JSON.
+            guard line.count > 20, line.prefix(400).range(of: Data("\"assistant\"".utf8)) != nil,
+                  let o = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+                  o["type"] as? String == "assistant", (o["isSidechain"] as? Bool) != true,
+                  let msg = o["message"] as? [String: Any],
+                  let content = msg["content"] as? [[String: Any]] else { continue }
+            for b in content {
+                switch b["type"] as? String {
+                case "text":
+                    if let t = b["text"] as? String { out.append(Data(t.utf8)) }
+                case "tool_use":
+                    if let i = b["input"], let j = try? JSONSerialization.data(withJSONObject: i, options: [.withoutEscapingSlashes]) {
+                        out.append(j)
+                    }
+                default: break
+                }
+                out.append(0x0A)
+            }
+        }
+        return out
+    }
+
+    nonisolated static func occurrences(of needle: String, in data: Data, limit: Int = .max) -> Int {
+        guard let n = needle.data(using: .utf8), !n.isEmpty else { return 0 }
+        var count = 0
+        var start = data.startIndex
+        while count < limit, let r = data.range(of: n, options: [], in: start..<data.endIndex) {
+            count += 1
+            start = r.upperBound
+        }
+        return count
+    }
+
+    nonisolated private static func header(_ path: String) -> (String, String)? {
         guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? handle.close() }
         let data = handle.readData(ofLength: 128 * 1024)
         var cwd: String?
         for line in data.split(separator: 0x0A) {
             guard let o = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
-            if cwd == nil, let c = o["cwd"] as? String { cwd = c }
-            if cwd != nil { break }
+            if let c = o["cwd"] as? String { cwd = c; break }
         }
         guard let cwd, let title = SessionIndex.firstPrompt(path) else { return nil }
         return (cwd, title)
@@ -127,8 +222,8 @@ enum ClaudeImport {
     /// Keeps only the conversation (user, assistant, system, summary lines): attachments
     /// (old tool lists, rule snapshots), account ids and request logs are dropped, and the
     /// parent links are re-joined. The original file is never changed.
-    static func copyForResume(_ s: SessionInfo) -> Bool {
-        guard let cwd = s.cwd, let data = FileManager.default.contents(atPath: s.file) else { return false }
+    static func copyForResume(_ s: SessionInfo, into projectPath: String) -> Bool {
+        guard let data = FileManager.default.contents(atPath: s.file) else { return false }
         let keep: Set<String> = ["user", "assistant", "system", "summary"]
         var remap: [String: Any] = [:]       // dropped uuid -> its parentUuid (String or NSNull)
         func root(_ u: String) -> Any {
@@ -164,7 +259,7 @@ enum ClaudeImport {
                 out.append(0x0A)
             }
         }
-        let dir = SessionIndex.folder(for: cwd)
+        let dir = SessionIndex.folder(for: projectPath)
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let dst = dir + "/" + s.id + ".jsonl"
         if FileManager.default.fileExists(atPath: dst) { return true }   // already continued once

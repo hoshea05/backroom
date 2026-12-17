@@ -10,15 +10,15 @@ enum SelfTest {
 
     static func run(dir: String) {
         let env = ProcessInfo.processInfo.environment
-        if let file = env["BACKROOM_SELFTEST_COPY"] {
-            let info = ClaudeImport.conversations().flatMap(\.sessions).first { $0.file == file }
-            print("COPY:", info.map { ClaudeImport.copyForResume($0) } ?? false)
-            exit(0)
-        }
         if env["BACKROOM_SELFTEST_CLAUDE"] != nil {
-            let groups = ClaudeImport.conversations()
-            for g in groups { print("GROUP:", g.name, g.sessions.count, g.cwd) }
-            print("TOTAL:", groups.reduce(0) { $0 + $1.sessions.count })
+            let start = Date()
+            let result = ClaudeImport.assign(projects: ProjectStore.load())
+            for p in ProjectStore.load() {
+                let list = result[p.id] ?? []
+                print("PROJECT:", p.name, list.count)
+                for s in list.prefix(4) { print("   ", s.title.prefix(50)) }
+            }
+            print(String(format: "TIME: %.1fs", Date().timeIntervalSince(start)))
             exit(0)
         }
         if env["BACKROOM_SELFTEST_LIST"] != nil {
@@ -32,11 +32,11 @@ enum SelfTest {
             exit(0)
         }
         let prompt = env["BACKROOM_SELFTEST_PROMPT"] ?? "Create hello.txt containing hi, then run `cat hello.txt`."
-        let level = SlowLevel(rawValue: env["BACKROOM_SELFTEST_LEVEL"] ?? "off") ?? .off
+        let effort = Effort(rawValue: env["BACKROOM_SELFTEST_LEVEL"] ?? "quick") ?? .quick
         let session = ClaudeSession(project: Project(name: "selftest", path: dir))
         var answered = 0
         var started = Date()
-        session.send(prompt, level: level, thinking: .low, provider: ProviderStore.load().first ?? .deepSeek)
+        session.send(prompt, effort: effort, provider: ProviderStore.load().first ?? .deepSeek)
         started = Date()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
             MainActor.assumeIsolated {

@@ -54,49 +54,59 @@ enum ProjectStore {
     }
 }
 
-// MARK: - Slow-cook levels
+// MARK: - Effort (one setting: how much checking a task gets)
 
-enum SlowLevel: String, CaseIterable, Identifiable {
-    case off, light, medium, heavy
+enum Effort: String, CaseIterable, Identifiable {
+    case quick, standard, thorough
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .off: return "Off"
-        case .light: return "Light"
-        case .medium: return "Medium"
-        case .heavy: return "Heavy"
+        case .quick: return "Quick"
+        case .standard: return "Standard"
+        case .thorough: return "Thorough"
         }
     }
 
-    /// Appended to Claude Code's system prompt. "opus" = deepseek-v4-pro, default = deepseek-flash.
+    var help: String {
+        switch self {
+        case .quick: return "Just do it, no review. For questions and small edits."
+        case .standard: return "Do it, then one reviewer checks the change."
+        case .thorough: return "Plan, review the plan, build, three parallel reviewers, final verdict."
+        }
+    }
+
+    /// Model thinking effort passed to Claude Code.
+    var thinking: String { self == .quick ? "medium" : "high" }
+
+    /// Appended to Claude Code's system prompt. "opus" = the provider's pro model.
     var protocolText: String? {
         let common = """
-        SLOW-COOK MODE (set by the owner in the Backroom app). For any task that changes files:
+        REVIEW MODE (set by the owner in the Backroom app). For any task that changes files:
         - First read the project's CLAUDE.md, CLAUDE.local.md and the docs they point to. Follow documented scripts step by step.
         - Run the project's own build/test command after changes and report the real output.
-        - Before git push, TestFlight upload or any other outward action, stop and ask the owner.
+        - Before git push, app uploads or any other outward action, stop and ask the owner.
         - Reviewer subagents get the plan or diff plus the relevant rules, review independently, and report only concrete problems.
         - Finish with a short table: each review finding, verdict (fixed / rejected with reason).
-        Run every round of your level for ANY task that writes or edits files, however small it looks.
-        Skip the rounds only for pure questions, or when the owner's message says "quick".
+        Run every step of this mode for ANY task that writes or edits files, however small it looks.
+        Skip the steps only for pure questions, or when the owner's message says "quick".
         Use the Agent/Task tool for subagents; pass model "opus" where a step says so.
         """
         switch self {
-        case .off:
+        case .quick:
             return nil
-        case .light:
+        case .standard:
             return common + """
 
-            Level LIGHT:
+            Mode STANDARD:
             1. Write a short plan yourself.
             2. Implement. Run tests.
             3. One reviewer subagent (default model) reviews the diff. Fix real issues once.
             """
-        case .medium:
+        case .thorough:
             return common + """
 
-            Level MEDIUM:
+            Mode THOROUGH:
             1. Plan: one subagent with model "opus" writes the plan from the requirements and docs.
             2. Plan review: 2 subagents (default model) critique the plan in parallel; revise it.
             3. Implement. Run tests.
@@ -104,24 +114,8 @@ enum SlowLevel: String, CaseIterable, Identifiable {
             5. Verdict: one subagent with model "opus" weighs the findings and decides what must be fixed.
             6. Fix and re-test. At most 2 fix rounds.
             """
-        case .heavy:
-            return common + """
-
-            Level HEAVY:
-            1. Plan: one subagent with model "opus" writes the plan.
-            2. Plan review: 3 subagents critique it in parallel; then each sees the others' critiques and writes a short rebuttal; revise the plan.
-            3. Implement. Run tests.
-            4. Code review: 3 subagents (default model: correctness, project rules, security) plus 1 subagent with model "opus" (overall design), in parallel. Then one debate round where reviewers answer each other.
-            5. Verdict: one subagent with model "opus" decides what must be fixed.
-            6. Fix and re-test. At most 3 fix rounds.
-            """
         }
     }
-}
-
-enum Thinking: String, CaseIterable, Identifiable {
-    case low, medium, high, max
-    var id: String { rawValue }
 }
 
 // MARK: - Chat items

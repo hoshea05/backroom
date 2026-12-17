@@ -31,81 +31,90 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
-/// Sidebar row identity: a fresh task in a project, or a saved session.
+/// Sidebar row identity: a fresh task, a saved Backroom conversation, or a Claude Code one.
 enum Selection: Hashable {
     case newTask(project: UUID, token: UUID)
     case session(project: UUID, id: String)
-    /// A conversation from Claude Code (~/.claude), shown read-only until continued.
-    case claude(file: String)
+    case claude(project: UUID, file: String)
 
-    var projectID: UUID? {
+    var projectID: UUID {
         switch self {
-        case .newTask(let p, _), .session(let p, _): return p
-        case .claude: return nil
+        case .newTask(let p, _), .session(let p, _), .claude(let p, _): return p
         }
     }
 }
 
 @MainActor
 final class AppStore: ObservableObject {
+    /// Conversations not tied to a project. They run in the home folder and can be moved later.
+    static let general = Project(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
+                                 name: "General", path: Paths.home)
+
     @Published var projects: [Project] = ProjectStore.load()
     @Published var providers: [Provider] = ProviderStore.load()
     @Published var sessionLists: [UUID: [SessionInfo]] = [:]
+    @Published var claudeLists: [UUID: [SessionInfo]] = [:]
     @Published var selection: Selection?
     @Published var expanded: Set<UUID> = []
-    @Published var claudeGroups: [ClaudeImport.Group] = []
-    @Published var claudeExpanded: Set<String> = []
-    @AppStorage("slowLevel") var slowLevelRaw = SlowLevel.medium.rawValue
-    @AppStorage("thinking") var thinkingRaw = Thinking.high.rawValue
+    @AppStorage("effort") var effortRaw = Effort.thorough.rawValue
     @AppStorage("activeProvider") var activeProviderRaw = ""
     private var sessions: [Selection: ClaudeSession] = [:]
 
-    var slowLevel: SlowLevel {
-        get { SlowLevel(rawValue: slowLevelRaw) ?? .medium }
-        set { slowLevelRaw = newValue.rawValue; objectWillChange.send() }
-    }
-    var thinking: Thinking {
-        get { Thinking(rawValue: thinkingRaw) ?? .high }
-        set { thinkingRaw = newValue.rawValue; objectWillChange.send() }
+    var effort: Effort {
+        get { Effort(rawValue: effortRaw) ?? .thorough }
+        set { effortRaw = newValue.rawValue; objectWillChange.send() }
     }
     var activeProvider: Provider {
         get { providers.first { $0.id.uuidString == activeProviderRaw } ?? providers.first ?? .deepSeek }
         set { activeProviderRaw = newValue.id.uuidString; objectWillChange.send() }
     }
 
+    /// General first, then the user's projects.
+    var allProjects: [Project] { [Self.general] + projects }
+
     init() {
-        for p in projects {
+        for p in allProjects {
             ClaudeImport.linkMemory(projectPath: p.path)
             sessionLists[p.id] = SessionIndex.list(projectPath: p.path)
         }
-        if let first = projects.first {
-            expanded.insert(first.id)
-            selection = .newTask(project: first.id, token: UUID())
-        }
+        expanded.insert(Self.general.id)
+        if let first = projects.first { expanded.insert(first.id) }
+        selection = .newTask(project: projects.first?.id ?? Self.general.id, token: UUID())
+        reloadClaude()
     }
 
-    func project(_ id: UUID) -> Project? { projects.first { $0.id == id } }
+    func project(_ id: UUID) -> Project? { allProjects.first { $0.id == id } }
+
+    /// Backroom conversations plus matching Claude Code ones, newest first, no duplicates.
+    func conversations(in projectID: UUID) -> [SessionInfo] {
+        let own = sessionLists[projectID] ?? []
+        let ownIDs = Set(own.map(\.id))
+        let claude = (claudeLists[projectID] ?? []).filter { !ownIDs.contains($0.id) }
+        return (own + claude).sorted { $0.date > $1.date }
+    }
+
+    func reloadClaude() {
+        let list = projects
+        Task.detached(priority: .utility) {
+            let result = ClaudeImport.assign(projects: list)
+            await MainActor.run { self.claudeLists = result }
+        }
+    }
 
     // MARK: Sessions
 
     func session(for sel: Selection) -> ClaudeSession? {
         if let s = sessions[sel] { return s }
-        if case .claude(let file) = sel {
-            guard let info = claudeInfo(file), let cwd = info.cwd else { return nil }
-            let s = ClaudeSession(project: Project(name: URL(fileURLWithPath: cwd).lastPathComponent, path: cwd), resume: info)
-            sessions[sel] = s
-            return s
-        }
-        guard let pid = sel.projectID, let project = project(pid) else { return nil }
+        guard let project = project(sel.projectID) else { return nil }
         let s: ClaudeSession
         switch sel {
-        case .claude:
-            return nil
         case .newTask:
             s = ClaudeSession(project: project)
         case .session(_, let id):
-            let info = sessionLists[project.id]?.first { $0.id == id }
-            s = ClaudeSession(project: project, resume: info)
+            s = ClaudeSession(project: project, resume: sessionLists[project.id]?.first { $0.id == id })
+        case .claude(_, let file):
+            guard let info = claudeLists[project.id]?.first(where: { $0.file == file }) else { return nil }
+            s = ClaudeSession(project: project, resume: info)   // read-only view until continued
         }
         s.onSessionID = { [weak self, weak s] sid in
             guard let self, let s else { return }
@@ -113,7 +122,7 @@ final class AppStore: ObservableObject {
             if self.sessions[key] == nil {
                 self.sessions[key] = s
                 self.refresh(project.id)
-                if case .newTask = self.selection, self.sessions[self.selection!] === s { self.selection = key }
+                if let cur = self.selection, case .newTask = cur, self.sessions[cur] === s { self.selection = key }
             }
         }
         s.onTurnEnd = { [weak self] in self?.refresh(project.id) }
@@ -121,33 +130,22 @@ final class AppStore: ObservableObject {
         return s
     }
 
-    func claudeInfo(_ file: String) -> SessionInfo? {
-        for g in claudeGroups { if let s = g.sessions.first(where: { $0.file == file }) { return s } }
-        return nil
-    }
-
-    func loadClaudeConversations() {
-        claudeGroups = ClaudeImport.conversations()
-    }
-
-    /// Copy a Claude Code conversation into Backroom and open it for continuing.
-    func continueClaude(_ info: SessionInfo) -> String? {
-        guard let cwd = info.cwd else { return "Unknown folder." }
-        if Paths.isBlocked(cwd) { return "That folder is blocked." }
-        guard ClaudeImport.copyForResume(info) else { return "Could not copy the conversation." }
-        var project = projects.first { $0.path == cwd }
-        if project == nil {
-            let p = Project(name: cwd == Paths.home ? "Home" : URL(fileURLWithPath: cwd).lastPathComponent, path: cwd)
-            projects.append(p)
-            ProjectStore.save(projects)
-            ClaudeImport.linkMemory(projectPath: cwd)
-            project = p
+    func info(for sel: Selection) -> SessionInfo? {
+        switch sel {
+        case .session(let p, let id): return sessionLists[p]?.first { $0.id == id }
+        case .claude(let p, let file): return claudeLists[p]?.first { $0.file == file }
+        case .newTask: return nil
         }
-        guard let project else { return nil }
-        sessions[.claude(file: info.file)] = nil
-        refresh(project.id)
-        expanded.insert(project.id)
-        selection = .session(project: project.id, id: info.id)
+    }
+
+    /// Copy a Claude Code conversation into this project and open it for continuing.
+    func continueClaude(_ info: SessionInfo, in projectID: UUID) -> String? {
+        guard let project = project(projectID) else { return nil }
+        if Paths.isBlocked(project.path) { return "That folder is blocked." }
+        guard ClaudeImport.copyForResume(info, into: project.path) else { return "Could not copy the conversation." }
+        sessions[.claude(project: projectID, file: info.file)] = nil
+        refresh(projectID)
+        selection = .session(project: projectID, id: info.id)
         return nil
     }
 
@@ -161,18 +159,55 @@ final class AppStore: ObservableObject {
         sessionLists[projectID] = SessionIndex.list(projectPath: p.path)
     }
 
-    func renameSession(_ s: SessionInfo, in projectID: UUID, to title: String) {
+    func rename(_ s: SessionInfo, in projectID: UUID, to title: String) {
         SessionIndex.rename(s.id, to: title)
         refresh(projectID)
+        reloadClaude()
     }
 
-    func deleteSession(_ s: SessionInfo, in projectID: UUID) {
+    /// Backroom conversations go to the Trash; Claude Code ones are only hidden (never deleted).
+    func delete(_ s: SessionInfo, in projectID: UUID) {
+        if s.fromClaude {
+            ClaudeImport.setOverride(file: s.file, project: nil)
+            if selection == .claude(project: projectID, file: s.file) { newTask(in: projectID) }
+            reloadClaude()
+            return
+        }
         let key = Selection.session(project: projectID, id: s.id)
         sessions[key]?.stop()
         sessions[key] = nil
         SessionIndex.trash(s)
         if selection == key { newTask(in: projectID) }
         refresh(projectID)
+    }
+
+    /// Move a conversation to another project (General included).
+    func move(_ s: SessionInfo, from: UUID, to: UUID) -> String? {
+        guard from != to, let dest = project(to) else { return nil }
+        if Paths.isBlocked(dest.path) { return "That folder is blocked." }
+        if s.fromClaude {
+            ClaudeImport.setOverride(file: s.file, project: to)
+            reloadClaude()
+            expanded.insert(to)
+            selection = .claude(project: to, file: s.file)
+            return nil
+        }
+        let key = Selection.session(project: from, id: s.id)
+        sessions[key]?.stop()
+        sessions[key] = nil
+        let dir = SessionIndex.folder(for: dest.path)
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.moveItem(atPath: s.file, toPath: dir + "/" + s.id + ".jsonl")
+        } catch {
+            return "Could not move: \(error.localizedDescription)"
+        }
+        ClaudeImport.linkMemory(projectPath: dest.path)
+        refresh(from)
+        refresh(to)
+        expanded.insert(to)
+        selection = .session(project: to, id: s.id)
+        return nil
     }
 
     // MARK: Projects
@@ -185,6 +220,7 @@ final class AppStore: ObservableObject {
         panel.prompt = "Add Project"
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
         if Paths.isBlocked(url.path) { return "That folder is blocked (see blocked-paths.txt)." }
+        if url.path == Paths.home { return "The home folder is already General." }
         if projects.contains(where: { $0.path == url.path }) { return nil }
         let p = Project(name: url.lastPathComponent, path: url.path)
         projects.append(p)
@@ -192,6 +228,7 @@ final class AppStore: ObservableObject {
         ClaudeImport.linkMemory(projectPath: p.path)
         sessionLists[p.id] = SessionIndex.list(projectPath: p.path)
         newTask(in: p.id)
+        reloadClaude()
         return nil
     }
 
@@ -216,9 +253,8 @@ final class AppStore: ObservableObject {
         projects.removeAll { $0.id == id }
         sessionLists[id] = nil
         ProjectStore.save(projects)
-        if selection?.projectID == id {
-            selection = projects.first.map { .newTask(project: $0.id, token: UUID()) }
-        }
+        if selection?.projectID == id { newTask(in: Self.general.id) }
+        reloadClaude()
     }
 
     // MARK: Providers

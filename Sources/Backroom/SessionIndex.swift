@@ -9,6 +9,8 @@ struct SessionInfo: Identifiable, Hashable {
     let file: String
     var size: Int = 0
     var cwd: String? = nil
+    /// true = a Claude Code conversation (read-only until continued).
+    var fromClaude = false
 }
 
 enum SessionIndex {

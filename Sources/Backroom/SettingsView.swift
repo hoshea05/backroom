@@ -18,12 +18,10 @@ struct GeneralSettings: View {
 
     var body: some View {
         Form {
-            Picker("Default slow-cook level", selection: Binding(get: { store.slowLevel }, set: { store.slowLevel = $0 })) {
-                ForEach(SlowLevel.allCases) { Text($0.label).tag($0) }
+            Picker("Effort", selection: Binding(get: { store.effort }, set: { store.effort = $0 })) {
+                ForEach(Effort.allCases) { Text($0.label).tag($0) }
             }
-            Picker("Thinking effort", selection: Binding(get: { store.thinking }, set: { store.thinking = $0 })) {
-                ForEach(Thinking.allCases) { Text($0.rawValue).tag($0) }
-            }
+            Text(store.effort.help).font(.caption).foregroundStyle(.secondary)
             LabeledContent("Config folder", value: Paths.configDir.replacingOccurrences(of: Paths.home, with: "~"))
             LabeledContent("Blocked folders", value: "\(Paths.blockedRoots().count) in blocked-paths.txt")
             Section("Claude Code") {
