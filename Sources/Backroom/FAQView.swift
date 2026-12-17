@@ -76,6 +76,9 @@ struct FAQView: View {
         - Drag projects to reorder them. Drag a conversation onto a project to move it.
         - Select a conversation and press **Delete** (or right-click → Delete). Backroom
           conversations go to the Trash; Claude ones are only hidden.
+        - **Titles:** a new conversation gets a short AI title after its first answer (fast
+          model, well under a cent). Right-click a conversation → **Summarize Title**, or a
+          project → **Summarize All Titles** (skips ones you named yourself).
         """
     }
 }

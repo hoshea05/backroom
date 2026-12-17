@@ -121,6 +121,8 @@ struct ContentView: View {
                 .dropDestination(for: String.self) { items, _ in store.drop(items, onto: p.id) }
                 .contextMenu {
                     Button("New Task") { store.newTask(in: p.id) }
+                    Button("Summarize All Titles") { store.summarizeAll(in: p.id) }
+                        .help("Give every conversation without a name of its own a short title")
                     if !isGeneral {
                         Button("Rename…") { renameText = p.name; renaming = .project(p.id) }
                         Button("Show in Finder") {
@@ -141,6 +143,7 @@ struct ContentView: View {
                     .font(.caption2).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
+            if store.titling.contains(s.id) { ProgressView().controlSize(.mini) }
             if s.fromClaude {
                 Text("Claude")
                     .font(.caption2)
@@ -159,6 +162,7 @@ struct ContentView: View {
                 }
             }
             Button("Rename…") { renameText = s.title; renaming = .session(s, p.id) }
+            Button("Summarize Title") { store.summarizeTitle(s, in: p.id) }
             Button(s.fromClaude ? "Hide" : "Delete", role: .destructive) { store.delete(s, in: p.id) }
         }
     }
@@ -200,15 +204,19 @@ struct ChatView: View {
                                 ProgressView().controlSize(.small)
                                 Text("Working…").foregroundStyle(.secondary)
                             }
-                            .id("busy")
                         }
+                        // Fixed anchor: the last item may sit inside a folded group with no id of its own.
+                        Color.clear.frame(height: 1).id("bottom")
                     }
                     .padding(16)
                 }
-                .onChange(of: session.items.count) {
-                    withAnimation { proxy.scrollTo(session.busy ? "busy" : session.items.last?.id, anchor: .bottom) }
+                .defaultScrollAnchor(.bottom)
+                // Follow the reply while it streams (text grows in place, so count alone misses it).
+                .onReceive(session.$items) { _ in
+                    if session.busy { DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) } }
                 }
-                .onAppear { proxy.scrollTo(session.items.last?.id, anchor: .bottom) }
+                .onChange(of: session.busy) { proxy.scrollTo("bottom", anchor: .bottom) }
+                .onAppear { DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) } }
             }
             Divider()
             if let req = session.pending.first {
@@ -220,7 +228,16 @@ struct ChatView: View {
             InspectorView(session: session, project: project)
                 .inspectorColumnWidth(min: 220, ideal: 260, max: 340)
         }
-        .onAppear { focusToken = UUID() }
+        .onAppear {
+            draft = session.draft
+            attachments = session.draftAttachments
+            // Focus the input for a new task; leave keyboard focus in the sidebar when browsing.
+            if session.items.isEmpty { focusToken = UUID() }
+        }
+        .onDisappear {
+            session.draft = draft
+            session.draftAttachments = attachments
+        }
         .onDrop(of: [.fileURL, .image], isTargeted: nil, perform: handleDrop)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             NSApp.dockTile.badgeLabel = nil
@@ -388,7 +405,8 @@ struct ChatView: View {
 
     private func send() {
         // Return with the slash menu open picks the first command.
-        if let first = suggestions.first, draft != "/" + first {
+        if let first = suggestions.first, draft != "/" + first,
+           first.lowercased().hasPrefix(draft.dropFirst().lowercased()) {
             draft = "/" + first + " "
             return
         }
@@ -517,13 +535,11 @@ struct ApprovalView: View {
             .frame(maxHeight: request.toolName == "ExitPlanMode" ? 360 : 180)
             HStack {
                 Button(request.toolName == "ExitPlanMode" ? "Keep planning" : "Deny", role: .destructive) { session.answer(request, allow: false) }
-                    .keyboardShortcut(.escape, modifiers: [])
                 Spacer()
                 if !request.suggestions.isEmpty && ["Edit", "Write", "MultiEdit", "NotebookEdit"].contains(request.toolName) {
                     Button("Allow all edits this task") { session.answer(request, allow: true, always: true) }
                 }
                 Button(request.toolName == "ExitPlanMode" ? "Approve" : "Allow") { session.answer(request, allow: true) }
-                    .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
             }
         }
@@ -548,6 +564,7 @@ struct ImportedView: View {
                 }
                 .padding(16)
             }
+            .defaultScrollAnchor(.bottom)
             Divider()
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {

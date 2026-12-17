@@ -43,6 +43,13 @@ enum SelfTest {
             }
             exit(0)
         }
+        if let file = env["BACKROOM_SELFTEST_TITLE"] {
+            Task {
+                let t = await TitleMaker.make(for: file, provider: AppStore().activeProvider)
+                print("TITLE:", t ?? "nil"); exit(0)
+            }
+            return
+        }
         if env["BACKROOM_SELFTEST_CLAUDE"] != nil {
             let start = Date()
             let result = ClaudeImport.assign(projects: ProjectStore.load())

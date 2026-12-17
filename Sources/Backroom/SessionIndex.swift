@@ -72,9 +72,29 @@ enum SessionIndex {
             }
             text = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if text.isEmpty || text.hasPrefix("<") { continue }
-            return String(text.prefix(60)).replacingOccurrences(of: "\n", with: " ")
+            let line = text.replacingOccurrences(of: "\n", with: " ")
+            return line.count > 24 ? String(line.prefix(24)) + "…" : line
         }
         return nil
+    }
+
+    /// A short excerpt (first user messages and replies) used to summarize a title.
+    static func excerpt(_ path: String, limit: Int = 2500) -> String {
+        var out = ""
+        for o in history(path) {
+            guard let msg = o["message"] as? [String: Any] else { continue }
+            var text = ""
+            if let s = msg["content"] as? String { text = s }
+            else if let arr = msg["content"] as? [[String: Any]] {
+                text = arr.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
+                    .filter { !$0.hasPrefix("<") }.joined(separator: " ")
+            }
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.isEmpty || text.hasPrefix("<") { continue }
+            out += (o["type"] as? String == "user" ? "User: " : "Assistant: ") + String(text.prefix(600)) + "\n"
+            if out.count > limit { break }
+        }
+        return String(out.prefix(limit))
     }
 
     /// Transcript events for showing an old conversation (main thread only).

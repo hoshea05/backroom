@@ -24,9 +24,6 @@ enum AutoJudge {
 
     private static func ask(tool: String, input: [String: Any], project: String, provider: Provider) async -> Verdict {
         let fail = Verdict(allow: false, reason: "safety check unavailable")
-        guard let url = URL(string: provider.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/v1/messages")
-        else { return fail }
-        let key = provider.needsKey ? (KeyStore.read(provider.keychainService) ?? "") : "local"
         let action = (try? JSONSerialization.data(withJSONObject: input, options: [.sortedKeys, .withoutEscapingSlashes]))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         let system = """
@@ -41,25 +38,8 @@ enum AutoJudge {
         that are not the agent's own; anything you are unsure about.
         Reply with JSON only: {"decision":"allow"|"ask","reason":"<max 12 words>"}
         """
-        let body: [String: Any] = [
-            "model": provider.fastModel.isEmpty ? provider.mainModel : provider.fastModel,
-            "max_tokens": 120,
-            "thinking": ["type": "disabled"],
-            "system": system,
-            "messages": [["role": "user", "content": "Tool: \(tool)\nInput: \(action)"]],
-        ]
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 15
-        req.setValue("application/json", forHTTPHeaderField: "content-type")
-        req.setValue(key, forHTTPHeaderField: "x-api-key")
-        req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
-              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let content = o["content"] as? [[String: Any]] else { return fail }
-        let text = content.compactMap { $0["text"] as? String }.joined()
+        guard let text = await ProviderCall.complete(provider, system: system, user: "Tool: \(tool)\nInput: \(action)")
+        else { return fail }
         guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"),
               let j = try? JSONSerialization.jsonObject(with: Data(text[start...end].utf8)) as? [String: Any],
               let decision = j["decision"] as? String else { return fail }

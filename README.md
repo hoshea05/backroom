@@ -15,6 +15,8 @@ Backroom reuses it instead of reinventing it.
   projects, each with its conversations underneath. **New Session** starts in General; drag a
   conversation onto a project (or right-click → Move to). Drag projects to reorder; Delete key
   removes a conversation (Backroom ones go to the Trash, Claude ones are hidden).
+  New conversations get a short AI title after the first answer; right-click →
+  **Summarize Title** / **Summarize All Titles** for older ones.
 - **Effort** (thinking depth follows it):
 
   | Effort | What happens | Use it for |

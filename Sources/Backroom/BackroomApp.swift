@@ -42,6 +42,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
     }
+    /// Stop Claude Code when the app quits, so nothing keeps working (or spending) unseen.
+    func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated { for s in ClaudeSession.live.allObjects { s.stop() } }
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
@@ -69,9 +73,11 @@ final class AppStore: ObservableObject {
     @Published var sessionLists: [UUID: [SessionInfo]] = [:]
     @Published var claudeLists: [UUID: [SessionInfo]] = [:]
     @Published var selection: Selection? {
-        didSet { if let p = selection?.projectID { expanded.insert(p) } }
+        didSet { if let p = selection?.projectID, !expanded.contains(p) { expanded.insert(p) } }
     }
     @Published var expanded: Set<UUID> = []
+    /// Session ids whose title is being summarized right now.
+    @Published var titling: Set<String> = []
     @AppStorage("effort") var effortRaw = Effort.standard.rawValue
     @AppStorage("permMode") var modeRaw = PermissionMode.auto.rawValue
     @AppStorage("activeProvider") var activeProviderRaw = ""
@@ -146,7 +152,15 @@ final class AppStore: ObservableObject {
                 if let cur = self.selection, case .newTask = cur, self.sessions[cur] === s { self.selection = key }
             }
         }
-        s.onTurnEnd = { [weak self] in self?.refresh(project.id) }
+        s.onTurnEnd = { [weak self, weak s] in
+            guard let self else { return }
+            self.refresh(project.id)
+            // Give new conversations a short AI title after their first answer.
+            if let id = s?.sessionID, SessionIndex.names()[id] == nil,
+               let info = self.sessionLists[project.id]?.first(where: { $0.id == id }) {
+                self.summarizeTitle(info, in: project.id)
+            }
+        }
         s.mode = mode
         s.onModeChange = { [weak self] m in self?.mode = m }
         sessions[sel] = s
@@ -186,6 +200,24 @@ final class AppStore: ObservableObject {
         SessionIndex.rename(s.id, to: title)
         refresh(projectID)
         reloadClaude()
+    }
+
+    /// Ask the provider's fast model for a short title (a few tenths of a cent) and save it.
+    func summarizeTitle(_ s: SessionInfo, in projectID: UUID) {
+        guard !titling.contains(s.id) else { return }
+        titling.insert(s.id)
+        let provider = activeProvider
+        Task {
+            let title = await TitleMaker.make(for: s.file, provider: provider)
+            titling.remove(s.id)
+            if let title { rename(s, in: projectID, to: title) }
+        }
+    }
+
+    /// Titles every conversation in the project that has no name of its own yet.
+    func summarizeAll(in projectID: UUID) {
+        let custom = SessionIndex.names()
+        for s in conversations(in: projectID) where custom[s.id] == nil { summarizeTitle(s, in: projectID) }
     }
 
     /// Backroom conversations go to the Trash; Claude Code ones are only hidden (never deleted).

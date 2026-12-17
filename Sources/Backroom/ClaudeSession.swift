@@ -33,6 +33,11 @@ final class ClaudeSession: ObservableObject {
     private var startedProvider: Provider?
 
     private var process: Process?
+    /// Unsent text and attachments, kept while you look at other conversations.
+    var draft = ""
+    var draftAttachments: [Attachment] = []
+    /// Every session, so quitting the app can stop their Claude Code processes.
+    static let live = NSHashTable<ClaudeSession>.weakObjects()
     private var stdin: FileHandle?
     private var buffer = Data()
     private var lastUsage: [String: [String: Any]] = [:]
@@ -40,6 +45,7 @@ final class ClaudeSession: ObservableObject {
 
     init(project: Project, resume: SessionInfo? = nil) {
         self.project = project
+        Self.live.add(self)
         if let resume {
             sessionID = resume.id
             replay(SessionIndex.history(resume.file))
@@ -117,8 +123,7 @@ final class ClaudeSession: ObservableObject {
         // A resumed conversation keeps its old model name otherwise.
         let worker = effort.worker(provider)
         if !worker.isEmpty { args += ["--model", worker] }
-        let language = "Think and write in the same language as the owner's latest message (e.g. Chinese if they wrote Chinese). Code, commands and file names stay as they are."
-        args += ["--append-system-prompt", [language, effort.protocolText].compactMap { $0 }.joined(separator: "\n\n")]
+        if let text = effort.protocolText { args += ["--append-system-prompt", text] }
         if let resume { args += ["--resume", resume] }
 
         var env = ProcessInfo.processInfo.environment
@@ -207,10 +212,7 @@ final class ClaudeSession: ObservableObject {
             prompt += (prompt.isEmpty ? "" : "\n\n") + "Attached files (read them with the Read tool):\n"
                 + files.map { "- " + $0 }.joined(separator: "\n")
         }
-        // The model thinks in English unless nudged in the message itself (a system-prompt line
-        // is not enough). Hidden from the chat, replay and titles.
-        let hint = Self.languageHint(for: trimmed)
-        if pics.isEmpty && hint == nil || prompt.hasPrefix("/") {
+        if pics.isEmpty {
             write(["type": "user", "message": ["role": "user", "content": prompt]])
         } else {
             var blocks: [[String: Any]] = pics.map {
@@ -218,7 +220,6 @@ final class ClaudeSession: ObservableObject {
                                              "data": $0.data.base64EncodedString()]]
             }
             if !prompt.isEmpty { blocks.append(["type": "text", "text": prompt]) }
-            if let hint { blocks.append(["type": "text", "text": hint]) }
             write(["type": "user", "message": ["role": "user", "content": blocks]])
         }
         if trimmed == "/compact" { compacting = true }
@@ -240,12 +241,8 @@ final class ClaudeSession: ObservableObject {
         send("/compact", effort: effort, provider: provider)
     }
 
+    /// Older Backroom builds added a hidden "<backroom-hint>" block; it is filtered when shown.
     static let hintPrefix = "<backroom-hint>"
-
-    static func languageHint(for text: String) -> String? {
-        let cjk = text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
-        return cjk ? hintPrefix + "请用中文思考（thinking 也用中文），并用中文回答。</backroom-hint>" : nil
-    }
 
     func interrupt() {
         write(["type": "control_request", "request_id": UUID().uuidString,
