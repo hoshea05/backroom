@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Right-hand info panel, like Claude's: where it runs, balance, session usage, context, outputs.
 struct InspectorView: View {
+    @AppStorage(AutoCompact.key) private var autoCompact = "auto"
     @EnvironmentObject var store: AppStore
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var session: ClaudeSession
@@ -76,6 +77,18 @@ struct InspectorView: View {
                     }
                     .disabled(session.busy || session.sessionID == nil)
                     .help("Summarize the conversation so far to free context (same as /compact)")
+                    Picker("Auto-compact at", selection: $autoCompact) {
+                        ForEach(AutoCompact.choices, id: \.value) { c in
+                            if c.value == "auto" {
+                                let l = AutoCompact.autoLimit(window: session.contextWindow, stepsPerTurn: session.stepsPerTurn,
+                                                              price: provider.mainPrice)
+                                Text("Auto (\(l / 1000)K)").tag(c.value)
+                            } else {
+                                Text(c.label).tag(c.value)
+                            }
+                        }
+                    }
+                    .help("After a turn, compact when the context is over this size. Auto weighs the cost of compacting against what it saves on later steps, kept between 250K and 400K.")
                 }
 
                 if !session.outputs.isEmpty {

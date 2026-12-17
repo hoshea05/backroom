@@ -10,7 +10,11 @@ Released headings are never rewritten.
   Thorough always asks one before planning, so work starts in the direction you picked.
 - Progress notes: on every level the model writes one short line after each step
   ("Step 2/4 done: … Next: …") so you can redirect it early.
-- Long-conversation banner at 300k context: Compact, or **New session** that opens a fresh
+- Auto-compact (info panel → **Auto-compact at**: Auto / Off / 250K–800K). After a turn, a
+  conversation over the limit is compacted. **Auto** compares the cost of one compaction with
+  what it saves on later steps and keeps the limit between 250K and 400K: long multi-step
+  turns compact around 250K, short turns wait until 400K.
+- Long-conversation banner at 300k context (shown when auto-compact is Off): Compact, or **New session** that opens a fresh
   session in the same project with a hand-off note in the input (goal, decisions, done,
   next) for you to check and send.
 - App icon: warm arch doorway with an amber slit of light on cream

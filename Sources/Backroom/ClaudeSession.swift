@@ -26,6 +26,13 @@ final class ClaudeSession: ObservableObject {
     /// Called when Claude Code changes the mode itself (e.g. leaving plan mode).
     var onModeChange: ((PermissionMode) -> Void)?
     private var turnStart: Date?
+    /// Model steps (main-thread calls) in this turn, and a running average for Auto compact.
+    private var stepIDs: Set<String> = []
+    private(set) var stepsPerTurn = 15.0
+    /// The running turn is a /compact (the compacting flag clears before its result arrives).
+    private var compactTurn = false
+    /// Context size right after the last compaction; auto-compact waits for real growth past it.
+    private var postCompact = 0
     private var lastEvent = Date()
 
     let project: Project
@@ -235,9 +242,10 @@ final class ClaudeSession: ObservableObject {
             if !prompt.isEmpty { blocks.append(["type": "text", "text": prompt]) }
             write(["type": "user", "message": ["role": "user", "content": blocks]])
         }
-        if trimmed == "/compact" { compacting = true }
+        if trimmed == "/compact" { compacting = true; compactTurn = true }
         busy = true
         turnStart = Date()
+        stepIDs = []
     }
 
     /// Change how much runs without asking; applies immediately to a running session.
@@ -247,6 +255,12 @@ final class ClaudeSession: ObservableObject {
             write(["type": "control_request", "request_id": UUID().uuidString,
                    "request": ["subtype": "set_permission_mode", "mode": m.cliMode]])
         }
+    }
+
+    /// The context size that triggers compaction after a turn (nil = off). See AutoCompact.
+    func autoCompactLimit(provider: Provider? = nil) -> Int? {
+        guard let p = provider ?? startedProvider else { return nil }
+        return AutoCompact.limit(window: contextWindow, stepsPerTurn: stepsPerTurn, price: p.mainPrice)
     }
 
     func compact(effort: Effort, provider: Provider) {
@@ -347,6 +361,7 @@ final class ClaudeSession: ObservableObject {
             if o["subtype"] as? String == "compact_boundary", let m = o["compact_metadata"] as? [String: Any] {
                 let pre = (m["pre_tokens"] as? Int) ?? 0, post = (m["post_tokens"] as? Int) ?? 0
                 contextUsed = post
+                postCompact = post
                 compacting = false
                 items.append(.note(text: "Compacted: \(pre.formatted()) → \(post.formatted()) tokens"))
             }
@@ -356,6 +371,7 @@ final class ClaudeSession: ObservableObject {
             let mid = (msg["id"] as? String) ?? UUID().uuidString
             // Subagent (reviewer) output: hide its prose, keep its tool rows marked with ↳.
             let isSub = o["parent_tool_use_id"] is String
+            if !isSub { stepIDs.insert(mid) }
             if !isSub, let u = msg["usage"] as? [String: Any] {
                 let used = ((u["input_tokens"] as? Int) ?? 0) + ((u["cache_read_input_tokens"] as? Int) ?? 0)
                     + ((u["cache_creation_input_tokens"] as? Int) ?? 0)
@@ -449,7 +465,10 @@ final class ClaudeSession: ObservableObject {
             Self.markDock("!")
         case "result":
             busy = false
+            let wasCompacting = compacting || compactTurn
             compacting = false
+            compactTurn = false
+            if !wasCompacting, !stepIDs.isEmpty { stepsPerTurn = stepsPerTurn * 0.6 + Double(stepIDs.count) * 0.4 }
             if let t = turnStart { activeSeconds += Date().timeIntervalSince(t); turnStart = nil }
             onTurnEnd?()
             if let mu = o["modelUsage"] as? [String: [String: Any]] {
@@ -460,6 +479,10 @@ final class ClaudeSession: ObservableObject {
             Self.markDock("✓")
             if (o["is_error"] as? Bool) == true {
                 items.append(.note(text: "Error: " + ((o["result"] as? String) ?? "unknown")))
+            } else if !wasCompacting, pending.isEmpty, let limit = autoCompactLimit(), contextUsed > limit,
+                      contextUsed > postCompact + 50_000, let effort = startedEffort, let provider = startedProvider {
+                items.append(.note(text: "Auto-compacting: \(contextUsed / 1000)K over the \(limit / 1000)K limit"))
+                DispatchQueue.main.async { [weak self] in self?.compact(effort: effort, provider: provider) }
             }
         default:
             break

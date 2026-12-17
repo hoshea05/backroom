@@ -48,7 +48,8 @@ Backroom reuses it instead of reinventing it.
   input method only confirms the text), `/` shows commands
   (skills, `/compact`, `/clear`…), Esc stops, ⌘N starts a new session.
 - **Info panel** (right): folder, provider, model, DeepSeek balance, session tokens, cache hit,
-  cost estimate, active time, context used with a **Compact** button, and files changed.
+  cost estimate, active time, context used with a **Compact** button and an **Auto-compact at** setting (Auto picks 250K–400K
+  from how many steps your turns take), and files changed.
 - Replies are rendered with [MarkdownUI](https://github.com/gonzalezreal/swift-markdown-ui) (remote images are never fetched); consecutive tool calls fold into one line ("Ran 3 commands") that expands on click.
 - Streaming chat with tool calls, and an **approval bar** for every action Claude Code would
   ask about (Allow / Deny / Allow all edits this task).
