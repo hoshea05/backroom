@@ -67,7 +67,8 @@ enum SessionIndex {
             var text = ""
             if let s = msg["content"] as? String { text = s }
             else if let arr = msg["content"] as? [[String: Any]] {
-                text = arr.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: " ")
+                text = arr.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
+                    .filter { !$0.hasPrefix("<backroom-hint>") }.joined(separator: " ")
             }
             text = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if text.isEmpty || text.hasPrefix("<") { continue }

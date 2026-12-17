@@ -58,7 +58,8 @@ final class ClaudeSession: ObservableObject {
                 var pics: [Data] = []
                 if let s = msg["content"] as? String { text = s }
                 else if let arr = msg["content"] as? [[String: Any]] {
-                    text = arr.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
+                    text = arr.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
+                        .filter { !$0.hasPrefix(Self.hintPrefix) }.joined(separator: "\n")
                     pics = arr.compactMap { b in
                         guard b["type"] as? String == "image", let src = b["source"] as? [String: Any],
                               let d = src["data"] as? String else { return nil }
@@ -116,7 +117,8 @@ final class ClaudeSession: ObservableObject {
         // A resumed conversation keeps its old model name otherwise.
         let worker = effort.worker(provider)
         if !worker.isEmpty { args += ["--model", worker] }
-        if let text = effort.protocolText { args += ["--append-system-prompt", text] }
+        let language = "Think and write in the same language as the owner's latest message (e.g. Chinese if they wrote Chinese). Code, commands and file names stay as they are."
+        args += ["--append-system-prompt", [language, effort.protocolText].compactMap { $0 }.joined(separator: "\n\n")]
         if let resume { args += ["--resume", resume] }
 
         var env = ProcessInfo.processInfo.environment
@@ -205,7 +207,10 @@ final class ClaudeSession: ObservableObject {
             prompt += (prompt.isEmpty ? "" : "\n\n") + "Attached files (read them with the Read tool):\n"
                 + files.map { "- " + $0 }.joined(separator: "\n")
         }
-        if pics.isEmpty {
+        // The model thinks in English unless nudged in the message itself (a system-prompt line
+        // is not enough). Hidden from the chat, replay and titles.
+        let hint = Self.languageHint(for: trimmed)
+        if pics.isEmpty && hint == nil || prompt.hasPrefix("/") {
             write(["type": "user", "message": ["role": "user", "content": prompt]])
         } else {
             var blocks: [[String: Any]] = pics.map {
@@ -213,6 +218,7 @@ final class ClaudeSession: ObservableObject {
                                              "data": $0.data.base64EncodedString()]]
             }
             if !prompt.isEmpty { blocks.append(["type": "text", "text": prompt]) }
+            if let hint { blocks.append(["type": "text", "text": hint]) }
             write(["type": "user", "message": ["role": "user", "content": blocks]])
         }
         if trimmed == "/compact" { compacting = true }
@@ -232,6 +238,13 @@ final class ClaudeSession: ObservableObject {
     func compact(effort: Effort, provider: Provider) {
         guard !busy else { return }
         send("/compact", effort: effort, provider: provider)
+    }
+
+    static let hintPrefix = "<backroom-hint>"
+
+    static func languageHint(for text: String) -> String? {
+        let cjk = text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
+        return cjk ? hintPrefix + "请用中文思考（thinking 也用中文），并用中文回答。</backroom-hint>" : nil
     }
 
     func interrupt() {

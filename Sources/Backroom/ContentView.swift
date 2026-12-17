@@ -676,7 +676,7 @@ enum DisplayBlock: Identifiable {
 
     static func isFoldable(_ item: ChatItem) -> Bool {
         switch item {
-        case .tool: return true
+        case .tool, .thinking: return true
         case .note(_, let t): return t.hasPrefix("Allowed:") || t.hasPrefix("Auto-allowed") || t.hasPrefix("Denied:")
         default: return false
         }
@@ -700,6 +700,8 @@ struct ToolGroupView: View {
     let items: [ChatItem]
     let live: Bool
     @State private var open = false
+
+    private var thinkingOnly: Bool { items.allSatisfy { if case .thinking = $0 { return true }; return false } }
 
     private var tools: [(name: String, summary: String, done: Bool, failed: Bool)] {
         items.compactMap {
@@ -739,6 +741,10 @@ struct ToolGroupView: View {
     }
 
     private func title(_ t: [(name: String, summary: String, done: Bool, failed: Bool)]) -> String {
+        if t.isEmpty {
+            let secs = items.reduce(0.0) { if case .thinking(_, _, let s) = $1 { return $0 + s }; return $0 }
+            return secs >= 1 ? "Thought for \(Int(secs.rounded()))s" : "Thought"
+        }
         if live, let current = t.last(where: { !$0.done }) {
             return current.name.replacingOccurrences(of: "↳ ", with: "") + "  " + current.summary
         }
