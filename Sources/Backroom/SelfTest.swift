@@ -1,3 +1,4 @@
+import SwiftUI
 import Foundation
 import AppKit
 
@@ -10,6 +11,19 @@ enum SelfTest {
 
     static func run(dir: String) {
         let env = ProcessInfo.processInfo.environment
+        if let out = env["BACKROOM_SELFTEST_RENDER"] {
+            let store = AppStore()
+            let view = MarkdownView(text: FAQView.faq(store.activeProvider)).padding(24).frame(width: 640)
+                .background(Color(nsColor: .windowBackgroundColor))
+            let r = ImageRenderer(content: view)
+            r.scale = 1
+            if let img = r.nsImage, let tiff = img.tiffRepresentation,
+               let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: out))
+                print("RENDERED", out)
+            }
+            exit(0)
+        }
         if env["BACKROOM_SELFTEST_CLAUDE"] != nil {
             let start = Date()
             let result = ClaudeImport.assign(projects: ProjectStore.load())

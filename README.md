@@ -12,8 +12,9 @@ Backroom reuses it instead of reinventing it.
 
 ## Features (v0.1)
 - **Sidebar like the Claude app:** General (conversations not tied to a project) and your
-  projects, each with its conversations underneath. **New Session** starts in General; move
-  any conversation to a project later (right-click → Move to). Rename, trash, reorder.
+  projects, each with its conversations underneath. **New Session** starts in General; drag a
+  conversation onto a project (or right-click → Move to). Drag projects to reorder; Delete key
+  removes a conversation (Backroom ones go to the Trash, Claude ones are hidden).
 - **One Effort switch** (thinking depth follows it):
 
   | Effort | What happens |
@@ -32,6 +33,8 @@ Backroom reuses it instead of reinventing it.
 - **Providers** (Settings → Providers): DeepSeek, local Ollama, or any Anthropic-compatible
   endpoint: base URL, models (main / pro / fast), API key (Keychain), prices. Switch from the
   toolbar.
+- Replies render Markdown (headings, lists, tables, code blocks, quotes). **FAQ** (⌘?) explains
+  the Effort levels with the active provider's model names.
 - Streaming chat with tool calls, and an **approval bar** for every action Claude Code would
   ask about (Allow / Deny / Allow all edits this task).
 - Cost estimate from provider prices. Blocked folders (`blocked-paths.txt`) are refused.

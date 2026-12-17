@@ -16,6 +16,15 @@ struct BackroomApp: App {
             SettingsView()
                 .environmentObject(store)
         }
+        Window("Backroom FAQ", id: "faq") {
+            FAQView()
+                .environmentObject(store)
+        }
+        .commands {
+            CommandGroup(replacing: .help) {
+                OpenFAQButton()
+            }
+        }
     }
 }
 
@@ -212,6 +221,36 @@ final class AppStore: ObservableObject {
         return nil
     }
 
+    // MARK: Drag and drop
+
+    static func dragID(project: UUID) -> String { "project:" + project.uuidString }
+    static func dragID(session s: SessionInfo, in project: UUID) -> String {
+        "session:" + project.uuidString + "|" + (s.fromClaude ? "c|" + s.file : "b|" + s.id)
+    }
+
+    /// Finder-like drop onto a project row: a project is placed before it, a conversation moves into it.
+    func drop(_ items: [String], onto target: UUID) -> Bool {
+        guard let item = items.first else { return false }
+        if item.hasPrefix("project:"), let id = UUID(uuidString: String(item.dropFirst(8))) {
+            guard id != target, let from = projects.firstIndex(where: { $0.id == id }) else { return false }
+            let p = projects.remove(at: from)
+            let to = projects.firstIndex(where: { $0.id == target }) ?? 0   // General → top
+            projects.insert(p, at: target == Self.general.id ? 0 : to)
+            ProjectStore.save(projects)
+            return true
+        }
+        if item.hasPrefix("session:") {
+            let parts = item.dropFirst(8).split(separator: "|", maxSplits: 2).map(String.init)
+            guard parts.count == 3, let from = UUID(uuidString: parts[0]) else { return false }
+            let s = parts[1] == "c"
+                ? claudeLists[from]?.first { $0.file == parts[2] }
+                : sessionLists[from]?.first { $0.id == parts[2] }
+            guard let s else { return false }
+            return move(s, from: from, to: target) == nil
+        }
+        return false
+    }
+
     // MARK: Projects
 
     @discardableResult
@@ -262,4 +301,12 @@ final class AppStore: ObservableObject {
     // MARK: Providers
 
     func saveProviders() { ProviderStore.save(providers) }
+}
+
+struct OpenFAQButton: View {
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        Button("Backroom FAQ") { openWindow(id: "faq") }
+            .keyboardShortcut("?", modifiers: .command)
+    }
 }

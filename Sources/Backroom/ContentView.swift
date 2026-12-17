@@ -5,7 +5,6 @@ struct ContentView: View {
     @State private var alert: String?
     @State private var renaming: RenameTarget?
     @State private var renameText = ""
-    @State private var confirmDelete: (SessionInfo, UUID)?
 
     enum RenameTarget: Identifiable {
         case project(UUID)
@@ -53,15 +52,6 @@ struct ContentView: View {
             }
             Button("Cancel", role: .cancel) { renaming = nil }
         }
-        .confirmationDialog(confirmDelete?.0.fromClaude == true
-                            ? "Hide this Claude Code conversation? (The original is not deleted.)"
-                            : "Move this conversation to the Trash?",
-                            isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })) {
-            Button(confirmDelete?.0.fromClaude == true ? "Hide" : "Move to Trash", role: .destructive) {
-                if let (s, pid) = confirmDelete { store.delete(s, in: pid) }
-                confirmDelete = nil
-            }
-        }
     }
 
     private var sidebar: some View {
@@ -69,6 +59,10 @@ struct ContentView: View {
             ForEach(store.allProjects) { p in
                 projectGroup(p)
             }
+        }
+        .onDeleteCommand {
+            guard let sel = store.selection, let s = store.info(for: sel) else { return }
+            store.delete(s, in: sel.projectID)
         }
         .navigationSplitViewColumnWidth(min: 210, ideal: 260)
         .safeAreaInset(edge: .top) {
@@ -120,12 +114,14 @@ struct ContentView: View {
         } label: {
             Label(p.name, systemImage: isGeneral ? "tray" : "folder")
                 .help(p.path)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .modifier(ProjectDrag(enabled: !isGeneral, id: AppStore.dragID(project: p.id)))
+                .dropDestination(for: String.self) { items, _ in store.drop(items, onto: p.id) }
                 .contextMenu {
                     Button("New Task") { store.newTask(in: p.id) }
                     if !isGeneral {
                         Button("Rename…") { renameText = p.name; renaming = .project(p.id) }
-                        Button("Move Up") { store.moveProject(p.id, by: -1) }
-                        Button("Move Down") { store.moveProject(p.id, by: 1) }
                         Button("Show in Finder") {
                             NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: p.path)
                         }
@@ -154,6 +150,7 @@ struct ContentView: View {
             }
         }
         .tag(s.fromClaude ? Selection.claude(project: p.id, file: s.file) : Selection.session(project: p.id, id: s.id))
+        .draggable(AppStore.dragID(session: s, in: p.id))
         .contextMenu {
             Menu("Move to") {
                 ForEach(store.allProjects.filter { $0.id != p.id }) { dest in
@@ -161,7 +158,7 @@ struct ContentView: View {
                 }
             }
             Button("Rename…") { renameText = s.title; renaming = .session(s, p.id) }
-            Button(s.fromClaude ? "Hide…" : "Move to Trash…", role: .destructive) { confirmDelete = (s, p.id) }
+            Button(s.fromClaude ? "Hide" : "Delete", role: .destructive) { store.delete(s, in: p.id) }
         }
     }
 }
@@ -221,6 +218,7 @@ struct ChatView: View {
                     ForEach(store.providers) { Text($0.name).tag($0.id) }
                 }
                 .help("Model provider (edit in Settings)")
+                FAQToolbarButton()
                 Button {
                     store.newTask(in: project.id)
                 } label: {
@@ -285,9 +283,7 @@ struct ItemView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.12)))
         case .assistant(_, let text):
-            Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            MarkdownView(text: text)
         case .tool(_, let name, let summary, let result, let isError):
             VStack(alignment: .leading, spacing: 4) {
                 Button {
@@ -390,5 +386,21 @@ struct ImportedView: View {
         }
         .navigationTitle(info.title)
         .navigationSubtitle(project.name)
+    }
+}
+
+struct ProjectDrag: ViewModifier {
+    let enabled: Bool
+    let id: String
+    func body(content: Content) -> some View {
+        if enabled { content.draggable(id) } else { content }
+    }
+}
+
+struct FAQToolbarButton: View {
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        Button { openWindow(id: "faq") } label: { Label("FAQ", systemImage: "questionmark.circle") }
+            .help("What each Effort does and which models it uses")
     }
 }
