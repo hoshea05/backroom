@@ -24,6 +24,7 @@ final class ClaudeSession: ObservableObject {
     /// Called when Claude Code changes the mode itself (e.g. leaving plan mode).
     var onModeChange: ((PermissionMode) -> Void)?
     private var turnStart: Date?
+    private var lastEvent = Date()
 
     let project: Project
     var onSessionID: ((String) -> Void)?
@@ -46,7 +47,11 @@ final class ClaudeSession: ObservableObject {
     }
 
     /// Show an old conversation from its transcript.
+    private var replaying = false
+
     private func replay(_ events: [[String: Any]]) {
+        replaying = true
+        defer { replaying = false }
         for o in events {
             if o["type"] as? String == "user", let msg = o["message"] as? [String: Any] {
                 var text = ""
@@ -280,6 +285,7 @@ final class ClaudeSession: ObservableObject {
     }
 
     private func handle(_ o: [String: Any]) {
+        defer { lastEvent = Date() }
         switch o["type"] as? String {
         case "system":
             if o["subtype"] as? String == "init", let sid = o["session_id"] as? String {
@@ -306,6 +312,16 @@ final class ClaudeSession: ObservableObject {
             }
             for block in content {
                 switch block["type"] as? String {
+                case "thinking":
+                    let t = ((block["thinking"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if t.isEmpty || isSub { continue }
+                    let secs = max(1, Date().timeIntervalSince(lastEvent))
+                    if let i = items.firstIndex(where: { $0.id == "k-" + mid }),
+                       case .thinking(_, let old, let s) = items[i] {
+                        items[i] = .thinking(id: mid, text: old + "\n\n" + t, seconds: s + secs)
+                    } else {
+                        items.append(.thinking(id: mid, text: t, seconds: replaying ? 0 : secs))
+                    }
                 case "text":
                     let t = (block["text"] as? String) ?? ""
                     if t.isEmpty || isSub { continue }

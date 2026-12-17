@@ -136,7 +136,8 @@ struct ComposerField: NSViewRepresentable {
                     if let att = Attachment.from(url: url) { parent.onAttach(att); found = true }
                 }
             }
-            if !found, pb.types?.contains(where: { $0 == .png || $0 == .tiff }) == true,
+            let imageTypes: Set<String> = ["public.png", "public.tiff", "public.jpeg", "public.heic"]
+            if !found, pb.types?.contains(where: { imageTypes.contains($0.rawValue) }) == true,
                let img = NSImage(pasteboard: pb), let att = Self.attachment(img, name: "Pasted image") {
                 parent.onAttach(att)
                 found = true
@@ -169,6 +170,30 @@ struct ComposerField: NSViewRepresentable {
 
 final class ComposerTextView: NSTextView {
     weak var owner: ComposerField.Coordinator?
+
+    private static let imageTypes: [NSPasteboard.PasteboardType] = [
+        .png, .tiff, .fileURL, NSPasteboard.PasteboardType("public.jpeg"), NSPasteboard.PasteboardType("public.heic"),
+    ]
+
+    // A plain-text view treats image-only clipboards as "nothing to paste" and disables ⌘V.
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        super.readablePasteboardTypes + Self.imageTypes
+    }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)),
+           NSPasteboard.general.availableType(from: Self.imageTypes) != nil { return true }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           event.charactersIgnoringModifiers == "v", window?.firstResponder === self {
+            paste(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 
     override func paste(_ sender: Any?) {
         if owner?.takeAttachments(from: .general) == true { return }

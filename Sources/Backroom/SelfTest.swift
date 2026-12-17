@@ -92,6 +92,7 @@ enum SelfTest {
                         case .tool(_, let n, let s, let r, let e):
                             print("TOOL:", n, s, "->", e ? "ERROR" : "ok", (r ?? "nil").prefix(80))
                         case .note(_, let t): print("NOTE:", t)
+                        case .thinking(_, let t, let sec): print("THINKING:", Int(sec), "s", t.prefix(60))
                         }
                     }
                     print(String(format: "COST: ¥%.4f  session=%@  timedOut=%@", session.costCNY,

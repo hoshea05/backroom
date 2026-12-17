@@ -476,6 +476,8 @@ struct ItemView: View {
                         .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary.opacity(0.5)))
                 }
             }
+        case .thinking(_, let text, let seconds):
+            ThinkingView(text: text, seconds: seconds)
         case .note(_, let text):
             Text(text)
                 .font(.caption)
@@ -745,5 +747,34 @@ struct ToolGroupView: View {
         if names == ["Bash"] { return "Ran \(t.count) commands" }
         if names.isSubset(of: ["Read", "Glob", "Grep", "LS"]) { return "Read \(t.count) files" }
         return "Used \(t.count) tools"
+    }
+}
+
+/// Collapsed model reasoning, like Claude's "Thought for 8s".
+struct ThinkingView: View {
+    let text: String
+    let seconds: Double
+    @State private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: open ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold)).frame(width: 10)
+                    Text(seconds >= 1 ? "Thought for \(Int(seconds.rounded()))s" : "Thought")
+                }
+                .font(.callout).foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open {
+                Text(text)
+                    .font(.callout).foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .padding(.leading, 16)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }

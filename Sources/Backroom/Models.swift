@@ -164,6 +164,7 @@ enum ChatItem: Identifiable {
     case assistant(id: String, text: String)
     case tool(id: String, name: String, summary: String, result: String?, isError: Bool)
     case note(id: UUID = UUID(), text: String)
+    case thinking(id: String, text: String, seconds: Double)
 
     var id: String {
         switch self {
@@ -171,6 +172,7 @@ enum ChatItem: Identifiable {
         case .assistant(let id, _): return "a-" + id
         case .tool(let id, _, _, _, _): return "t-" + id
         case .note(let id, _): return id.uuidString
+        case .thinking(let id, _, _): return "k-" + id
         }
     }
 }
