@@ -14,6 +14,7 @@ struct SettingsView: View {
 
 struct GeneralSettings: View {
     @EnvironmentObject var store: AppStore
+    @AppStorage("allowBypass") private var allowBypass = false
     @State private var importReport = ""
 
     var body: some View {
@@ -22,6 +23,9 @@ struct GeneralSettings: View {
                 ForEach(Effort.allCases) { Text($0.label).tag($0) }
             }
             Text(store.effort.help).font(.caption).foregroundStyle(.secondary)
+            Toggle("Allow bypass permissions", isOn: $allowBypass)
+            Text("Adds “Bypass permissions” to the mode menu: everything runs without asking. Blocked folders and deny rules still apply.")
+                .font(.caption).foregroundStyle(.secondary)
             LabeledContent("Config folder", value: Paths.configDir.replacingOccurrences(of: Paths.home, with: "~"))
             LabeledContent("Blocked folders", value: "\(Paths.blockedRoots().count) in blocked-paths.txt")
             Section("Claude Code") {

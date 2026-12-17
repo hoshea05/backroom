@@ -17,15 +17,19 @@ Backroom reuses it instead of reinventing it.
   removes a conversation (Backroom ones go to the Trash, Claude ones are hidden).
 - **Effort** (thinking depth follows it):
 
-  | Effort | What happens |
-  |---|---|
-  | Quick | Just do it. For questions and small edits. |
-  | Standard (default) | Short plan → build → one reviewer on the pro model. |
-  | Thorough | Pro plan → 2 plan reviewers → build and test → 3 parallel reviewers (correctness, project rules, security) → pro verdict → ≤2 fix rounds. |
-  | Max | Pro model does the work → plan reviewed with rebuttals → **you approve the plan** → tests first → 2 pro + 2 fast reviewers with a debate round → ≤3 fix rounds → fresh pro acceptance check against the request. |
+  | Effort | What happens | Use it for |
+  |---|---|---|
+  | Quick | Just do it. | questions, one-line fixes, running a script |
+  | Standard (default) | Short plan → build → one reviewer on the pro model. | everyday changes |
+  | Thorough | Pro plan → 2 plan reviewers → **you approve the plan** → build and test → 3 parallel reviewers → pro verdict → ≤2 fix rounds. | features, hard bugs, data, releases |
 
-- **Mode** (menu next to Send, changeable any time, even mid-task): Ask, Auto-edit (edits
-  without asking), Plan (read-only, ends with a plan to approve), Full auto.
+- **Permission modes** (chip next to Send, menu like Claude Code's, keys 1–4, changeable
+  mid-task): **Auto** (the app asks the provider's fast model whether each command is low-risk;
+  pushes, uploads, deletes outside the project, sudo, keys and release scripts are asked;
+  failures ask), Manual, Accept edits, Plan, and Bypass (enable in Settings). Claude Code's own
+  auto mode needs Anthropic's safety check, which does not run on other providers.
+- **Attachments:** 📎 button, paste, or drop anywhere: images go inline (shown as thumbnails),
+  other files and folders are passed by path for the model to read.
 - **Claude Code conversations appear inside the matching project** (marked "Claude"): ones
   that ran in the project folder, or whose assistant actions touched the project path at
   least 3 times. Anything that touched a blocked folder is hidden. They open read-only;
@@ -39,7 +43,7 @@ Backroom reuses it instead of reinventing it.
 - Replies render Markdown (headings, lists, tables, code blocks, quotes). **FAQ** (⌘?) explains
   the Effort levels with the active provider's model names.
 - **Claude-style input:** Return sends, Shift+Return adds a line (Return while typing with an
-  input method only confirms the text), paste or drop screenshots, `/` shows commands
+  input method only confirms the text), `/` shows commands
   (skills, `/compact`, `/clear`…), Esc stops, ⌘N starts a new session.
 - **Info panel** (right): folder, provider, model, DeepSeek balance, session tokens, cache hit,
   cost estimate, active time, context used with a **Compact** button, and files changed.

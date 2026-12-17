@@ -68,7 +68,7 @@ enum SelfTest {
                 if (!session.busy && Date().timeIntervalSince(started) > 3) || timedOut {
                     for item in session.items {
                         switch item {
-                        case .user(_, let t): print("USER:", t)
+                        case .user(_, let t, let im, let f): print("USER:", t, im.count, f)
                         case .assistant(_, let t): print("ASSISTANT:", t.prefix(300))
                         case .tool(_, let n, let s, let r, let e):
                             print("TOOL:", n, s, "->", e ? "ERROR" : "ok", (r ?? "nil").prefix(80))

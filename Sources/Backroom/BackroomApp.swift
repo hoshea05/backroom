@@ -73,12 +73,12 @@ final class AppStore: ObservableObject {
     }
     @Published var expanded: Set<UUID> = []
     @AppStorage("effort") var effortRaw = Effort.standard.rawValue
-    @AppStorage("permMode") var modeRaw = PermissionMode.ask.rawValue
+    @AppStorage("permMode") var modeRaw = PermissionMode.auto.rawValue
     @AppStorage("activeProvider") var activeProviderRaw = ""
     private var sessions: [Selection: ClaudeSession] = [:]
 
     var mode: PermissionMode {
-        get { PermissionMode(rawValue: modeRaw) ?? .ask }
+        get { PermissionMode(rawValue: modeRaw) ?? .auto }
         set { modeRaw = newValue.rawValue; objectWillChange.send() }
     }
     var effort: Effort {

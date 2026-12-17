@@ -22,33 +22,27 @@ struct FAQView: View {
         ## Which model does each Effort use?
         Active provider: **\(p.name)**
 
-        | Effort | Does the work | Plan | Reviewers | You |
-        |---|---|---|---|---|
-        | Quick | `\(main)` | none | none | |
-        | Standard (default) | `\(main)` | its own short plan | 1 × `\(pro)` | |
-        | Thorough | `\(main)` | `\(pro)`, reviewed by 2 × `\(fast)` | 3 × `\(fast)` in parallel, `\(pro)` verdict | |
-        | Max | `\(pro)` | its own, reviewed by `\(pro)` + `\(fast)` with rebuttals | 2 × `\(pro)` + 2 × `\(fast)`, debate, fresh `\(pro)` acceptance check | approve the plan |
+        | Effort | What happens | Use it for |
+        |---|---|---|
+        | Quick | `\(main)` just does it | questions, explanations, one-line fixes, running a script |
+        | Standard (default) | `\(main)` writes a short plan and builds; 1 × `\(pro)` reviews | everyday changes, small features, UI tweaks |
+        | Thorough | `\(pro)` plans, 2 × `\(fast)` critique, **you approve the plan**, `\(main)` builds and tests, 3 × `\(fast)` review in parallel, `\(pro)` decides what to fix | new features, hard bugs, anything touching data or a release |
 
-        Thinking depth: medium on Quick, high on Standard and Thorough, max on Max. Max also
-        writes tests first. Change the models in **Settings → Providers**.
+        Thinking depth: medium on Quick, high otherwise. Thorough stops for your approval of the
+        plan, so it cannot run far in the wrong direction. Writing "quick" in a message skips the
+        review steps for that message. Change the models in **Settings → Providers**.
 
-        ## When do I pick which?
-        - **Quick**: questions, explanations, one-line fixes.
-        - **Standard**: everyday changes.
-        - **Thorough**: features and bug fixes you care about.
-        - **Max**: risky or important work (data, money, releases). Slowest and priciest, still cheap.
-        - Writing "quick" in a message skips the review steps for that message.
-
-        ## Ask, Auto-edit, Plan, Full auto
-        The menu next to **Send** sets how much runs without asking. You can change it at any
+        ## Permission modes
+        Click the mode chip next to **Send** (or press 1–4 in its menu). It can change at any
         time, even while a task runs.
 
-        | Mode | Edits files | Runs commands |
-        |---|---|---|
-        | Ask | asks | asks |
-        | Auto-edit | yes | asks |
-        | Plan | no (read-only; ends with a plan for you to approve) | read-only only |
-        | Full auto | yes | yes |
+        | Mode | What runs without asking |
+        |---|---|
+        | Auto (default) | reading, edits inside the project, and commands the fast model judges low-risk. Pushes, uploads, deletes outside the project, sudo, keys and release scripts are asked. If the check fails, it asks. |
+        | Manual | nothing: asks before edits and most commands |
+        | Accept edits | file edits; commands are still asked |
+        | Plan | read-only; ends with a plan for you to approve |
+        | Bypass permissions | everything (enable it in Settings first) |
 
         Blocked folders and the deny rules in settings apply in every mode.
 

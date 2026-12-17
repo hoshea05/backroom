@@ -20,7 +20,7 @@ final class ClaudeSession: ObservableObject {
     @Published var outputs: [String] = []          // files written or edited, newest last
     @Published var activeSeconds: Double = 0
     @Published var compacting = false
-    @Published var mode: PermissionMode = .ask
+    @Published var mode: PermissionMode = .auto
     /// Called when Claude Code changes the mode itself (e.g. leaving plan mode).
     var onModeChange: ((PermissionMode) -> Void)?
     private var turnStart: Date?
@@ -50,15 +50,21 @@ final class ClaudeSession: ObservableObject {
         for o in events {
             if o["type"] as? String == "user", let msg = o["message"] as? [String: Any] {
                 var text = ""
+                var pics: [Data] = []
                 if let s = msg["content"] as? String { text = s }
                 else if let arr = msg["content"] as? [[String: Any]] {
                     text = arr.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
+                    pics = arr.compactMap { b in
+                        guard b["type"] as? String == "image", let src = b["source"] as? [String: Any],
+                              let d = src["data"] as? String else { return nil }
+                        return Data(base64Encoded: d)
+                    }
                 }
                 text = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if text.hasPrefix("This session is being continued from a previous conversation") {
                     items.append(.note(text: "Conversation compacted (earlier part summarized)"))
-                } else if !text.isEmpty && !text.hasPrefix("<") {
-                    items.append(.user(text: text))
+                } else if (!text.isEmpty && !text.hasPrefix("<")) || !pics.isEmpty {
+                    items.append(.user(text: text.hasPrefix("<") ? "" : text, images: pics))
                 }
             }
             handle(o)
@@ -99,7 +105,7 @@ final class ClaudeSession: ObservableObject {
             return
         }
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
-                    "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", mode.rawValue,
+                    "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", mode.cliMode,
                     "--allow-dangerously-skip-permissions"]
         args += ["--settings", provider.settingsJSON()]
         // A resumed conversation keeps its old model name otherwise.
@@ -186,16 +192,22 @@ final class ClaudeSession: ObservableObject {
         guard !trimmed.isEmpty || !images.isEmpty else { return }
         ensure(effort: effort, provider: provider)
         guard running else { return }
-        let shown = trimmed + (images.isEmpty ? "" : (trimmed.isEmpty ? "" : "\n") + images.map { "🖼 " + $0.name }.joined(separator: "  "))
-        items.append(.user(text: shown))
-        if images.isEmpty {
-            write(["type": "user", "message": ["role": "user", "content": trimmed]])
+        let pics = images.filter(\.isImage)
+        let files = images.compactMap(\.fileURL).map(\.path)
+        items.append(.user(text: trimmed, images: pics.map(\.data), files: files))
+        var prompt = trimmed
+        if !files.isEmpty {
+            prompt += (prompt.isEmpty ? "" : "\n\n") + "Attached files (read them with the Read tool):\n"
+                + files.map { "- " + $0 }.joined(separator: "\n")
+        }
+        if pics.isEmpty {
+            write(["type": "user", "message": ["role": "user", "content": prompt]])
         } else {
-            var blocks: [[String: Any]] = images.map {
+            var blocks: [[String: Any]] = pics.map {
                 ["type": "image", "source": ["type": "base64", "media_type": $0.mediaType,
                                              "data": $0.data.base64EncodedString()]]
             }
-            if !trimmed.isEmpty { blocks.append(["type": "text", "text": trimmed]) }
+            if !prompt.isEmpty { blocks.append(["type": "text", "text": prompt]) }
             write(["type": "user", "message": ["role": "user", "content": blocks]])
         }
         if trimmed == "/compact" { compacting = true }
@@ -208,7 +220,7 @@ final class ClaudeSession: ObservableObject {
         mode = m
         if running {
             write(["type": "control_request", "request_id": UUID().uuidString,
-                   "request": ["subtype": "set_permission_mode", "mode": m.rawValue]])
+                   "request": ["subtype": "set_permission_mode", "mode": m.cliMode]])
         }
     }
 
@@ -234,10 +246,10 @@ final class ClaudeSession: ObservableObject {
                "response": ["subtype": "success", "request_id": req.id, "response": inner]])
         // Approving a plan leaves plan mode, like in Claude Code.
         if allow && req.toolName == "ExitPlanMode" && mode == .plan {
-            setMode(.ask)
-            onModeChange?(.ask)
+            setMode(.auto)
+            onModeChange?(.auto)
         }
-        if allow && always && mode == .ask && ["Edit", "Write", "MultiEdit", "NotebookEdit"].contains(req.toolName) {
+        if allow && always && (mode == .manual || mode == .auto) && ["Edit", "Write", "MultiEdit", "NotebookEdit"].contains(req.toolName) {
             mode = .acceptEdits
             onModeChange?(.acceptEdits)
         }
@@ -338,8 +350,27 @@ final class ClaudeSession: ObservableObject {
             let name = (req["tool_name"] as? String) ?? "tool"
             let input = req["input"] ?? [String: Any]()
             let detail = Self.detail(name, input as? [String: Any] ?? [:])
-            pending.append(PermissionRequest(id: rid, toolName: name, detail: detail, input: input,
-                                             suggestions: (req["permission_suggestions"] as? [Any]) ?? []))
+            var request = PermissionRequest(id: rid, toolName: name, detail: detail, input: input,
+                                            suggestions: (req["permission_suggestions"] as? [Any]) ?? [])
+            if mode == .auto {
+                let dict = input as? [String: Any] ?? [:]
+                let path = project.path, prov = provider
+                Task { @MainActor in
+                    let v = await AutoJudge.judge(tool: name, input: dict, project: path, provider: prov)
+                    if v.allow {
+                        self.write(["type": "control_response",
+                                    "response": ["subtype": "success", "request_id": rid,
+                                                 "response": ["behavior": "allow", "updatedInput": input]]])
+                        self.items.append(.note(text: "Auto-allowed \(name): \(v.reason)"))
+                    } else {
+                        request.reason = v.reason
+                        self.pending.append(request)
+                        NSApp?.requestUserAttention(.criticalRequest)
+                    }
+                }
+                return
+            }
+            pending.append(request)
             NSApp?.requestUserAttention(.criticalRequest)
         case "result":
             busy = false

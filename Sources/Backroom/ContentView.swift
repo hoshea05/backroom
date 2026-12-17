@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import SwiftUI
 
 struct ContentView: View {
@@ -214,6 +215,7 @@ struct ChatView: View {
                 .inspectorColumnWidth(min: 220, ideal: 260, max: 340)
         }
         .onAppear { focusToken = UUID() }
+        .onDrop(of: [.fileURL, .image], isTargeted: nil, perform: handleDrop)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             NSApp.dockTile.badgeLabel = nil
         }
@@ -279,9 +281,16 @@ struct ChatView: View {
                     HStack(spacing: 8) {
                         ForEach(attachments) { a in
                             ZStack(alignment: .topTrailing) {
-                                if let img = a.thumbnail {
+                                if a.isImage, let img = a.thumbnail {
                                     Image(nsImage: img).resizable().scaledToFill()
                                         .frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 6))
+                                } else {
+                                    VStack(spacing: 2) {
+                                        if let icon = a.thumbnail { Image(nsImage: icon).resizable().frame(width: 32, height: 32) }
+                                        Text(a.name).font(.caption2).lineLimit(1).truncationMode(.middle)
+                                    }
+                                    .frame(width: 88, height: 64)
+                                    .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary.opacity(0.5)))
                                 }
                                 Button { attachments.removeAll { $0.id == a.id } } label: {
                                     Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .black.opacity(0.6))
@@ -294,10 +303,14 @@ struct ChatView: View {
                 }
             }
             HStack(alignment: .bottom, spacing: 8) {
+                Button { pickFiles() } label: { Image(systemName: "paperclip") }
+                    .buttonStyle(.borderless)
+                    .help("Attach files or images (or drop / paste them)")
+                    .padding(.bottom, 8)
                 ZStack(alignment: .topLeading) {
                     ComposerField(text: $draft, height: $inputHeight, focusToken: focusToken,
                                   onSend: send,
-                                  onImage: { attachments.append($0) },
+                                  onAttach: { attachments.append($0) },
                                   onEscape: { if session.busy && session.pending.isEmpty { session.interrupt() } })
                         .frame(height: inputHeight)
                     if draft.isEmpty {
@@ -310,22 +323,7 @@ struct ChatView: View {
                 .padding(4)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .textBackgroundColor)))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(.quaternary))
-                Menu {
-                    ForEach(PermissionMode.allCases) { m in
-                        Button {
-                            store.mode = m
-                            session.setMode(m)
-                        } label: {
-                            Label("\(m.label) — \(m.help)", systemImage: m.icon)
-                        }
-                    }
-                } label: {
-                    Label(session.mode.label, systemImage: session.mode.icon)
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .foregroundStyle(session.mode == .full ? Color.orange : Color.secondary)
-                .help(session.mode.help)
+                ModeChip(session: session)
                 if session.busy {
                     Button("Stop") { session.interrupt() }
                         .help("Stop (Esc)")
@@ -336,6 +334,35 @@ struct ChatView: View {
             }
         }
         .padding(12)
+    }
+
+    private func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = true
+        panel.directoryURL = URL(fileURLWithPath: project.path)
+        guard panel.runModal() == .OK else { return }
+        attachments += panel.urls.compactMap(Attachment.from(url:))
+        focusToken = UUID()
+    }
+
+    /// Drop anywhere in the conversation: files, folders, images (incl. screenshot thumbnails).
+    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        for p in providers {
+            if p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                _ = p.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url, let att = Attachment.from(url: url) else { return }
+                    DispatchQueue.main.async { attachments.append(att) }
+                }
+            } else if p.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                p.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                    guard let data, let img = NSImage(data: data),
+                          let att = ComposerField.Coordinator.attachment(img, name: "Dropped image") else { return }
+                    DispatchQueue.main.async { attachments.append(att) }
+                }
+            }
+        }
+        return true
     }
 
     private func send() {
@@ -364,12 +391,37 @@ struct ItemView: View {
 
     var body: some View {
         switch item {
-        case .user(_, let text):
-            Text(text)
-                .textSelection(.enabled)
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.12)))
+        case .user(_, let text, let images, let files):
+            VStack(alignment: .leading, spacing: 8) {
+                if !images.isEmpty {
+                    HStack(spacing: 8) {
+                        ForEach(Array(images.enumerated()), id: \.offset) { _, d in
+                            if let img = NSImage(data: d) {
+                                Image(nsImage: img).resizable().scaledToFit()
+                                    .frame(maxWidth: 240, maxHeight: 180)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                                    .onTapGesture(count: 2) { QuickLook.open(d) }
+                                    .help("Double-click to open")
+                            }
+                        }
+                    }
+                }
+                if !files.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(files, id: \.self) { f in
+                            Label(URL(fileURLWithPath: f).lastPathComponent, systemImage: "doc")
+                                .font(.caption)
+                                .padding(.horizontal, 6).padding(.vertical, 3)
+                                .background(Capsule().fill(.quaternary.opacity(0.6)))
+                                .help(f)
+                        }
+                    }
+                }
+                if !text.isEmpty { Text(text).textSelection(.enabled) }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.12)))
         case .assistant(_, let text):
             VStack(alignment: .leading, spacing: 4) {
                 MarkdownView(text: text)
@@ -424,6 +476,9 @@ struct ApprovalView: View {
                 Text(request.toolName == "ExitPlanMode" ? "Approve this plan?" : "Allow \(request.toolName)?").bold()
                 if session.pending.count > 1 {
                     Text("(+\(session.pending.count - 1) more)").foregroundStyle(.secondary)
+                }
+                if !request.reason.isEmpty {
+                    Text("· " + request.reason).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             ScrollView {
@@ -503,5 +558,84 @@ struct FAQToolbarButton: View {
     var body: some View {
         Button { openWindow(id: "faq") } label: { Label("FAQ", systemImage: "questionmark.circle") }
             .help("What each Effort does and which models it uses")
+    }
+}
+
+/// Claude-style permission mode picker: title, description, checkmark, number keys 1-4.
+struct ModeChip: View {
+    @EnvironmentObject var store: AppStore
+    @ObservedObject var session: ClaudeSession
+    @AppStorage("allowBypass") private var allowBypass = false
+    @State private var open = false
+
+    private var modes: [PermissionMode] {
+        [.auto, .manual, .acceptEdits, .plan] + (allowBypass ? [.bypass] : [])
+    }
+
+    var body: some View {
+        Button { open.toggle() } label: {
+            Text(session.mode.label)
+                .font(.callout)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary.opacity(0.6)))
+                .foregroundStyle(session.mode == .bypass ? Color.orange : Color.primary)
+        }
+        .buttonStyle(.plain)
+        .help("Permission mode: \(session.mode.help)")
+        .padding(.bottom, 6)
+        .popover(isPresented: $open, arrowEdge: .top) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Permission mode · this session")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal, 10).padding(.bottom, 4)
+                ForEach(Array(modes.enumerated()), id: \.element) { i, m in
+                    Button { pick(m) } label: {
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(m.label)
+                                Text(m.help).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 16)
+                            if m == session.mode {
+                                Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                            } else if i < 9 {
+                                Text("\(i + 1)").foregroundStyle(.secondary).monospacedDigit()
+                            }
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                if !allowBypass {
+                    Divider().padding(.vertical, 4)
+                    SettingsLink {
+                        Text("Allow bypass permissions in Settings").padding(.horizontal, 10).padding(.vertical, 4)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.vertical, 10)
+            .frame(width: 330)
+            .onKeyPress(phases: .down) { press in
+                if let n = Int(press.characters), n >= 1, n <= modes.count { pick(modes[n - 1]); return .handled }
+                return .ignored
+            }
+        }
+    }
+
+    private func pick(_ m: PermissionMode) {
+        store.mode = m
+        session.setMode(m)
+        open = false
+    }
+}
+
+/// Opens image data in the default viewer.
+enum QuickLook {
+    static func open(_ data: Data) {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("backroom-\(UUID().uuidString).png")
+        try? data.write(to: url)
+        NSWorkspace.shared.open(url)
     }
 }

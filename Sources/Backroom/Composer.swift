@@ -2,13 +2,29 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
-/// An image the user pasted or dropped into the composer.
+/// An image or file the user attached. Images are sent inline; files are handed to the
+/// model by path (it reads them with its Read tool, which handles text, code, PDFs and more).
 struct Attachment: Identifiable {
     let id = UUID()
     let name: String
-    let data: Data          // PNG or JPEG
-    let mediaType: String
-    var thumbnail: NSImage? { NSImage(data: data) }
+    var data: Data = Data()      // PNG or JPEG for images
+    var mediaType: String = ""
+    var fileURL: URL? = nil      // set for non-image files
+    var isImage: Bool { fileURL == nil }
+    var thumbnail: NSImage? {
+        if isImage { return NSImage(data: data) }
+        return fileURL.map { NSWorkspace.shared.icon(forFile: $0.path) }
+    }
+
+    static func from(url: URL) -> Attachment? {
+        if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image),
+           let img = NSImage(contentsOf: url) {
+            return ComposerField.Coordinator.attachment(img, name: url.lastPathComponent)
+        }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else { return nil }
+        return Attachment(name: url.lastPathComponent + (isDir.boolValue ? "/" : ""), fileURL: url)
+    }
 }
 
 /// Claude-style input: Return sends, Shift/Option+Return inserts a newline, Return while an
@@ -19,7 +35,7 @@ struct ComposerField: NSViewRepresentable {
     @Binding var height: CGFloat
     var focusToken: UUID
     var onSend: () -> Void
-    var onImage: (Attachment) -> Void
+    var onAttach: (Attachment) -> Void
     var onEscape: () -> Void
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -100,21 +116,17 @@ struct ComposerField: NSViewRepresentable {
             return false
         }
 
-        /// Returns true when the pasteboard held images and they were attached.
-        func takeImages(from pb: NSPasteboard) -> Bool {
+        /// Returns true when the pasteboard held files or images and they were attached.
+        func takeAttachments(from pb: NSPasteboard) -> Bool {
             var found = false
             if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
                 for url in urls {
-                    guard let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image),
-                          let img = NSImage(contentsOf: url), let att = Self.attachment(img, name: url.lastPathComponent)
-                    else { continue }
-                    parent.onImage(att)
-                    found = true
+                    if let att = Attachment.from(url: url) { parent.onAttach(att); found = true }
                 }
             }
-            if !found, let img = NSImage(pasteboard: pb), pb.types?.contains(where: { $0 == .png || $0 == .tiff }) == true,
-               let att = Self.attachment(img, name: "Pasted image") {
-                parent.onImage(att)
+            if !found, pb.types?.contains(where: { $0 == .png || $0 == .tiff }) == true,
+               let img = NSImage(pasteboard: pb), let att = Self.attachment(img, name: "Pasted image") {
+                parent.onAttach(att)
                 found = true
             }
             return found
@@ -147,12 +159,12 @@ final class ComposerTextView: NSTextView {
     weak var owner: ComposerField.Coordinator?
 
     override func paste(_ sender: Any?) {
-        if owner?.takeImages(from: .general) == true { return }
+        if owner?.takeAttachments(from: .general) == true { return }
         pasteAsPlainText(sender)
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        if owner?.takeImages(from: sender.draggingPasteboard) == true { return true }
+        if owner?.takeAttachments(from: sender.draggingPasteboard) == true { return true }
         return super.performDragOperation(sender)
     }
 }
