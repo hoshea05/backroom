@@ -1,0 +1,8 @@
+.build/
+dist/
+private/
+CLAUDE.local.md
+.DS_Store
+*.xcodeproj/xcuserdata/
+.swiftpm/
+.idea/
