@@ -1,6 +1,6 @@
 # Backroom
 
-A small native macOS app that runs **Claude Code on cheaper models** (DeepSeek by default)
+A small desktop app (native macOS, Electron on Windows) that runs **Claude Code on cheaper models** (DeepSeek by default)
 and adds one **Effort** switch: on Thorough, every change is planned, reviewed by several
 parallel reviewers and judged before it counts as done. No Anthropic account is used.
 
@@ -67,6 +67,18 @@ security add-generic-password -s deepseek-api-key -a "$USER" -w   # paste key
 ./scripts/build-app.sh --install  # builds dist/Backroom.app and copies it to /Applications
 ```
 Terminal alternative: `./scripts/dsc <project-folder>` runs the same setup in the terminal.
+
+## Windows
+The same app lives in `windows/` (Electron) and shares the same `~/.claude-ds` state files on Windows (`%USERPROFILE%\.claude-ds`).
+1. Install Claude Code for Windows (for example `irm https://claude.ai/install.ps1 | iex`) and reopen the terminal.
+2. In PowerShell, from the repo: `powershell -ExecutionPolicy Bypass -File scripts\setup-ds-config.ps1`.
+3. Get the app: download the **Windows build** GitHub Actions artifact (an installer `Backroom Setup …exe` and a portable `Backroom …exe`),
+   or run from source with Node 22+: `cd windows && npm ci && npm start`. Build installers with `npm run dist`.
+4. Add the DeepSeek key in Settings → Providers; it is stored encrypted (Windows DPAPI) in `%USERPROFILE%\.claude-ds\backroom-keys.json`.
+
+Windows differences: the key reaches Claude Code through `ANTHROPIC_API_KEY` instead of a Keychain helper, the review
+protocol reaches it through `--append-system-prompt-file`, Settings and FAQ open as dialogs, and there is no taskbar badge.
+Tests: `cd windows && npm test` (Node) and `npm run smoke` (Electron end-to-end, needs a desktop session).
 
 ## Privacy
 - Model traffic goes only to the active provider. Claude Code's telemetry, error reporting and

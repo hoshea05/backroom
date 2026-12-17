@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'"
+    />
+    <title>Backroom</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <aside id="sidebar" tabindex="0">
+        <div id="sidebar-scroll"></div>
+        <div id="sidebar-bottom">
+          <button class="add-project-btn" data-action="add-project" type="button">
+            <span class="icon-slot"></span><span>Add Project</span>
+          </button>
+        </div>
+      </aside>
+      <main id="main">
+        <header id="toolbar"></header>
+        <div id="content-row">
+          <div id="chat-col">
+            <div id="chat-scroll-wrap">
+              <div id="chat-scroll"><div id="chat-inner"></div></div>
+              <button id="jump-btn" class="hidden" type="button" title="Jump to the newest message"></button>
+            </div>
+            <div id="cards"></div>
+            <div id="composer-area">
+              <div id="slash-menu" class="hidden"></div>
+              <div id="attachments" class="hidden"></div>
+              <div id="composer-box">
+                <div class="composer-input-wrap">
+                  <textarea id="composer" rows="1" spellcheck="false" autocomplete="off"></textarea>
+                  <div id="placeholder">Message…   ⇧↩ new line · / commands</div>
+                </div>
+                <div id="composer-bar">
+                  <button id="attach-btn" class="icon-btn" type="button" title="Attach files or images (or drop / paste them)"></button>
+                  <span class="spacer"></span>
+                  <div class="mode-wrap">
+                    <button id="mode-chip" type="button"></button>
+                    <div id="mode-menu" class="popover hidden"></div>
+                  </div>
+                  <button id="send-btn" class="icon-btn send" type="button"></button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <aside id="inspector"></aside>
+        </div>
+      </main>
+    </div>
+    <div id="menu-root"></div>
+    <div id="modal-root"></div>
+    <script src="icons.js"></script>
+    <script src="markdown.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

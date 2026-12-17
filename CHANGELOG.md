@@ -6,6 +6,15 @@ never rewritten.
 
 ## [Unreleased]
 ### Added
+- Windows app (`windows/`): an Electron port of the Mac app with the same features and
+  `~/.claude-ds` data: chat and streaming, folded tool steps, approval bar and question card,
+  Effort levels, permission modes (incl. Auto judging), sidebar with projects and Claude Code
+  conversations, providers/settings, info panel with balance and ETA, auto-compact, check-in
+  pause, Claude Code import, light theme and text zoom (no dark mode on Windows). Keys are stored encrypted with Windows
+  DPAPI and passed to Claude Code via `ANTHROPIC_API_KEY`; the review protocol uses
+  `--append-system-prompt-file`. Adds `scripts/setup-ds-config.ps1`, a Windows build workflow
+  (`.github/workflows/windows.yml`) producing an installer and portable exe, Node tests and an
+  Electron smoke test.
 - Text zoom like the Claude app: View → **Zoom In** (⌘+), **Zoom Out** (⌘−), **Actual Size**
   (⌘0), or Settings → **Text size** (80%–150%). Chat, input, sidebar and info panel scale
   together.

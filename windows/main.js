@@ -1,0 +1,345 @@
+'use strict';
+// Electron main process: window, menu, IPC and all app state.
+
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, safeStorage, nativeTheme } = require('electron');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { createPaths } = require('./src/paths');
+const { Prefs } = require('./src/prefs');
+const providers = require('./src/providers');
+const { AppStore, GENERAL_ID } = require('./src/store');
+const models = require('./src/models');
+
+let win = null;
+let store = null;
+let prefs = null;
+
+function keyCipher() {
+  try {
+    if (safeStorage && safeStorage.isEncryptionAvailable()) {
+      return {
+        encrypt: (s) => 'enc:' + safeStorage.encryptString(s).toString('base64'),
+        decrypt: (s) => {
+          if (typeof s === 'string' && s.startsWith('enc:')) {
+            return safeStorage.decryptString(Buffer.from(s.slice(4), 'base64'));
+          }
+          return null;
+        },
+      };
+    }
+  } catch {}
+  // Never write API keys in plain text: if OS encryption is unavailable, saving fails.
+  return {
+    encrypt: () => {
+      throw new Error('OS encryption is unavailable');
+    },
+    decrypt: () => null,
+  };
+}
+
+const IMAGE_TYPES = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.bmp': 'image/bmp',
+  '.heic': 'image/heic',
+};
+
+function attachmentFromPath(filePath) {
+  let stat;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    return null;
+  }
+  const name = path.basename(filePath);
+  if (stat.isFile()) {
+    const mime = IMAGE_TYPES[path.extname(filePath).toLowerCase()];
+    if (mime) {
+      try {
+        return { name, isImage: true, mediaType: mime, data: fs.readFileSync(filePath).toString('base64') };
+      } catch {
+        return null;
+      }
+    }
+  }
+  return { name: name + (stat.isDirectory() ? '/' : ''), isImage: false, path: filePath };
+}
+
+function zoomSteps() {
+  return [0.8, 0.9, 1.0, 1.1, 1.2, 1.35, 1.5];
+}
+
+function setZoom(kind) {
+  const current = Number(prefs.get('textZoom')) || 1;
+  const steps = zoomSteps();
+  let next;
+  if (kind === 'in') next = steps.find((z) => z > current + 0.001) || steps[steps.length - 1];
+  else if (kind === 'out') next = [...steps].reverse().find((z) => z < current - 0.001) || steps[0];
+  else next = 1;
+  store.setPref('textZoom', next);
+}
+
+function sendCommand(cmd) {
+  if (win && !win.isDestroyed()) win.webContents.send('command', cmd);
+}
+
+function buildHandlers() {
+  return {
+    ready: () => {
+      store.pushAll();
+      return true;
+    },
+    select: (sel) => store.select(sel),
+    newTask: (projectId) => store.newTask(projectId),
+    toggleProject: (id) => store.toggleProject(id),
+    addProject: async () => {
+      const r = await dialog.showOpenDialog(win, {
+        title: 'Add Project',
+        properties: ['openDirectory'],
+        defaultPath: store.paths.home,
+      });
+      if (r.canceled || !r.filePaths || !r.filePaths[0]) return null;
+      return store.addProjectPath(r.filePaths[0]);
+    },
+    renameProject: ({ id, name }) => store.renameProject(id, name),
+    removeProject: (id) => store.removeProject(id),
+    drop: ({ items, targetId }) => store.drop(items, targetId),
+    renameSession: ({ session, projectId, title }) => store.rename(session, projectId, title),
+    summarizeTitle: ({ session, projectId }) => store.summarizeTitle(session, projectId),
+    summarizeAll: (projectId) => store.summarizeAll(projectId),
+    deleteSession: ({ session, projectId }) => store.deleteSession(session, projectId),
+    moveSession: ({ session, from, to }) => store.move(session, from, to),
+    continueClaude: ({ info, projectId }) => store.continueClaude(info, projectId),
+    continueFresh: () => store.continueFreshActive(),
+    send: ({ text, attachments }) => store.sendActive(text, attachments),
+    compact: () => store.compactActive(),
+    interrupt: () => store.interruptActive(),
+    answer: ({ reqId, allow, always }) => store.answerActive(reqId, allow, always),
+    answerQuestion: ({ reqId, answers }) => store.answerQuestionActive(reqId, answers),
+    skipQuestion: ({ reqId }) => store.skipQuestionActive(reqId),
+    setMode: (raw) => store.setMode(raw),
+    setEffort: (raw) => store.setEffort(raw),
+    setProvider: (id) => store.useProvider(id),
+    setPref: ({ key, value }) => store.setPref(key, value),
+    setDraft: ({ key, text }) => store.setDraft(key, text),
+    refreshBalance: () => store.refreshBalance(),
+    openPath: (p) => shell.openPath(String(p || '')),
+    showInFolder: (p) => shell.showItemInFolder(String(p || '')),
+    openExternal: (url) => {
+      if (/^https?:\/\//i.test(String(url || ''))) shell.openExternal(String(url));
+    },
+    openTempImage: ({ data, mediaType }) => {
+      try {
+        const ext = mediaType === 'image/jpeg' ? '.jpg' : '.png';
+        const file = path.join(app.getPath('temp'), 'backroom-' + crypto.randomUUID() + ext);
+        fs.writeFileSync(file, Buffer.from(String(data || ''), 'base64'));
+        shell.openPath(file);
+      } catch {}
+    },
+    pickFiles: async ({ projectPath }) => {
+      const r = await dialog.showOpenDialog(win, {
+        title: 'Attach files or folders',
+        properties: ['openFile', 'openDirectory', 'multiSelections'],
+        defaultPath: projectPath || store.paths.home,
+      });
+      if (r.canceled || !r.filePaths) return [];
+      return r.filePaths.map(attachmentFromPath).filter(Boolean);
+    },
+    saveProvider: (p) => store.updateProvider(p),
+    addProvider: (kind) => store.addProvider(kind),
+    removeProvider: (id) => store.removeProvider(id),
+    useProvider: (id) => store.useProvider(id),
+    saveKey: ({ providerId, key }) => store.saveKey(providerId, key),
+    hasKey: (providerId) => store.providerHasKey(providerId),
+    importClaudeConfig: () => store.claudeImport.importConfig(),
+    openConfigFolder: async () => {
+      try {
+        fs.mkdirSync(store.paths.configDir, { recursive: true });
+      } catch {}
+      shell.openPath(store.paths.configDir);
+    },
+    editBlocked: async () => {
+      try {
+        if (!fs.existsSync(store.paths.blockedFile)) {
+          fs.mkdirSync(store.paths.configDir, { recursive: true });
+          fs.writeFileSync(
+            store.paths.blockedFile,
+            '# One folder per line. Backroom never runs inside these.\n'
+          );
+        }
+      } catch {}
+      shell.openPath(store.paths.blockedFile);
+    },
+    copyText: (text) => {
+      const { clipboard } = require('electron');
+      clipboard.writeText(String(text || ''));
+      return true;
+    },
+    stopCheckpoint: () => store.clearCheckpointActive(),
+  };
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280,
+    height: 840,
+    minWidth: 900,
+    minHeight: 580,
+    title: 'Backroom',
+    backgroundColor: '#FFFFFF',
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  win.once('ready-to-show', () => {
+    if (!process.env.BACKROOM_CAPTURE) win.show();
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith('file://')) e.preventDefault();
+  });
+  if (process.env.BACKROOM_CAPTURE) {
+    win.webContents.on('console-message', (_e, level, message) => {
+      console.log('[renderer]', level, message);
+    });
+  }
+  win.on('closed', () => {
+    win = null;
+  });
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+}
+
+function buildMenu() {
+  const template = [
+    {
+      label: 'File',
+      submenu: [
+        {
+          label: 'New Session',
+          accelerator: 'CmdOrCtrl+N',
+          click: () => store.newTask(GENERAL_ID),
+        },
+        {
+          label: 'Settings…',
+          accelerator: 'CmdOrCtrl+,',
+          click: () => sendCommand('open-settings'),
+        },
+        { type: 'separator' },
+        { role: 'quit', label: 'Exit' },
+      ],
+    },
+    {
+      label: 'View',
+      submenu: [
+        { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: () => setZoom('in') },
+        { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: () => setZoom('out') },
+        { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: () => setZoom('reset') },
+        { type: 'separator' },
+        { label: 'Toggle Info Panel', click: () => store.setPref('showInspector', !(prefs.get('showInspector') !== false)) },
+        ...(process.env.BACKROOM_CAPTURE ? [{ role: 'toggleDevTools' }] : []),
+      ],
+    },
+    {
+      label: 'Help',
+      submenu: [
+        { label: 'Backroom FAQ', accelerator: 'CmdOrCtrl+Shift+/', click: () => sendCommand('open-faq') },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+async function runCapture() {
+  const out = process.env.BACKROOM_CAPTURE;
+  try {
+    await new Promise((r) => setTimeout(r, Number(process.env.BACKROOM_CAPTURE_DELAY || 1800)));
+    if (process.env.BACKROOM_CAPTURE_JS) {
+      const code = fs.readFileSync(process.env.BACKROOM_CAPTURE_JS, 'utf8');
+      const result = await win.webContents.executeJavaScript(code, true);
+      console.log('SCRIPT', JSON.stringify(result));
+      await new Promise((r) => setTimeout(r, 600));
+    }
+    const img = await win.webContents.capturePage();
+    fs.writeFileSync(out, img.toPNG());
+    console.log('CAPTURED', out);
+  } catch (err) {
+    console.error('CAPTURE FAILED', err);
+  }
+  app.quit();
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.focus();
+    }
+  });
+
+  app.whenReady().then(() => {
+    // The Windows app is light-only (Daylight Native): keep native menus and controls light too.
+    nativeTheme.themeSource = 'light';
+
+    const home = process.env.BACKROOM_HOME || require('os').homedir();
+    const configDir = process.env.BACKROOM_CONFIG_DIR || undefined;
+    const paths = createPaths({ home, configDir });
+    const prefsFile = path.join(app.getPath('userData'), 'prefs.json');
+    prefs = new Prefs(prefsFile, process.env.BACKROOM_PREFS ? JSON.parse(process.env.BACKROOM_PREFS) : {});
+    const keyStore = new providers.KeyStore(paths.configDir, keyCipher());
+
+    const deps = {
+      trashItem: async (file) => {
+        await shell.trashItem(file);
+      },
+      claudePath: process.env.BACKROOM_CLAUDE_PATH || null,
+    };
+    store = new AppStore({ paths, prefs, keyStore, deps });
+    store.on('state', (s) => {
+      if (win && !win.isDestroyed()) win.webContents.send('state', s);
+    });
+    store.on('session', (s) => {
+      if (win && !win.isDestroyed()) win.webContents.send('session', s);
+    });
+
+    const handlers = buildHandlers();
+    ipcMain.handle('action', async (_e, name, payload) => {
+      const fn = handlers[name];
+      if (!fn) throw new Error('Unknown action: ' + name);
+      return await fn(payload);
+    });
+
+    buildMenu();
+    createWindow();
+    if (process.env.BACKROOM_CAPTURE) {
+      win.webContents.once('did-finish-load', () => {
+        runCapture();
+      });
+    }
+    // Open Settings window path? Settings and FAQ are in-app modals.
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+  });
+
+  app.on('window-all-closed', () => {
+    app.quit();
+  });
+  app.on('before-quit', () => {
+    if (store) store.stopAll();
+  });
+}

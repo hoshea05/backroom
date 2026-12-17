@@ -12,6 +12,14 @@ Headless self-tests live in `Sources/Backroom/SelfTest.swift` (run the debug bin
 `BACKROOM_SELFTEST_DIR=<empty dir>` plus the variables listed there). Run the ones that cover
 what you changed before committing.
 
+Windows (Electron, in `windows/`):
+```sh
+cd windows && npm ci
+npm test            # Node tests: core logic + session protocol against a fake claude
+npm run smoke       # Electron end-to-end UI check (needs a desktop session)
+npm run dist        # Windows installer + portable exe in windows/release (CI: Windows build workflow)
+```
+
 ## Commits: few and complete
 - **One commit per finished task**, not per step. A task is one owner request, or a group of
   small fixes that belong together. Work in progress stays uncommitted until it builds and
@@ -33,7 +41,7 @@ what you changed before committing.
 - A release is **one commit**, `Release vX.Y.Z`:
   1. move the Unreleased entries under `## [X.Y.Z] - YYYY-MM-DD` (headings `Added`,
      `Changed`, `Fixed`, `Removed`, in that order); released headings are never rewritten;
-  2. set `VERSION` in `scripts/build-app.sh`;
+  2. set `VERSION` in `scripts/build-app.sh` and `version` in `windows/package.json`;
   3. commit, push `dev`.
 - Deploy to the Mac: `./scripts/build-app.sh --install` copies the app into
   `/Applications`. Never quit or relaunch a running Backroom from a script or an agent;

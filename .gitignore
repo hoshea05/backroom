@@ -5,3 +5,6 @@ CLAUDE.local.md
 *.xcodeproj/xcuserdata/
 .swiftpm/
 .idea/
+
+windows/node_modules/
+windows/release/

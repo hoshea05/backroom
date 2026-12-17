@@ -1,0 +1,105 @@
+'use strict';
+// Estimated daily spend history (~/.claude-ds/backroom-usage.json) for the balance ETA.
+// Mirrors Sources/Backroom/UsageLog.swift.
+
+const fs = require('fs');
+const path = require('path');
+
+function dayKey(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+class UsageLog {
+  constructor(configDir) {
+    this.file = path.join(configDir, 'backroom-usage.json');
+    this.cache = null;
+  }
+
+  load() {
+    if (this.cache) return this.cache;
+    try {
+      const d = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      this.cache = d && typeof d === 'object' ? d : {};
+    } catch {
+      this.cache = {};
+    }
+    return this.cache;
+  }
+
+  save(d) {
+    this.cache = d;
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true });
+      const sorted = {};
+      for (const k of Object.keys(d).sort()) sorted[k] = d[k];
+      fs.writeFileSync(this.file, JSON.stringify(sorted, null, 2));
+    } catch {
+      // ignore
+    }
+  }
+
+  add(cost, date = new Date()) {
+    if (!(cost > 0)) return;
+    const d = { ...this.load() };
+    const key = dayKey(date);
+    d[key] = (d[key] || 0) + cost;
+    this.save(d);
+  }
+
+  dailyPace(now = new Date(), window = 7) {
+    const d = this.load();
+    if (!d || Object.keys(d).length === 0) return null;
+    let oldest = null;
+    for (let i = 0; i < window; i++) {
+      const day = new Date(now);
+      day.setDate(day.getDate() - i);
+      if (d[dayKey(day)] !== undefined) oldest = i;
+    }
+    if (oldest === null) return null;
+    let sum = 0;
+    for (let i = 0; i <= oldest; i++) {
+      const day = new Date(now);
+      day.setDate(day.getDate() - i);
+      sum += d[dayKey(day)] || 0;
+    }
+    const perDay = sum / (oldest + 1);
+    return perDay > 0 ? { perDay, days: oldest + 1 } : null;
+  }
+}
+
+function formatETA(days) {
+  if (days * 1440 < 1) return '~1m';
+  if (days >= 1) {
+    const whole = Math.floor(days);
+    const h = Math.floor((days - whole) * 24);
+    return h > 0 ? `~${whole}d ${h}h` : `~${whole}d`;
+  }
+  const minutes = Math.floor(days * 1440);
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h > 0) return m > 0 ? `~${h}h ${m}m` : `~${h}h`;
+  return `~${m}m`;
+}
+
+function eta(balance, sessionCost, activeSeconds, pace) {
+  if (!(balance > 0)) return null;
+  if (pace && pace.perDay > 0) {
+    const label = pace.days === 1 ? "today's pace" : `${pace.days}-day avg`;
+    return {
+      text: formatETA(balance / pace.perDay),
+      detail: `at ¥${pace.perDay.toFixed(2)}/day (${label})`,
+    };
+  }
+  if (!(sessionCost > 0) || !(activeSeconds >= 60)) return null;
+  const perHour = sessionCost / (activeSeconds / 3600);
+  if (!(perHour > 0)) return null;
+  return {
+    text: formatETA(balance / perHour / 24) + ' active',
+    detail: `at this session's pace (¥${perHour.toFixed(2)}/h active)`,
+  };
+}
+
+module.exports = { UsageLog, dayKey, formatETA, eta };

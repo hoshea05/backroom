@@ -35,8 +35,34 @@ Backroom.app (SwiftUI)
 Changing Effort or provider restarts the process on the same session, so the next
 turn uses the new setting without losing the conversation.
 
+## Windows port (`windows/`)
+The Electron app in `windows/` mirrors the Swift sources file by file and uses the same
+`~/.claude-ds` data files and Claude Code transcript format:
+
+```
+windows/
+  main.js            Electron window, menu, IPC handlers (dialogs, shell, safeStorage keys)
+  preload.js         contextBridge API: actions, state/session events, pure helper functions
+  src/
+    paths.js         Paths (blocked folders, ~ expansion)
+    models.js        Effort, PermissionMode, Pricing, AutoCompact, AskUserQuestion, ListContinuation, SlashCommands
+    providers.js     ProviderStore, KeyStore, Balance, ProviderCall, HandOff, TitleMaker, AutoJudge
+    sessions.js      SessionIndex (list, replay history, excerpt/tail, rename, trash)
+    claudeimport.js  ClaudeImport (config links/junctions, conversation assignment, copyForResume)
+    tools.js         ToolMeta, StepBuilder rows/headline/live line, DisplayBlock grouping
+    session.js       ClaudeSession: spawns `claude` via cross-spawn, stream-json parsing, approvals
+    usage.js         UsageLog and the balance ETA
+    store.js         AppStore: projects, conversations, sessions, providers, balances
+  renderer/          index.html, styles.css (light theme, text zoom), app.js, markdown.js, icons.js
+  test/              node --test suites + fake claude + Electron smoke test
+```
+
+Windows-only differences: provider keys are encrypted with Electron `safeStorage` (DPAPI) and passed to
+`claude` as `ANTHROPIC_API_KEY`; the system prompt is passed through `--append-system-prompt-file` so
+cmd shims never see a multi-line argument; symlinks from Claude Code import use directory junctions.
+
 ## Known limits (v0.1)
 - `modelUsage` in `result` is treated as cumulative per process; cost is an estimate.
 - Subagent activity shows as ↳ tool rows of the main conversation.
 - General runs in the home folder; moving a conversation moves its transcript file.
-- Markdown rendering is inline-only (no tables or headings yet).
+- On macOS Markdown rendering uses MarkdownUI; the Windows renderer has its own small renderer (headings, lists, tables, code fences, blockquotes, emphasis).

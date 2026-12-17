@@ -1,0 +1,49 @@
+{
+  "name": "backroom-windows",
+  "productName": "Backroom",
+  "version": "0.2.1",
+  "private": true,
+  "description": "Backroom for Windows: Claude Code on cheaper models",
+  "main": "main.js",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "smoke": "node test/smoke.js",
+    "dist": "electron-builder --win --publish never"
+  },
+  "dependencies": {
+    "cross-spawn": "^7.1.2"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "io.github.backroom",
+    "productName": "Backroom",
+    "directories": {
+      "output": "release",
+      "buildResources": "assets"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*",
+      "src/**/*",
+      "package.json",
+      "!test/**"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}
