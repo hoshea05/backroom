@@ -54,28 +54,79 @@ enum SessionIndex {
         return out.sorted { $0.date > $1.date }
     }
 
-    /// First real user message, used as the default title.
-    static func firstPrompt(_ path: String) -> String? {
+    /// Reads a transcript file line by line in chunks and passes each complete line to
+    /// `onLine`; stops at the first line where `onLine` returns a non-nil value and returns
+    /// it. A line longer than `maxLine` (e.g. a pasted image in the first message) is skipped
+    /// as a whole instead of breaking parsing of that line or the ones after it.
+    static func scanLines(_ path: String, maxLine: Int = 32 * 1024 * 1024,
+                          maxBytes: Int = 64 * 1024 * 1024,
+                          _ onLine: (String) -> String?) -> String? {
         guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? handle.close() }
-        let data = handle.readData(ofLength: 256 * 1024)
-        for line in data.split(separator: 0x0A) {
-            guard let o = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
-                  o["type"] as? String == "user", (o["isSidechain"] as? Bool) != true,
-                  (o["isMeta"] as? Bool) != true,
-                  let msg = o["message"] as? [String: Any] else { continue }
-            var text = ""
-            if let s = msg["content"] as? String { text = s }
-            else if let arr = msg["content"] as? [[String: Any]] {
-                text = arr.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
-                    .filter { !$0.hasPrefix("<backroom-hint>") }.joined(separator: " ")
+        let chunkSize = 64 * 1024
+        var line = Data()
+        var tooLong = false
+        var offset = 0
+        var eof = false
+        while offset < maxBytes {
+            let want = min(chunkSize, maxBytes - offset)
+            guard let chunk = try? handle.read(upToCount: want), !chunk.isEmpty else { eof = true; break }
+            offset += chunk.count
+            let bytes = [UInt8](chunk)
+            var start = 0
+            var i = 0
+            while i < bytes.count {
+                if bytes[i] == 0x0A {
+                    var text: String?
+                    if !tooLong {
+                        if start < i { line.append(contentsOf: bytes[start..<i]) }
+                        text = String(decoding: line, as: UTF8.self)
+                    }
+                    start = i + 1
+                    line.removeAll(keepingCapacity: true)
+                    tooLong = false
+                    if let text, let r = onLine(text) { return r }
+                }
+                i += 1
             }
-            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.isEmpty || text.hasPrefix("<") { continue }
-            let line = text.replacingOccurrences(of: "\n", with: " ")
-            return line.count > 24 ? String(line.prefix(24)) + "…" : line
+            if start < bytes.count, !tooLong {
+                line.append(contentsOf: bytes[start..<bytes.count])
+                if line.count > maxLine {
+                    line.removeAll(keepingCapacity: false)
+                    tooLong = true
+                }
+            }
+        }
+        // Only a line that ended with the file (not one cut off by maxBytes) is complete.
+        if eof, !line.isEmpty, !tooLong, let r = onLine(String(decoding: line, as: UTF8.self)) {
+            return r
         }
         return nil
+    }
+
+    /// Title from one transcript line; nil when the line is not a usable first user message.
+    private static func title(fromLine line: String) -> String? {
+        guard let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+              o["type"] as? String == "user", (o["isSidechain"] as? Bool) != true,
+              (o["isMeta"] as? Bool) != true,
+              let msg = o["message"] as? [String: Any] else { return nil }
+        var text = ""
+        var hasImage = false
+        if let s = msg["content"] as? String { text = s }
+        else if let arr = msg["content"] as? [[String: Any]] {
+            text = arr.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
+                .filter { !$0.hasPrefix("<backroom-hint>") }.joined(separator: " ")
+            hasImage = arr.contains { $0["type"] as? String == "image" }
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty || text.hasPrefix("<") { return hasImage ? "Image" : nil }
+        let one = text.replacingOccurrences(of: "\n", with: " ")
+        return one.count > 24 ? String(one.prefix(24)) + "…" : one
+    }
+
+    /// First real user message, used as the default title.
+    static func firstPrompt(_ path: String) -> String? {
+        scanLines(path, title(fromLine:))
     }
 
     /// The latest messages (newest last), used to hand a long conversation to a fresh session.

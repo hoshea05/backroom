@@ -11,6 +11,15 @@ never rewritten.
   branches are frozen read-only. The two lines are never merged; cross-line writes need the
   owner's explicit permission for that exact action. Each session also checks the other
   line's `CHANGELOG.md` and reminds the owner whether to sync new fixes or changes.
+### Fixed
+- New sessions no longer disappear from the sidebar: transcripts are read in chunks, so a long
+  paste in the first message (e.g. an image) no longer hides the session; image-only first
+  messages get the title **Image**; the Claude Code importer reads long lines too; and a new
+  session is listed as soon as its transcript is written instead of only when the turn ends.
+- **Est. runs out in** no longer looks too optimistic: today counts only for the part of the
+  day that has passed, and the first hour of the first day falls back to the session pace.
+- While a reply streams, the chat only follows the newest message when you are already at
+  the bottom, so scrolling up during a reply stays put.
 
 ## [0.2.2] - 2026-12-18
 ### Added

@@ -63,7 +63,14 @@ enum UsageLog {
             guard let day = cal.date(byAdding: .day, value: -i, to: now) else { continue }
             sum += d[dayFormat.string(from: day)] ?? 0
         }
-        let perDay = sum / Double(oldest + 1)
+        // Count today by the part that has passed, not as a whole day: at the start of a day
+        // (or on the first day of use) averaging a nearly empty day with full ones would halve
+        // the pace and make the ETA look optimistic.
+        let elapsedToday = max(now.timeIntervalSince(cal.startOfDay(for: now)) / 86400, 1.0 / 1440)
+        // First day only: in the first hour there is too little of the day to extrapolate from,
+        // so return nil and let the session's own burn rate answer instead.
+        if oldest == 0 && elapsedToday < 1.0 / 24 { return nil }
+        let perDay = sum / (Double(oldest) + elapsedToday)
         return perDay > 0 ? (perDay, oldest + 1) : nil
     }
 

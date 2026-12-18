@@ -200,15 +200,11 @@ enum ClaudeImport {
     }
 
     nonisolated private static func header(_ path: String) -> (String, String)? {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { try? handle.close() }
-        let data = handle.readData(ofLength: 128 * 1024)
-        var cwd: String?
-        for line in data.split(separator: 0x0A) {
-            guard let o = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
-            if let c = o["cwd"] as? String { cwd = c; break }
-        }
-        guard let cwd, let title = SessionIndex.firstPrompt(path) else { return nil }
+        guard let cwd = SessionIndex.scanLines(path, { line in
+            guard let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { return nil }
+            return o["cwd"] as? String
+        }) else { return nil }
+        guard let title = SessionIndex.firstPrompt(path) else { return nil }
         return (cwd, title)
     }
 

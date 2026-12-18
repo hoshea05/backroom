@@ -95,6 +95,8 @@ final class AppStore: ObservableObject {
     @AppStorage("permMode") var modeRaw = PermissionMode.auto.rawValue
     @AppStorage("activeProvider") var activeProviderRaw = ""
     private var sessions: [Selection: ClaudeSession] = [:]
+    /// Sidebar-listing watchers for freshly started sessions (keyed by session object).
+    private var listingWatch: [ObjectIdentifier: Task<Void, Never>] = [:]
 
     var mode: PermissionMode {
         get { PermissionMode(rawValue: modeRaw) ?? .auto }
@@ -162,6 +164,7 @@ final class AppStore: ObservableObject {
             if self.sessions[key] == nil {
                 self.sessions[key] = s
                 self.refresh(project.id)
+                self.watchListing(s, in: project)
                 if let cur = self.selection, case .newTask = cur, self.sessions[cur] === s { self.selection = key }
             }
         }
@@ -221,6 +224,24 @@ final class AppStore: ObservableObject {
     func refresh(_ projectID: UUID) {
         guard let p = project(projectID) else { return }
         sessionLists[projectID] = SessionIndex.list(projectPath: p.path)
+    }
+
+    /// A new session's transcript is written a moment after it starts; list it in the
+    /// sidebar as soon as it exists instead of waiting for the turn to end.
+    private func watchListing(_ s: ClaudeSession, in project: Project) {
+        let key = ObjectIdentifier(s)
+        guard listingWatch[key] == nil, let id = s.sessionID else { return }
+        listingWatch[key] = Task { @MainActor [weak self, weak s] in
+            while !Task.isCancelled {
+                guard let self, let s, s.sessionID == id, s.busy else { break }
+                if (self.sessionLists[project.id] ?? []).contains(where: { $0.id == id }) { break }
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                guard !Task.isCancelled else { break }
+                self.refresh(project.id)
+                if (self.sessionLists[project.id] ?? []).contains(where: { $0.id == id }) { break }
+            }
+            self?.listingWatch[key] = nil
+        }
     }
 
     func rename(_ s: SessionInfo, in projectID: UUID, to title: String) {

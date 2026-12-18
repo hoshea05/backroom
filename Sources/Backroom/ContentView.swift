@@ -157,11 +157,17 @@ struct ChatView: View {
                         .transition(.opacity)
                     }
                 }
-                // Follow the reply while it streams (text grows in place, so count alone misses it).
+                // Follow the reply while it streams (text grows in place, so count alone misses it),
+                // but only when the owner is already at the bottom so scrolling up stays put.
                 .onReceive(session.$items) { _ in
-                    if session.busy { DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) } }
+                    guard session.busy, metrics.distanceFromBottom < 80 else { return }
+                    DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
-                .onChange(of: session.busy) { proxy.scrollTo("bottom", anchor: .bottom) }
+                .onChange(of: session.busy) { _, busy in
+                    if busy || metrics.distanceFromBottom < 80 {
+                        proxy.scrollTo("bottom", anchor: .bottom)
+                    }
+                }
                 .onChange(of: session.loading) { DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) } }
                 .onAppear { DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) } }
                 // Moving the window to another display changes the scroll view's geometry/backing;
