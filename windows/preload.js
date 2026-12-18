@@ -8,6 +8,11 @@ const tools = require('./src/tools');
 
 contextBridge.exposeInMainWorld('backroom', {
   action: (name, payload) => ipcRenderer.invoke('action', name, payload),
+  reportError: (message) => {
+    try {
+      ipcRenderer.send('renderer-error', String(message || ''));
+    } catch {}
+  },
   onState: (cb) => {
     const listener = (_e, s) => cb(s);
     ipcRenderer.on('state', listener);
