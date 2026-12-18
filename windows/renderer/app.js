@@ -333,7 +333,7 @@ function syncToolbarEffort() {
   const effort = session.effort || S.prefs.effort;
   const seg = document.querySelector('#toolbar .segmented');
   if (!seg) return;
-  seg.title = EFFORT_HELP[effort] || '';
+  seg.title = (EFFORT_HELP[effort] || '') + ' (this conversation only)';
   seg.querySelectorAll('[data-effort]').forEach((btn) => {
     btn.classList.toggle('active', btn.getAttribute('data-effort') === effort);
   });
@@ -728,7 +728,7 @@ function renderToolbar() {
       <div class="tb-path" title="${esc(project ? project.path : '')}">${esc(tilde(project ? project.path : ''))}</div>
     </div>
     <div class="tb-controls">
-      <div class="segmented" title="${esc(EFFORT_HELP[effort])}">
+      <div class="segmented" title="${esc(EFFORT_HELP[effort] + ' (this conversation only)')}">
         ${['quick', 'standard', 'thorough']
           .map(
             (k) =>
