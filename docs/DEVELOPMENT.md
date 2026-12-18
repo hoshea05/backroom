@@ -3,6 +3,34 @@
 Rules for anyone changing Backroom, people and coding agents alike (including agents
 running inside Backroom on this repo).
 
+## Mac and Windows: two lines, never merged
+The macOS app (`Sources/` etc.) and the Windows app (`windows/`) are developed on two
+separate branch groups:
+- **`win/dev`** — the Windows line (Windows feature branches are `win/<name>`).
+- **`mac/dev`** — the macOS line (Mac feature branches are `mac/<name>`). Until the Mac side
+  moves over, its work is still on `dev`.
+- **`main`** — release baseline.
+
+The old `feature/windows` branch is frozen, read-only history. The Windows line treats `dev`
+as the Mac line's branch and never writes to it.
+
+**Reading across lines is allowed.** `git fetch origin` and read the other line with
+`git show origin/win/dev:<path>`, `git show origin/mac/dev:<path>` (or `origin/dev` while the
+Mac line still lives there) to see how it solved something.
+
+**Writing across lines is off by default.** A general "go ahead" on a Windows task is not
+permission to touch a Mac branch, and the other way round.
+- Never merge, rebase or cherry-pick one line onto the other, and never open cross-branch
+  pull requests (PR #1 stays unmerged).
+- Do not commit, push, rename or delete anything on the other line's branch without the
+  owner's explicit permission for that exact action. Before doing it, tell the owner which
+  branch and files you will change and wait for a clear yes; that confirmation must exist in
+  the conversation — never assume it.
+- To bring a change over, read the other line's commit and re-implement it in your own line's
+  code and docs. Shared files (`README.md`, `CHANGELOG.md`, `docs/`) are maintained
+  independently on each line.
+- Push only to your own line's branch. Never force-push or delete a shared branch.
+
 ## Build and check
 ```sh
 swift build                        # debug build
@@ -29,9 +57,10 @@ npm run dist        # Windows installer + portable exe in windows/release (CI: W
 - Found a mistake before pushing? Amend the commit instead of adding a fix-up commit.
 - Message: a short imperative summary line; a bullet list in the body if the task has parts.
   Commits are authored by the owner; no AI attribution lines.
-- Small tasks go straight to `dev`. A milestone (many files, several days) gets one
-  `feature/<name>` branch and one pull request into `dev`; delete the branch after merging.
-- `dev` → `main` only at a release point the owner approves.
+- Small tasks go straight to your line's dev branch (`win/dev` on Windows, `mac/dev` on the
+  Mac). A milestone (many files, several days) gets one `<line>/<name>` feature branch and one
+  pull request into that line's dev branch; delete the branch after merging.
+- Your line's dev branch → `main` only at a release point the owner approves.
 
 ## Versions and releases
 - Versions are `X.Y.Z`. **Releases are patch releases by default** (`0.2.0` → `0.2.1`).
@@ -42,7 +71,7 @@ npm run dist        # Windows installer + portable exe in windows/release (CI: W
   1. move the Unreleased entries under `## [X.Y.Z] - YYYY-MM-DD` (headings `Added`,
      `Changed`, `Fixed`, `Removed`, in that order); released headings are never rewritten;
   2. set `VERSION` in `scripts/build-app.sh` and `version` in `windows/package.json`;
-  3. commit, push `dev`.
+  3. commit, push your line's dev branch (`win/dev` or `mac/dev`).
 - Deploy to the Mac: `./scripts/build-app.sh --install` copies the app into
   `/Applications`. Never quit or relaunch a running Backroom from a script or an agent;
   a task may be running in it. The owner restarts it.
