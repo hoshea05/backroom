@@ -162,6 +162,9 @@ struct RemoteMirror {
     var balances: [UUID: BalanceInfo]
     var balanceLoading: Bool
     var pace: (perDay: Double, days: Int)?
+    /// The host included its raw daily spend map; the shared pace is computed locally from
+    /// local + peer maps instead of trusting the host's aggregate.
+    var hasUsage: Bool = false
     var remoteName: String
     var remoteStatus: RemoteClient.ConnStatus
 
@@ -286,6 +289,7 @@ enum RemoteProtocol {
             balances: balances,
             balanceLoading: JSONHelp.bool(json["balanceLoading"]),
             pace: pace,
+            hasUsage: JSONHelp.dict(json["usage"]) != nil,
             remoteName: remoteName,
             remoteStatus: status)
     }
@@ -606,7 +610,7 @@ extension AppStore {
         var balances: [String: Any] = [:]
         for (pid, b) in localBalances { balances[pid.uuidString] = b.cny.map { ["text": b.text, "cny": $0] } ?? ["text": b.text, "cny": NSNull()] }
         var paceVal: Any = NSNull()
-        if let p = UsageLog.dailyPace() { paceVal = ["perDay": p.perDay, "days": p.days] }
+        if let p = UsageLog.combinedPace() { paceVal = ["perDay": p.perDay, "days": p.days] }
         let prefs: [String: Any] = [
             "effort": effortRaw,
             "permMode": modeRaw,
@@ -635,6 +639,8 @@ extension AppStore {
             "balances": balances,
             "balanceLoading": localBalanceLoading,
             "pace": paceVal,
+            // Raw local map only: peers merge maps per machine, merged totals would double count.
+            "usage": UsageLog.days(),
         ]
     }
 
@@ -835,6 +841,15 @@ extension AppStore {
             return NSNull()
         case "refreshBalance":
             await refreshBalanceLocal()
+            return NSNull()
+        case "shareUsage":
+            // A controlling client sends its own raw daily spend so this host's shared pace
+            // includes it even when the client's host is off (keyed by the client's id).
+            if let id = JSONHelp.str(p?["id"]), !id.isEmpty, let days = UsageLog.parseDays(p?["days"]),
+               UsageLog.mergePeer(id, days: days) {
+                usageRevision += 1
+                objectWillChange.send()
+            }
             return NSNull()
         case "saveProvider":
             if let updated = Provider.fromJSON(payload), let i = localProviders.firstIndex(where: { $0.id == updated.id }) {

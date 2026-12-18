@@ -17,6 +17,12 @@ never rewritten.
   even while another terminal is selected. Model providers stay in Settings → Providers and
   are shown in the info panel. The protocol matches the Windows line (`/ping`, `/events`,
   `/rpc` on port 47810), so Mac and Windows Backrooms can control each other.
+- **Shared usage (Tailscale):** the balance **Est. runs out in** (ETA) in the info panel now
+  combines the daily spend of the connected machines (Mac and Windows) instead of each
+  machine counting only its own spend. A machine offers its raw daily spend map in `/ping`
+  and state pushes while Remote access is on, and sends it over `shareUsage` while it
+  controls another terminal; each machine keeps the last seen map for a machine that is
+  currently off and computes the pace locally; the balance still comes from the provider.
 - Long messages you send (a pasted log or a long prompt) are folded to 8 lines with a fade
   and a **Show more** / **Show less** toggle, so they no longer fill the chat.
 - **Processes** in the info panel can be stopped from the panel: background shells get a stop

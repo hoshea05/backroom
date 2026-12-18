@@ -34,6 +34,8 @@ Backroom.app (SwiftUI)
 - `RemoteHost.swift`: embedded host for other Backrooms — HTTP + SSE (`/ping`, `/events`,
   `/rpc`), bound to the Tailscale IP only, wire-compatible with `windows/src/host.js`.
 - `RemoteClient.swift`: client for another machine's host (SSE stream + RPC).
+- `UsageLog.swift`: daily spend history and the balance ETA; merges local + peer maps
+  (`backroom-usage-peers.json`) into one shared pace (mirrors `windows/src/usage.js`).
 - `RemoteProtocol.swift`: the state/session JSON shared with the Windows line, the remote
   session proxy (ClaudeSession forwarding actions over RPC) and the host RPC handlers.
   AppStore keeps this Mac's local data separate from the remote mirror, so switching back to

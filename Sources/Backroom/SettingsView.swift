@@ -37,6 +37,8 @@ struct GeneralSettings: View {
                        isOn: Binding(get: { store.localHostStatus.enabled },
                                      set: { v in Task { await store.setLocalHost(v) } }))
                 Text(store.localHostStatusText).font(.caption).foregroundStyle(.secondary)
+                Text("Daily spend history is shared with the other Backrooms on Tailscale — it is sent to a terminal you control, and offered to other machines while this toggle is on — so the balance ETA is one combined estimate.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             LabeledContent("Config folder", value: store.configDirPath.replacingOccurrences(of: store.homePath, with: "~"))
             LabeledContent("Blocked folders", value: "\(store.blockedFolderCount) in blocked-paths.txt")

@@ -5,7 +5,7 @@ import Darwin
 /// control this machine. Plain HTTP + Server-Sent Events, bound to the Tailscale address only
 /// (no other interface can reach it). Wire-compatible with windows/src/host.js:
 ///
-///   GET  /ping    -> { app, version, name, os, running }
+///   GET  /ping    -> { app, version, name, os, running, usage }
 ///   GET  /events  -> SSE: first `state` and `session`, then live updates
 ///   POST /rpc     -> { name, payload } -> { ok, result } | { ok: false, error }
 final class RemoteHost {
@@ -14,6 +14,8 @@ final class RemoteHost {
         var os: String
         var version: String
         var running: () -> Int
+        /// This machine's own daily spend history (raw, `{ "yyyy-MM-dd": CNY }`).
+        var usage: () -> [String: Double] = { [:] }
     }
 
     enum HostError: LocalizedError {
@@ -250,6 +252,7 @@ final class RemoteHost {
                 "name": info.name,
                 "os": info.os,
                 "running": info.running(),
+                "usage": info.usage(),
             ]
             respond(fd, status: 200, reason: "OK", json: body)
             Darwin.close(fd)

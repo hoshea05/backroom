@@ -265,7 +265,7 @@ enum SelfTest {
             let host = RemoteHost(
                 bindAddress: "127.0.0.1", port: port,
                 info: RemoteHost.Info(name: store.hostName(), os: "darwin", version: store.appVersion(),
-                                      running: { store.localRunningCount() }),
+                                      running: { store.localRunningCount() }, usage: { UsageLog.days() }),
                 state: { [weak store] in await Task { @MainActor in store?.encodeStateForHost() ?? [:] }.value },
                 session: { [weak store] in await Task { @MainActor in store?.hostActiveSessionPayload() ?? [:] }.value },
                 dispatch: { [weak store] name, payload in
@@ -338,6 +338,22 @@ enum SelfTest {
             ok = ok && id == uid && text == "hello" && imgs.count == 1 && imgs[0] == Data([1, 2, 3]) && files == ["/tmp/x.txt"]
         } else { ok = false }
         if case .tool(_, let name, _, let result, _) = b.items[2] { ok = ok && name == "Bash" && result == "ok" } else { ok = false }
+
+        // Shared daily usage: merge this machine's map with a peer's and compute one pace.
+        let localDays = ["2026-12-17": 2.0, "2026-12-18": 1.0]
+        let peerDays = UsageLog.parseDays(["2026-12-17": 1, "2026-12-18": 3.0, "bad": "x"])
+        var merged = localDays
+        for (day, cost) in peerDays ?? [:] { merged[day] = (merged[day] ?? 0) + cost }
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.dateFormat = "yyyy-MM-dd HH:mm"
+        let noon = fmt.date(from: "2026-12-18 12:00") ?? Date()
+        let pace = UsageLog.dailyPace(now: noon, window: 7, days: merged)
+        let wantPace = 7.0 / 1.5
+        let paceOK = peerDays?.count == 2 && pace?.days == 2 && abs((pace?.perDay ?? 0) - wantPace) < 1e-9
+        print("USAGE merged:", merged.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","),
+              "pace:", pace?.perDay ?? 0, "days:", pace?.days ?? 0)
+        ok = ok && paceOK
         print("PROTOCOL:", ok ? "PASS" : "FAIL")
         exit(0)
     }
@@ -355,7 +371,8 @@ enum SelfTest {
             let host = RemoteHost(
                 bindAddress: env["BACKROOM_SELFTEST_BIND"] ?? "127.0.0.1",
                 port: port,
-                info: RemoteHost.Info(name: "mac-host", os: "darwin", version: "0.2.3", running: { 1 }),
+                info: RemoteHost.Info(name: "mac-host", os: "darwin", version: "0.2.3", running: { 1 },
+                                      usage: { ["2026-12-18": 1.5] }),
                 state: { state },
                 session: { session },
                 dispatch: { name, payload in
@@ -372,6 +389,10 @@ enum SelfTest {
                             return NSNull()
                         case "send":
                             return NSNull()
+                        case "shareUsage":
+                            let d = JSONHelp.dict(payload)
+                            return ["merged": JSONHelp.str(d?["id"]) ?? "",
+                                    "days": UsageLog.parseDays(d?["days"]) ?? [:]]
                         case "echo":
                             return payload
                         case "fail":
@@ -405,7 +426,8 @@ enum SelfTest {
             guard parts.count == 2, let port = Int(parts[1]) else { print("BAD_TARGET"); exit(2) }
             let ip = parts[0]
             let ping = await RemoteClient.ping(ip: ip, port: port)
-            print("PING:", ping?["app"] ?? "nil", "running:", ping?["running"] ?? "nil")
+            print("PING:", ping?["app"] ?? "nil", "running:", ping?["running"] ?? "nil",
+                  "usage:", UsageLog.parseDays(ping?["usage"]) ?? [:])
             let client = RemoteClient(id: ip, ip: ip, port: port, name: "test-host")
             let box = TestBox()
             client.onState = { s in box.states.append(s) }
@@ -426,6 +448,10 @@ enum SelfTest {
                     let b64 = Data("attachment body".utf8).base64EncodedString()
                     let res = try await client.rpc("send", ["text": "hi", "attachments": [["name": "notes.txt", "isImage": false, "upload": b64]]])
                     print("RPC send:", res ?? "nil")
+                }
+                if env["BACKROOM_SELFTEST_CLIENT_USAGE"] != nil {
+                    let res = try await client.rpc("shareUsage", ["id": "100.105.193.107", "days": ["2026-12-18": 2.0]])
+                    print("RPC shareUsage:", res ?? "nil")
                 }
                 do {
                     _ = try await client.rpc("fail", nil)

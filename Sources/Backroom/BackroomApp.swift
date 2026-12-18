@@ -143,6 +143,8 @@ final class AppStore: ObservableObject {
     @Published var remoteAlert: String?
     @Published var pendingSwitch: PendingSwitch?
     @Published var tailscaleError: String?
+    /// Bumped when another machine's daily spend map changes, so the info panel redraws.
+    @Published var usageRevision = 0
     private var terminalClient: RemoteClient?
     private var terminalHost: RemoteHost?
     private var proxySession: ClaudeSession?
@@ -246,7 +248,12 @@ final class AppStore: ObservableObject {
     var configDirPath: String { remoteMirror?.configDir ?? Paths.configDir }
     var blockedFolderCount: Int { remoteMirror?.blockedCount ?? Paths.blockedRoots().count }
     var homePath: String { remoteMirror?.home ?? Paths.home }
-    var pace: (perDay: Double, days: Int)? { remoteMirror?.pace ?? UsageLog.dailyPace() }
+    /// The balance ETA pace: one shared calculation over this machine's daily spend plus
+    /// every known peer's. An older host without a raw usage map falls back to its `pace`.
+    var pace: (perDay: Double, days: Int)? {
+        if let m = remoteMirror, !m.hasUsage { return m.pace }
+        return UsageLog.combinedPace()
+    }
     var remoteBalanceLoading: Bool { remoteMirror?.balanceLoading ?? false }
     var localBalanceLoading: Bool { balanceLoadingLocal }
     func balanceInfo(for p: Provider) -> BalanceInfo? { remoteMirror?.balances[p.id] }
@@ -858,6 +865,11 @@ final class AppStore: ObservableObject {
     func applyRemoteState(_ json: [String: Any]) {
         let name = terminalClient?.name ?? ""
         guard let mirror = RemoteProtocol.decodeState(json, remoteName: name, status: remoteConnStatus) else { return }
+        // The host's raw daily spend joins the shared pace (keyed by its terminal id).
+        if let days = UsageLog.parseDays(json["usage"]), let id = terminalClient?.id,
+           UsageLog.mergePeer(id, days: days) {
+            usageRevision += 1
+        }
         let prevKey = remoteMirror?.selectionKey
         remoteMirror = mirror
         // A different conversation: drop the shared proxy's draft until its own snapshot lands.
@@ -898,7 +910,19 @@ final class AppStore: ObservableObject {
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
                 if Task.isCancelled { break }
                 await self?.refreshTerminalList()
+                self?.pushUsageToRemote()
             }
+        }
+    }
+
+    /// While controlling another terminal, send this Mac's raw daily spend to its host so
+    /// both machines' pace/ETA include both machines even when this Mac's host is off.
+    func pushUsageToRemote() {
+        guard let client = terminalClient, activeTerminalID != "local", !tailscaleSelfIP.isEmpty else { return }
+        let payload: [String: Any] = ["id": tailscaleSelfIP, "days": UsageLog.days()]
+        Task { [weak client] in
+            guard let client else { return }
+            _ = try? await client.rpc("shareUsage", payload)
         }
     }
 
@@ -911,24 +935,32 @@ final class AppStore: ObservableObject {
         let selfName = tailscaleSelfName.isEmpty ? hostName() : tailscaleSelfName
         let peers = res.peers.filter { $0.online && !$0.ip.isEmpty && $0.ip != ip }
         let port = Tailscale.defaultPort
-        let probed: [TerminalInfo] = await withTaskGroup(of: TerminalInfo.self, returning: [TerminalInfo].self) { group in
+        typealias Probe = (info: TerminalInfo, usage: [String: Double]?)
+        let probed: [Probe] = await withTaskGroup(of: Probe.self, returning: [Probe].self) { group in
             for peer in peers {
                 group.addTask {
                     let ping = await RemoteClient.ping(ip: peer.ip, port: port)
-                    return TerminalInfo(id: peer.ip, name: peer.name.isEmpty ? peer.ip : peer.name, os: peer.os,
-                                        ip: peer.ip, isSelf: false, online: true, available: ping != nil,
-                                        running: JSONHelp.int(ping?["running"]) ?? 0)
+                    let info = TerminalInfo(id: peer.ip, name: peer.name.isEmpty ? peer.ip : peer.name, os: peer.os,
+                                            ip: peer.ip, isSelf: false, online: true, available: ping != nil,
+                                            running: JSONHelp.int(ping?["running"]) ?? 0)
+                    return (info, UsageLog.parseDays(ping?["usage"]))
                 }
             }
-            var out: [TerminalInfo] = []
-            for await t in group { out.append(t) }
+            var out: [Probe] = []
+            for await p in group { out.append(p) }
             return out
         }
+        // Peers' raw daily spend joins the shared pace; last seen map is kept when a peer is off.
+        var usageChanged = false
+        for p in probed {
+            if let usage = p.usage, UsageLog.mergePeer(p.info.id, days: usage) { usageChanged = true }
+        }
+        if usageChanged { usageRevision += 1 }
         var list: [TerminalInfo] = [
             TerminalInfo(id: "local", name: selfName, os: "macOS", ip: ip, isSelf: true, online: true,
                          available: true, running: localRunningCount()),
         ]
-        list += probed.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        list += probed.map(\.info).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         // A selected peer that goes offline disappears from the polled list; keep an entry so the
         // selector still shows the real terminal and "This Mac" can be picked again.
         if activeTerminalID != "local" && !list.contains(where: { $0.id == activeTerminalID }) {
@@ -1019,6 +1051,7 @@ final class AppStore: ObservableObject {
         remoteConnStatus = client.status
         if let st = client.lastState { applyRemoteState(st) }
         if let se = client.lastSession { applyRemoteSession(se) }
+        pushUsageToRemote()
     }
 
     func confirmPendingSwitch() {
@@ -1064,7 +1097,8 @@ final class AppStore: ObservableObject {
             let host = RemoteHost(
                 bindAddress: ip,
                 port: Tailscale.defaultPort,
-                info: RemoteHost.Info(name: hostName(), os: "darwin", version: appVersion(), running: { counter.get() }),
+                info: RemoteHost.Info(name: hostName(), os: "darwin", version: appVersion(), running: { counter.get() },
+                                      usage: { UsageLog.days() }),
                 state: { [weak self] in
                     await Task { @MainActor in self?.encodeStateForHost() ?? [:] }.value
                 },
