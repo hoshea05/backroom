@@ -26,6 +26,12 @@ to, push to, rename or delete them.
 `git show origin/win/dev:<path>` (Mac side: `git show origin/mac/dev:<path>`), to see how it
 solved something.
 
+**Check the other line's changelog every time.** At the start of each session and before a
+new task, check `git show origin/win/dev:CHANGELOG.md` (Windows line: `origin/mac/dev`) for
+bug fixes or changes the other line made since the last check. At the owner's next message,
+remind them of anything new and ask whether to sync it to this line (re-implement it on
+`mac/dev`; never merge or cherry-pick).
+
 **Writing across lines is off by default.** An ordinary "go ahead" (for example on a Mac
 task) does not count as permission to touch a Windows branch, and the other way round.
 - Never merge, rebase or cherry-pick one line onto the other, and never open cross-branch

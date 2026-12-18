@@ -9,7 +9,8 @@ never rewritten.
 - Branch lines split: Mac work continues on `mac/dev` (`mac/<name>` feature branches), Windows
   on `win/dev`; `main` stays the release baseline and the old `dev` / `feature/windows`
   branches are frozen read-only. The two lines are never merged; cross-line writes need the
-  owner's explicit permission for that exact action.
+  owner's explicit permission for that exact action. Each session also checks the other
+  line's `CHANGELOG.md` and reminds the owner whether to sync new fixes or changes.
 
 ## [0.2.2] - 2026-12-18
 ### Added
