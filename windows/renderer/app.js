@@ -2818,6 +2818,17 @@ wireGlobal();
 api.onState(onStateUpdate);
 api.onSession(onSessionUpdate);
 api.onCommand(handleCommand);
+window.addEventListener('error', (e) => {
+  try {
+    api.reportError('error: ' + (e.message || '') + ' @' + (e.filename || '') + ':' + (e.lineno || 0) + ':' + (e.colno || 0));
+  } catch {}
+});
+window.addEventListener('unhandledrejection', (e) => {
+  try {
+    const r = e.reason;
+    api.reportError('unhandledrejection: ' + (r && r.stack ? r.stack : String(r)));
+  } catch {}
+});
 action('ready').catch((err) => {
   console.error(err);
 });

@@ -20,6 +20,32 @@ let prefs = null;
 let managerRef = null;
 let hostServerRef = null;
 
+// Crash / diagnostics log: %APPDATA%\Backroom\backroom-main.log (kept under 512 KB).
+function crashLog(message) {
+  try {
+    const file = path.join(app.getPath('userData'), 'backroom-main.log');
+    try {
+      if (fs.statSync(file).size > 512 * 1024) fs.renameSync(file, file + '.old');
+    } catch {}
+    fs.appendFileSync(file, `[${new Date().toISOString()}] ${String(message).slice(0, 4000)}\n`);
+  } catch {}
+}
+
+process.on('uncaughtException', (err) => {
+  crashLog('uncaughtException: ' + (err && err.stack ? err.stack : String(err)));
+});
+process.on('unhandledRejection', (reason) => {
+  crashLog('unhandledRejection: ' + (reason && reason.stack ? reason.stack : String(reason)));
+});
+
+function safeSend(channel, payload) {
+  try {
+    if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) win.webContents.send(channel, payload);
+  } catch (err) {
+    crashLog('send ' + channel + ' failed: ' + (err && err.stack ? err.stack : String(err)));
+  }
+}
+
 function keyCipher() {
   try {
     if (safeStorage && safeStorage.isEncryptionAvailable()) {
@@ -251,6 +277,7 @@ function createTray() {
         {
           label: 'Exit',
           click: () => {
+            crashLog('exit from tray menu');
             quitting = true;
             app.quit();
           },
@@ -291,6 +318,10 @@ function createWindow() {
   win.webContents.on('will-navigate', (e, url) => {
     if (!url.startsWith('file://')) e.preventDefault();
   });
+  win.webContents.on('render-process-gone', (_e, details) => crashLog('render-process-gone: ' + JSON.stringify(details)));
+  win.webContents.on('unresponsive', () => crashLog('renderer unresponsive'));
+  win.on('unresponsive', () => crashLog('window unresponsive'));
+  win.webContents.on('did-fail-load', (_e, code, desc) => crashLog('did-fail-load: ' + code + ' ' + desc));
   if (process.env.BACKROOM_CAPTURE) {
     win.webContents.on('console-message', (_e, level, message) => {
       console.log('[renderer]', level, message);
@@ -337,7 +368,14 @@ function buildMenu() {
           click: () => sendCommand('open-settings'),
         },
         { type: 'separator' },
-        { role: 'quit', label: 'Exit' },
+        {
+          label: 'Exit',
+          click: () => {
+            crashLog('exit from File menu');
+            quitting = true;
+            app.quit();
+          },
+        },
       ],
     },
     {
@@ -389,6 +427,7 @@ if (!gotLock) {
   });
 
   app.whenReady().then(() => {
+    crashLog('start ' + require('./package.json').version + ' electron ' + process.versions.electron + ' pid ' + process.pid);
     // The Windows app is light-only (Daylight Native): keep native menus and controls light too.
     nativeTheme.themeSource = 'light';
 
@@ -493,12 +532,9 @@ if (!gotLock) {
       const next = enabled ? await startHost() : await stopHost();
       manager.hostStatus = { ...next };
     };
-    manager.on('state', (s) => {
-      if (win && !win.isDestroyed()) win.webContents.send('state', s);
-    });
-    manager.on('session', (s) => {
-      if (win && !win.isDestroyed()) win.webContents.send('session', s);
-    });
+    manager.on('state', (s) => safeSend('state', s));
+    manager.on('session', (s) => safeSend('session', s));
+    ipcMain.on('renderer-error', (_e, msg) => crashLog('renderer-error: ' + String(msg || '')));
     store.on('state', (s) => manager.onLocalState(s));
     store.on('session', (s) => manager.onLocalSession(s));
     manager.startPolling();
@@ -532,12 +568,15 @@ if (!gotLock) {
     app.on('activate', () => {
       showWindow();
     });
+    app.on('child-process-gone', (_e, details) => crashLog('child-process-gone: ' + JSON.stringify(details)));
   });
 
   app.on('window-all-closed', () => {
+    crashLog('window-all-closed quitting=' + quitting);
     if (quitting) app.quit();
   });
   app.on('before-quit', () => {
+    crashLog('before-quit');
     quitting = true;
     if (boundsTimer) {
       clearTimeout(boundsTimer);
