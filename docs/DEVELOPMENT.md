@@ -12,6 +12,17 @@ Headless self-tests live in `Sources/Backroom/SelfTest.swift` (run the debug bin
 `BACKROOM_SELFTEST_DIR=<empty dir>` plus the variables listed there). Run the ones that cover
 what you changed before committing.
 
+## Mac and Windows: two separate lines
+The macOS app (`Sources/` etc.) and the Windows app (`windows/`) are developed separately on
+two branches:
+- **`dev`** is the macOS line. All Mac work, docs and releases for the Mac app go here.
+- **`feature/windows`** is the Windows line. All Windows work goes here.
+
+Do not merge, rebase or cherry-pick one line onto the other, do not open pull requests across
+them, and push only to your own branch. Shared files (`README.md`, `CHANGELOG.md`, `docs/`)
+are edited on each line independently. Both branches are protected against force-push and
+deletion.
+
 ## Commits: few and complete
 - **One commit per finished task**, not per step. A task is one owner request, or a group of
   small fixes that belong together. Work in progress stays uncommitted until it builds and
