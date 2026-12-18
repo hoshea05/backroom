@@ -83,10 +83,11 @@ everyone.
      `git tag vX.Y.Z main && git push origin vX.Y.Z`. Starting a release (pushing a tag) is
      an outward action: do it only on the owner's explicit go-ahead.
   3. The `Release` workflow on `main` (`.github/workflows/release.yml`) builds the macOS app
-     from `mac/dev` and the Windows installers from `win/dev`, then publishes **one GitHub
-     Release** `vX.Y.Z` titled `Backroom vX.Y.Z` with both platforms' installers
-     (`Backroom-X.Y.Z-mac.dmg`, `Backroom.Setup.X.Y.Z.exe`, `Backroom.X.Y.Z.exe`). It fails
-     if either line's version does not match the tag.
+     from `mac/dev` and the Windows installer from `win/dev`, then publishes **one GitHub
+     Release** `vX.Y.Z` titled `Backroom vX.Y.Z` with one installer per platform
+     (`Backroom-X.Y.Z-mac.dmg`, `Backroom.Setup.X.Y.Z.exe`). It fails if either line's version
+     does not match the tag. (GitHub also lists automatic Source code zip/tar.gz links on
+     every release; they are not installers.)
 - Tags are `vX.Y.Z` only (no `mac-v…` / `win-v…` tags; the old `win-v0.2.2` release is the
   one historical exception). On the Releases page, anyone can pick the version and platform
   installer they want; each installer is standalone.

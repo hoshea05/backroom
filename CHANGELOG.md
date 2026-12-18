@@ -5,12 +5,14 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+
+## [0.2.3] - 2026-12-18
 ### Changed
 - Releases now live on `main` with one shared version number for both platforms: a `vX.Y.Z`
   tag on `main` runs the new `Release` workflow, which builds macOS from `mac/dev` and
-  Windows from `win/dev` and publishes one GitHub Release with both platforms' installers
-  (choose the version and platform on the Releases page). `./scripts/build-app.sh --dmg`
-  packages the macOS installer.
+  Windows from `win/dev` and publishes one GitHub Release with one installer per platform:
+  the macOS DMG and the Windows Setup installer (choose the version and platform on the
+  Releases page). `./scripts/build-app.sh --dmg` packages the macOS installer.
 - Repository branch cleanup: `main` is now the repository guide (`README.md`, `docs/`,
   `LICENSE`) plus the release workflow, with no app code; the old `dev` and `feature/windows`
   branches were deleted (their history stays in `mac/dev` and `win/dev`).
