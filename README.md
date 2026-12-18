@@ -13,17 +13,28 @@ Backroom reuses it instead of reinventing it.
 
 ## Branches
 This repository has two separate code lines that are never merged, plus this guide:
-- **`main`** (what you are reading) — the repository guide only: `README.md`, `docs/` and
-  `LICENSE`. No app code lives here.
-- **`mac/dev`** — the macOS app source (`Sources/`, `scripts/`, build and release flow).
-  Feature branches are `mac/<name>`; releases and the app changelog live here.
+- **`main`** (what you are reading) — the repository guide (`README.md`, `docs/`, `LICENSE`)
+  and the release workflow (`.github/workflows/release.yml`). No app code lives here; release
+  tags `vX.Y.Z` point at commits on `main`.
+- **`mac/dev`** — the macOS app source (`Sources/`, `scripts/`, build flow and its app
+  changelog). Feature branches are `mac/<name>`.
 - **`win/dev`** — the Windows app (Electron port, `windows/`), with its own changelog.
   Feature branches are `win/<name>`.
-- `dev` was deleted (its history stays in `mac/dev` and `win/dev`); `feature/windows` is a
-  frozen, read-only archive.
+- `dev` and `feature/windows` were deleted (their history stays in `mac/dev` and `win/dev`).
 
 Rules for committing, releases and working across the two lines:
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
+## Releases
+Both platforms release the **same version number**, and every version is **one GitHub
+Release** on `main`:
+- **macOS:** `Backroom-<version>-mac.dmg`
+- **Windows:** `Backroom.Setup.<version>.exe` (installer) and `Backroom.<version>.exe`
+  (portable)
+
+Open [Releases](https://github.com/hoshea05/backroom/releases), pick the version you want,
+and download the installer for your platform. Every installer is standalone, so any older
+version can be installed at any time.
 
 ## Features (v0.1)
 - **Sidebar like the Claude app:** General (conversations not tied to a project) and your

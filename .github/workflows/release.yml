@@ -1,0 +1,119 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: mac/dev
+      - name: Build macOS app and DMG
+        run: ./scripts/build-app.sh --dmg
+      - name: Check version matches tag
+        shell: bash
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          B="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/Backroom.app/Contents/Info.plist)"
+          if [ "$B" != "$V" ]; then
+            echo "mac/dev builds $B but the tag is v$V; make the Release v$V commit on mac/dev first." >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backroom-macos
+          path: dist/Backroom-*-mac.dmg
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: win/dev
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: windows/package-lock.json
+      - name: Check version matches tag
+        shell: bash
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          P="$(node -p "require('./package.json').version")"
+          if [ "$P" != "$V" ]; then
+            echo "win/dev builds $P but the tag is v$V; make the Release v$V commit on win/dev first." >&2
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backroom-windows
+          path: windows/release/*.exe
+          if-no-files-found: error
+
+  publish:
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: backroom-macos
+          path: release-assets/macos
+      - uses: actions/download-artifact@v4
+        with:
+          name: backroom-windows
+          path: release-assets/windows
+      - name: Write release notes
+        shell: bash
+        run: |
+          git fetch --no-tags origin \
+            +refs/heads/mac/dev:refs/remotes/origin/mac/dev \
+            +refs/heads/win/dev:refs/remotes/origin/win/dev
+          python3 - "$GITHUB_REF_NAME" <<'PY'
+          import re, subprocess, sys
+          version = sys.argv[1].lstrip("v")
+          def section(ref):
+              text = subprocess.check_output(["git", "show", f"origin/{ref}:CHANGELOG.md"], text=True)
+              m = re.search(r"^## \[" + re.escape(version) + r"\][^\n]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+              return m.group(0).strip() if m else ""
+          mac, win = section("mac/dev"), section("win/dev")
+          parts = [f"# Backroom v{version}", ""]
+          if mac:
+              parts += ["## macOS", "", mac, ""]
+          if win:
+              parts += ["## Windows", "", win, ""]
+          if not mac and not win:
+              parts += ["See the macOS and Windows changelogs on their branches."]
+          open("release-notes.md", "w").write("\n".join(parts).strip() + "\n")
+          PY
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" \
+            release-assets/macos/* release-assets/windows/* \
+            --title "Backroom v$VERSION" \
+            --notes-file release-notes.md

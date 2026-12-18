@@ -3,38 +3,29 @@
 Rules for anyone changing Backroom, people and coding agents alike (including agents
 running inside Backroom on this repo).
 
-## Build and check
-On the macOS line (`mac/dev`):
-```sh
-swift build                        # debug build
-./scripts/build-app.sh             # release app in dist/
-```
-Headless self-tests live in `Sources/Backroom/SelfTest.swift` (run the debug binary with
-`BACKROOM_SELFTEST_DIR=<empty dir>` plus the variables listed there). Run the ones that cover
-what you changed before committing.
-
 ## Repository branches
-- **`main`** — the repository front page: `README.md`, `docs/` and `LICENSE` only. It holds
-  no code and is changed only for repository management the owner has approved.
+- **`main`** — the repository front page: `README.md`, `docs/`, `LICENSE` and the release
+  workflow (`.github/workflows/release.yml`). It holds no app code. Release tags `vX.Y.Z`
+  point at commits on `main`.
 - **`mac/dev`** — the macOS line (`Sources/` etc.; Mac feature branches are `mac/<name>`).
 - **`win/dev`** — the Windows line (`windows/`; Windows feature branches are `win/<name>`).
-- **`feature/windows`** — frozen, read-only archive of the old Windows line: never commit
-  to, push to, rename or delete it. The old `dev` branch was deleted; its history is kept
-  in `mac/dev` and `win/dev`.
+
+The old `dev` and `feature/windows` branches were deleted; their history is kept in
+`mac/dev` and `win/dev`.
 
 ## Mac and Windows: two lines, never merged
 The macOS app (`Sources/` etc.) and the Windows app (`windows/`) are developed on two
 separate branch groups.
 
 **Reading across lines is allowed.** Run `git fetch origin` and read the other line with
-`git show origin/win/dev:<path>` (Mac side: `git show origin/mac/dev:<path>`), to see how it
-solved something.
+`git show origin/win/dev:<path>` or `git show origin/mac/dev:<path>`, to see how it solved
+something.
 
 **Check the other line's changelog every time.** At the start of each session and before a
 new task, check `git show origin/win/dev:CHANGELOG.md` (Windows line: `origin/mac/dev`) for
 bug fixes or changes the other line made since the last check. At the owner's next message,
-remind them of anything new and ask whether to sync it to this line (re-implement it on
-`mac/dev`; never merge or cherry-pick).
+remind them of anything new and ask whether to sync it to this line (re-implement it on your
+line's dev branch; never merge or cherry-pick).
 
 **Writing across lines is off by default.** An ordinary "go ahead" (for example on a Mac
 task) does not count as permission to touch a Windows branch, and the other way round.
@@ -49,8 +40,27 @@ task) does not count as permission to touch a Windows branch, and the other way 
   independently on each line.
 - Push only to your own line's branch. Never force-push or delete a shared branch.
 
-Repository protection covers `mac/**`, `win/**` and the archived `feature/windows`:
-force-push and deletion are blocked for everyone.
+Repository protection covers `mac/**` and `win/**`: force-push and deletion are blocked for
+everyone.
+
+## Build and check
+macOS (on `mac/dev`):
+```sh
+swift build                        # debug build
+./scripts/build-app.sh             # release app in dist/
+./scripts/build-app.sh --dmg       # release app + dist/Backroom-<VERSION>-mac.dmg
+```
+Headless self-tests live in `Sources/Backroom/SelfTest.swift` (run the debug binary with
+`BACKROOM_SELFTEST_DIR=<empty dir>` plus the variables listed there). Run the ones that cover
+what you changed before committing.
+
+Windows (Electron, in `windows/`):
+```sh
+cd windows && npm ci
+npm test            # Node tests: core logic + session protocol against a fake claude
+npm run smoke       # Electron end-to-end UI check (needs a desktop session)
+npm run dist        # Windows installer + portable exe in windows/release (CI: Windows CI workflow)
+```
 
 ## Commits: few and complete
 - **One commit per finished task**, not per step. A task is one owner request, or a group of
@@ -61,20 +71,34 @@ force-push and deletion are blocked for everyone.
 - Found a mistake before pushing? Amend the commit instead of adding a fix-up commit.
 - Message: a short imperative summary line; a bullet list in the body if the task has parts.
   Commits are authored by the owner; no AI attribution lines.
-- Small tasks go straight to `mac/dev`. A milestone (many files, several days) gets one
-  `mac/<name>` branch and one pull request into `mac/dev`; delete the branch after merging.
-- Releases are made on `mac/dev`; `main` holds no code and never receives release merges.
+- Small tasks go straight to your line's dev branch (`mac/dev` or `win/dev`). A milestone
+  (many files, several days) gets one `<line>/<name>` feature branch and one pull request
+  into that line's dev branch; delete the branch after merging.
+- Releases are published from `main` (see below); `main` holds no app code.
 
 ## Versions and releases
 - Versions are `X.Y.Z`. **Releases are patch releases by default** (`0.2.0` → `0.2.1`).
   Change `Y` only when the owner asks for it.
 - Changes collect under `## [Unreleased]` and ship together; nothing is installed after
   every change.
-- A release is **one commit**, `Release vX.Y.Z`:
-  1. move the Unreleased entries under `## [X.Y.Z] - YYYY-MM-DD` (headings `Added`,
-     `Changed`, `Fixed`, `Removed`, in that order); released headings are never rewritten;
-  2. set `VERSION` in `scripts/build-app.sh`;
-  3. commit, push `mac/dev`.
+- **Both platforms release the same version number**, and every release lives on `main`:
+  1. On `mac/dev`, make the release commit `Release vX.Y.Z` (one commit): move the
+     Unreleased entries under `## [X.Y.Z] - YYYY-MM-DD` (headings `Added`, `Changed`,
+     `Fixed`, `Removed`, in that order; released headings are never rewritten), set
+     `VERSION` in `scripts/build-app.sh`, and push `mac/dev`. On `win/dev`, make the
+     matching `Release vX.Y.Z` commit with its own changelog and `version` in
+     `windows/package.json`. Both lines must have the same version before tagging.
+  2. On `main`, tag the current commit and push the tag:
+     `git tag vX.Y.Z main && git push origin vX.Y.Z`. Starting a release (pushing a tag) is
+     an outward action: do it only on the owner's explicit go-ahead.
+  3. The `Release` workflow on `main` (`.github/workflows/release.yml`) builds the macOS app
+     from `mac/dev` and the Windows installers from `win/dev`, then publishes **one GitHub
+     Release** `vX.Y.Z` titled `Backroom vX.Y.Z` with both platforms' installers
+     (`Backroom-X.Y.Z-mac.dmg`, `Backroom.Setup.X.Y.Z.exe`, `Backroom.X.Y.Z.exe`). It fails
+     if either line's version does not match the tag.
+- Tags are `vX.Y.Z` only (no `mac-v…` / `win-v…` tags; the old `win-v0.2.2` release is the
+  one historical exception). On the Releases page, anyone can pick the version and platform
+  installer they want; each installer is standalone.
 - Deploy to the Mac: `./scripts/build-app.sh --install` copies the app into
   `/Applications`. Never quit or relaunch a running Backroom from a script or an agent;
   a task may be running in it. The owner restarts it.
