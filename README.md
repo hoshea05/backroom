@@ -76,8 +76,8 @@ Terminal alternative: `./scripts/dsc <project-folder>` runs the same setup in th
 The same app lives in `windows/` (Electron) and shares the same `~/.claude-ds` state files on Windows (`%USERPROFILE%\.claude-ds`).
 1. Install Claude Code for Windows (for example `irm https://claude.ai/install.ps1 | iex`) and reopen the terminal.
 2. In PowerShell, from the repo: `powershell -ExecutionPolicy Bypass -File scripts\setup-ds-config.ps1`.
-3. Get the app: download the Windows installer (`Backroom Setup …exe`) or portable exe from
-   the GitHub **Releases** page, or run from source with Node 22+: `cd windows && npm ci && npm start`. Build installers with `npm run dist`.
+3. Get the app: download the Windows installer (`Backroom.Setup.<version>.exe`) from
+   the GitHub **Releases** page, or run from source with Node 22+: `cd windows && npm ci && npm start`. Build the installer with `npm run dist`.
 4. Add the DeepSeek key in Settings → Providers; it is stored encrypted (Windows DPAPI) in `%USERPROFILE%\.claude-ds\backroom-keys.json`.
 
 Windows differences: the key reaches Claude Code through `ANTHROPIC_API_KEY` instead of a Keychain helper, the review

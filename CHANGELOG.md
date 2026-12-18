@@ -5,11 +5,15 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+
+## [0.2.3] - 2026-12-18
 ### Changed
 - Releases now live on `main` with one shared version number for both platforms: a `vX.Y.Z`
   tag on `main` runs the shared `Release` workflow, which builds Windows from `win/dev` and
-  macOS from `mac/dev` and publishes one GitHub Release with both platforms' installers.
-  `windows.yml` on `win/dev` now only builds and tests.
+  macOS from `mac/dev` and publishes one GitHub Release with both platforms' installers
+  (one installer per platform; GitHub also lists automatic Source code zip/tar.gz links,
+  which are not installers). `windows.yml` on `win/dev` now only builds and tests.
+- Windows releases ship only the Setup installer: the portable exe is no longer built.
 - Removed the old `feature/windows` branch (its two commits are already in `win/dev`) and
   the branch rules no longer mention it.
 
