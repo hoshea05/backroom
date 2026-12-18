@@ -5,13 +5,8 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
-### Fixed
-- Remote control over Tailscale no longer floods the connection: after the first full session
-  snapshot, hosts that support incremental snapshots (`GET /events?patch=1`) send only the
-  metadata and the changed tail of the item list, so streaming a reply while controlling
-  another machine stays small instead of re-sending the whole conversation history.
 
-## [0.2.4] - 2026-12-18
+## [0.3.0] - 2026-12-18
 ### Added
 - Replies stream as they are written: Claude Code's partial message events grow the reply
   line by line (up to ~25 updates a second) instead of dropping the whole answer in at once.
@@ -61,6 +56,10 @@ never rewritten.
 - Permission modes are now just **Auto**, **Plan** and **Bypass permissions**; Manual and
   Accept edits are removed. A saved old mode opens as Auto.
 ### Fixed
+- Remote control over Tailscale no longer floods the connection: after the first full session
+  snapshot, hosts that support incremental snapshots (`GET /events?patch=1`) send only the
+  metadata and the changed tail of the item list, so streaming a reply while controlling
+  another machine stays small instead of re-sending the whole conversation history.
 - Chat status spinners ("Thinking…", "Working…" and running steps) now share one size and
   spacing, so the rows line up instead of one spinner being smaller and the text cramped.
 - The chat no longer clears or stays blank after sending a message or reopening a
