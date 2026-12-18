@@ -37,6 +37,7 @@ const AUTO_COMPACT_CHOICES = [
 let S = null;
 let session = null;
 let activeKey = null;
+let lastTerminal = null;
 
 const ui = {
   drafts: new Map(),
@@ -223,7 +224,53 @@ function apiError(err) {
 
 // ---------- State / session updates ----------
 
+function resetForTerminalSwitch() {
+  session = null;
+  activeKey = null;
+  ui.itemCache.clear();
+  ui.groupCache.clear();
+  ui.openGroups.clear();
+  ui.openRows.clear();
+  ui.openThinking.clear();
+  ui.expandedTools.clear();
+  ui.expandedInputs.clear();
+  ui.showAllOutputs.clear();
+  ui.drafts.clear();
+  ui.attachments.clear();
+  ui.settingsProviders = [];
+  ui.settingsSelected = null;
+  ui.lastChatHtml = '';
+  ui.lastChatKey = null;
+  ui.lastSidebarHtml = '';
+  ui.inspectorSelKey = null;
+  ui.lastInspectorHtml = '';
+  ui.activeQuestionReqId = null;
+  ui.importReport = '';
+  ui.question = {};
+  ui.dismissedGuard.clear();
+  ui.settingsAddOpen = false;
+  ui.peakOpen = false;
+  ui.modeMenuOpen = false;
+  ui.guardWorking = false;
+  ui.guardFailed = false;
+  composerDraft = '';
+  composerAttachments = [];
+  if (ui.sessionRenderTimer) {
+    clearTimeout(ui.sessionRenderTimer);
+    ui.sessionRenderTimer = null;
+  }
+}
+
 function onStateUpdate(next) {
+  if (!next) return;
+  // Switching terminals swaps every piece of data, so drop the per-conversation view caches.
+  const term = next.terminals ? next.terminals.active : null;
+  if (lastTerminal !== null && term !== null && term !== lastTerminal) {
+    resetForTerminalSwitch();
+    const ta = $('composer');
+    if (ta) ta.value = '';
+  }
+  lastTerminal = term;
   S = next;
   applyPreferences();
   renderToolbar();
@@ -426,7 +473,8 @@ function wireSidebar() {
         saveDraftFor(activeKey);
         action('newTask', act.getAttribute('data-project-id')).then(() => sb.focus({ preventScroll: true })).catch(apiError);
       } else if (a === 'add-project') {
-        action('addProject').then((err) => { if (err) showAlert(err); }).catch(apiError);
+        if (S && S.terminals && S.terminals.active && S.terminals.active !== 'local') openModal({ type: 'remote-path' });
+        else action('addProject').then((err) => { if (err) showAlert(err); }).catch(apiError);
       }
       return;
     }
@@ -612,6 +660,49 @@ function showMenu(x, y, items) {
 
 // ---------- Toolbar ----------
 
+function terminalLabel(t) {
+  const base = t.self ? `${t.name} (This PC)` : `${t.name}${t.os ? ' · ' + t.os : ''}`;
+  if (!t.self && !t.available) return `${base} — not sharing`;
+  return base;
+}
+
+function terminalSelectHtml() {
+  const terms = S.terminals || {};
+  const list = (terms.list && terms.list.length ? terms.list : [{ id: 'local', name: 'This PC', self: true, available: true }]).slice();
+  const active = terms.active || 'local';
+  // A selected peer that goes offline disappears from the polled list; keep an entry for it
+  // so the dropdown still shows the real terminal and "This PC" can be picked again.
+  if (!list.some((t) => t.id === active)) {
+    list.push({ id: active, name: (terms.remote && terms.remote.name) || active, os: '', self: false, available: false });
+  }
+  return `<select id="terminal-select" title="Terminal: the machine whose sessions, chat and info panel this window shows. Turn on Settings → Remote access here to let other machines connect.">
+    ${list
+      .map((t) => {
+        const selected = t.id === active;
+        const offline = selected && !t.self && terms.remote && terms.remote.status !== 'online';
+        const disabled = !t.self && !t.available && !selected;
+        return `<option value="${esc(t.id)}" ${selected ? 'selected' : ''}${disabled ? ' disabled' : ''}>${esc(terminalLabel(t))}${offline ? ' — offline' : ''}</option>`;
+      })
+      .join('')}
+  </select>`;
+}
+
+async function requestTerminalSwitch(id) {
+  if (!S || !S.terminals || id === (S.terminals.active || 'local')) return;
+  try {
+    const res = await action('switchTerminal', { id });
+    if (res && res.needsConfirm) {
+      renderToolbar();
+      openModal({ type: 'confirm-switch', id: res.id || id, name: res.name || id, running: res.running });
+    } else if (!res || !res.switched) {
+      renderToolbar();
+    }
+  } catch (err) {
+    renderToolbar();
+    apiError(err);
+  }
+}
+
 function renderToolbar() {
   if (!S) return;
   const tb = $('toolbar');
@@ -632,9 +723,7 @@ function renderToolbar() {
           )
           .join('')}
       </div>
-      <select id="provider-select" title="Model provider (edit in Settings)">
-        ${S.providers.map((pr) => `<option value="${esc(pr.id)}" ${pr.id === p.id ? 'selected' : ''}>${esc(pr.name)}</option>`).join('')}
-      </select>
+      ${terminalSelectHtml()}
       ${p.offPeakHalfPrice ? '<div class="peak-wrap"><button type="button" id="rate-badge" class="rate-badge"></button><div id="peak-popover" class="peak-popover hidden"></div></div>' : ''}
       <button type="button" class="tb-btn" data-tb="faq" title="What each Effort does and which models it uses">${icon('help', 15)}<span>FAQ</span></button>
       <button type="button" class="tb-btn" data-tb="new-session" title="Start a fresh conversation in this project">${icon('edit', 14)}<span>New Session</span></button>
@@ -642,7 +731,11 @@ function renderToolbar() {
       <button type="button" class="tb-btn icon-only" data-tb="settings" title="Settings (Ctrl+,)">${icon('gear', 15)}</button>
     </div>`;
   updateRateBadge();
-  document.title = project ? `${project.name} — Backroom` : 'Backroom';
+  const terms = S.terminals || {};
+  const activeTerm = (terms.list || []).find((t) => t.id === (terms.active || 'local'));
+  const remoteName = terms.remote && terms.remote.name;
+  const termPrefix = activeTerm && !activeTerm.self ? `${activeTerm.name} · ` : remoteName ? `${remoteName} · ` : '';
+  document.title = termPrefix + (project ? `${project.name} — Backroom` : 'Backroom');
 }
 
 function timeLabel(ms, now) {
@@ -709,8 +802,8 @@ function wireToolbar() {
     else if (a === 'settings') openSettings();
   });
   tb.addEventListener('change', (e) => {
-    if (e.target && e.target.id === 'provider-select') {
-      action('setProvider', e.target.value).catch(apiError);
+    if (e.target && e.target.id === 'terminal-select') {
+      requestTerminalSwitch(e.target.value);
     }
   });
 }
@@ -1887,6 +1980,7 @@ function renderInspector() {
   html += inspSection(
     'Environment',
     inspRow('Folder', project ? basenameAny(project.path) : '', project ? tilde(project.path) : '') +
+      inspRow('Provider', provider.name || '') +
       inspRow('Model', String(provider.mainModel || '').replace(/\[1m\]/g, ''))
   );
 
@@ -2071,6 +2165,32 @@ function renderModal() {
       const inp = $('key-input');
       if (inp) inp.focus();
     }, 0);
+  } else if (m.type === 'confirm-switch') {
+    root.innerHTML = `<div class="modal-overlay"><div class="modal small-modal">
+      <div class="modal-head"><span class="bold">Switch terminal</span><button type="button" class="icon-btn tiny" data-modal="close">${icon('x', 15)}</button></div>
+      <div class="modal-body"><div class="alert-text">${m.running} task${m.running === 1 ? ' is' : 's are'} still running on this PC. ${
+        m.running === 1 ? 'It keeps' : 'They keep'
+      } running in the background while you look at ${esc(m.name)}; switch back anytime to see ${m.running === 1 ? 'it' : 'them'}.</div></div>
+      <div class="modal-footer"><span class="spacer"></span><button type="button" class="plain-btn" data-modal="close">Cancel</button><button type="button" class="primary-btn" data-modal="switch-confirm">Switch</button></div>
+    </div></div>`;
+    setTimeout(() => {
+      const btn = root.querySelector('[data-modal="switch-confirm"]');
+      if (btn) btn.focus();
+    }, 0);
+  } else if (m.type === 'remote-path') {
+    const remote = (S && S.terminals && S.terminals.remote) || {};
+    const machine = remote.name || 'the other terminal';
+    const activeTerm = (S && S.terminals && (S.terminals.list || []).find((t) => t.id === S.terminals.active)) || {};
+    const placeholder = /darwin|mac/i.test(activeTerm.os || '') ? '/Users/you/Projects/app' : 'C:\\Users\\you\\Projects\\app';
+    root.innerHTML = `<div class="modal-overlay"><div class="modal small-modal">
+      <div class="modal-head"><span class="bold">Add Project on ${esc(machine)}</span><button type="button" class="icon-btn tiny" data-modal="close">${icon('x', 15)}</button></div>
+      <div class="modal-body"><div class="secondary small" style="margin-bottom:8px">Folder path on ${esc(machine)}</div><input type="text" id="remote-path-input" class="text-input" placeholder="${esc(placeholder)}" /></div>
+      <div class="modal-footer"><span class="spacer"></span><button type="button" class="plain-btn" data-modal="close">Cancel</button><button type="button" class="primary-btn" data-modal="path-add">Add</button></div>
+    </div></div>`;
+    setTimeout(() => {
+      const inp = $('remote-path-input');
+      if (inp) inp.focus();
+    }, 0);
   } else if (m.type === 'faq') {
     root.innerHTML = `<div class="modal-overlay"><div class="modal faq-modal">
       <div class="modal-head"><span class="bold">Backroom FAQ</span><button type="button" class="icon-btn tiny" data-modal="close">${icon('x', 15)}</button></div>
@@ -2195,6 +2315,23 @@ function wireModals() {
           .catch(apiError);
         return;
       }
+      if (a === 'switch-confirm') {
+        const id = m.id;
+        closeModal();
+        action('switchTerminal', { id, force: true }).catch(apiError);
+        return;
+      }
+      if (a === 'path-add') {
+        const val = (($('remote-path-input') || {}).value || '').trim();
+        if (!val) return;
+        action('addProjectPath', { path: val })
+          .then((err) => {
+            if (err) showAlert(err);
+            else closeModal();
+          })
+          .catch(apiError);
+        return;
+      }
     }
     // Settings interactions
     if (m && m.type === 'settings') {
@@ -2288,6 +2425,7 @@ function wireModals() {
     if (t.id === 'set-effort') action('setEffort', t.value).catch(apiError);
     else if (t.id === 'set-zoom') action('setPref', { key: 'textZoom', value: parseFloat(t.value) }).catch(apiError);
     else if (t.id === 'set-bypass') action('setPref', { key: 'allowBypass', value: !!t.checked }).catch(apiError);
+    else if (t.id === 'set-allow-remote') action('setLocalHost', { enabled: !!t.checked }).catch(apiError);
     else if (t.hasAttribute('data-prov-field')) {
       updateSettingsProviderFromDom();
     }
@@ -2311,6 +2449,14 @@ function wireModals() {
       } else if (m.type === 'key' && e.target.id === 'key-input') {
         e.preventDefault();
         const btn = root.querySelector('[data-modal="key-save"]');
+        if (btn) btn.click();
+      } else if (m.type === 'remote-path' && e.target.id === 'remote-path-input') {
+        e.preventDefault();
+        const btn = root.querySelector('[data-modal="path-add"]');
+        if (btn) btn.click();
+      } else if (m.type === 'confirm-switch' && !(e.target && e.target.closest && e.target.closest('button'))) {
+        e.preventDefault();
+        const btn = root.querySelector('[data-modal="switch-confirm"]');
         if (btn) btn.click();
       }
     }
@@ -2390,6 +2536,10 @@ function refreshSettingsDynamic() {
   if (effortSel && effortSel.value !== S.prefs.effort) effortSel.value = S.prefs.effort;
   const zoomSel = root.querySelector('#set-zoom');
   if (zoomSel && Math.abs(parseFloat(zoomSel.value) - (Number(S.prefs.textZoom) || 1)) > 0.001) zoomSel.value = String(S.prefs.textZoom);
+  const remoteStatus = root.querySelector('#remote-access-status');
+  if (remoteStatus) remoteStatus.textContent = remoteHostStatusText();
+  const remoteBox = root.querySelector('#set-allow-remote');
+  if (remoteBox && remoteBox.checked !== remoteHostEnabled()) remoteBox.checked = remoteHostEnabled();
 }
 
 function providerEditorHtml(p) {
@@ -2437,6 +2587,21 @@ function providerEditorHtml(p) {
     </div>`;
 }
 
+function remoteHostInfo() {
+  return (S && S.terminals && S.terminals.localHost) || { enabled: false, running: false, address: '', port: 47810, error: '' };
+}
+
+function remoteHostEnabled() {
+  return !!remoteHostInfo().enabled;
+}
+
+function remoteHostStatusText() {
+  const lh = remoteHostInfo();
+  if (!lh.enabled) return 'Off. This PC can still control other machines.';
+  if (lh.running) return `Listening on ${lh.address}:${lh.port} (Tailscale only).`;
+  return `Not listening: ${lh.error || 'Tailscale is not connected'}.`;
+}
+
 function renderSettingsModal() {
   const root = $('modal-root');
   if (!S) return;
@@ -2455,6 +2620,9 @@ function renderSettingsModal() {
       <div class="caption">Adds “Bypass permissions” to the mode menu: everything runs without asking. Blocked folders and deny rules still apply.</div>
       <div class="kv-row"><span class="secondary">Config folder</span><span class="mono">${esc(tilde(S.configDir))}</span></div>
       <div class="kv-row"><span class="secondary">Blocked folders</span><span>${S.blockedCount} in blocked-paths.txt</span></div>
+      <div class="form-section-title" style="margin-top:12px">Remote access (Tailscale)</div>
+      <label class="check-row"><input type="checkbox" id="set-allow-remote" ${remoteHostEnabled() ? 'checked' : ''} /><span>Let other machines on Tailscale control this Backroom</span></label>
+      <div class="caption" id="remote-access-status">${esc(remoteHostStatusText())}</div>
       <div class="form-section-title" style="margin-top:12px">Claude Code</div>
       <div><button type="button" class="plain-btn bordered" id="settings-import" title="Links ~/.claude instructions, subagents, skills and memory. ~/.claude is not changed.">Import from Claude Code</button></div>
       ${ui.importReport ? `<pre class="import-report">${esc(ui.importReport)}</pre>` : ''}

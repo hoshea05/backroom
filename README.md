@@ -41,8 +41,8 @@ Backroom reuses it instead of reinventing it.
 - **Import from Claude Code** (Settings): links your global `CLAUDE.md`, subagents, skills and
   memory into `~/.claude-ds`.
 - **Providers** (Settings → Providers): DeepSeek, local Ollama, or any Anthropic-compatible
-  endpoint: base URL, models (main / pro / fast), API key (Keychain), prices. Switch from the
-  toolbar.
+  endpoint: base URL, models (main / pro / fast), API key (Keychain), prices. Switch in
+  Settings → Providers (on Windows the toolbar slot is the terminal selector).
 - **FAQ** (⌘?) explains
   the Effort levels with the active provider's model names.
 - **Claude-style input:** Return sends (while a reply is running, it queues the message instead:
@@ -79,6 +79,12 @@ The same app lives in `windows/` (Electron) and shares the same `~/.claude-ds` s
 3. Get the app: download the Windows installer (`Backroom.Setup.<version>.exe`) from
    the GitHub **Releases** page, or run from source with Node 22+: `cd windows && npm ci && npm start`. Build the installer with `npm run dist`.
 4. Add the DeepSeek key in Settings → Providers; it is stored encrypted (Windows DPAPI) in `%USERPROFILE%\.claude-ds\backroom-keys.json`.
+
+**Remote terminals (Windows, Tailscale):** every Backroom can host the app for another machine
+on the same Tailscale network. Turn on Settings → **Remote access (Tailscale)** on the machine to
+control (it listens only on its Tailscale address), then pick it from the terminal selector in
+the toolbar (the slot the provider dropdown used to take). The window then shows that machine's
+projects, conversations, chat and info panel; this PC's tasks keep running in the background.
 
 Windows differences: the key reaches Claude Code through `ANTHROPIC_API_KEY` instead of a Keychain helper, the review
 protocol reaches it through `--append-system-prompt-file`, Settings and FAQ open as dialogs, and there is no taskbar badge.

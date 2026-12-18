@@ -4,6 +4,19 @@ Changes collect under **Unreleased** and ship together as a patch release by def
 Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released headings are
 never rewritten.
 
+## [Unreleased]
+### Added
+- **Terminal switcher (Tailscale):** the toolbar's provider dropdown is now a terminal selector
+  listing this PC and the other machines on your Tailscale network. Pick another machine whose
+  Backroom has remote access turned on and the whole window (sidebar, conversations, chat,
+  info panel, settings) shows and controls that machine; switch back anytime. While the other
+  terminal is selected, this PC's tasks keep running in the background, and switching away
+  from this PC while it has running tasks asks first. Settings → **Remote access
+  (Tailscale)** lets other machines connect here (off by default; listens only on the
+  Tailscale address, no other network can reach it); that toggle always belongs to this PC,
+  even while another terminal is selected. Model providers stay in Settings → Providers and
+  are shown in the info panel.
+
 ## [0.2.3] - 2026-12-18
 ### Added
 - Long messages you send (a pasted log or a long prompt) are folded to 8 lines with a fade

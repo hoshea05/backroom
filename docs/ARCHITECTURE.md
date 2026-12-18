@@ -53,6 +53,10 @@ windows/
     session.js       ClaudeSession: spawns `claude` via cross-spawn, stream-json parsing, approvals
     usage.js         UsageLog and the balance ETA
     store.js         AppStore: projects, conversations, sessions, providers, balances
+    tailscale.js     lists machines on the tailnet (`tailscale status --json`) and this PC's address
+    host.js          embedded host: HTTP + SSE (/ping, /events, /rpc), bound to the Tailscale IP only
+    remote.js        client for another machine's host (state/session stream + RPC)
+    terminals.js     TerminalManager: picks the local store or a remote host; routes actions and events
   renderer/          index.html, styles.css (light theme, text zoom), app.js, markdown.js, icons.js
   test/              node --test suites + fake claude + Electron smoke test
 ```
