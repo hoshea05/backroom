@@ -6,6 +6,10 @@ never rewritten.
 
 ## [Unreleased]
 ### Changed
+- Releases now live on `main` with one shared version number for both platforms: a `vX.Y.Z`
+  tag on `main` runs the shared `Release` workflow, which builds Windows from `win/dev` and
+  macOS from `mac/dev` and publishes one GitHub Release with both platforms' installers.
+  `windows.yml` on `win/dev` now only builds and tests.
 - Removed the old `feature/windows` branch (its two commits are already in `win/dev`) and
   the branch rules no longer mention it.
 
