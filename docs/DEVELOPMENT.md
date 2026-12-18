@@ -12,16 +12,35 @@ Headless self-tests live in `Sources/Backroom/SelfTest.swift` (run the debug bin
 `BACKROOM_SELFTEST_DIR=<empty dir>` plus the variables listed there). Run the ones that cover
 what you changed before committing.
 
-## Mac and Windows: two separate lines
-The macOS app (`Sources/` etc.) and the Windows app (`windows/`) are developed separately on
-two branches:
-- **`dev`** is the macOS line. All Mac work, docs and releases for the Mac app go here.
-- **`feature/windows`** is the Windows line. All Windows work goes here.
+## Mac and Windows: two lines, never merged
+The macOS app (`Sources/` etc.) and the Windows app (`windows/`) are developed on two
+separate branch groups:
+- **`mac/dev`** — the macOS line (Mac feature branches are `mac/<name>`).
+- **`win/dev`** — the Windows line (Windows feature branches are `win/<name>`).
+- **`main`** — release baseline.
 
-Do not merge, rebase or cherry-pick one line onto the other, do not open pull requests across
-them, and push only to your own branch. Shared files (`README.md`, `CHANGELOG.md`, `docs/`)
-are edited on each line independently. Both branches are protected against force-push and
-deletion.
+The old `dev` and `feature/windows` branches are frozen, read-only archives: never commit
+to, push to, rename or delete them.
+
+**Reading across lines is allowed.** Run `git fetch origin` and read the other line with
+`git show origin/win/dev:<path>` (Mac side: `git show origin/mac/dev:<path>`), to see how it
+solved something.
+
+**Writing across lines is off by default.** An ordinary "go ahead" (for example on a Mac
+task) does not count as permission to touch a Windows branch, and the other way round.
+- Never merge, rebase or cherry-pick one line onto the other, and never open cross-branch
+  pull requests (PR #1 stays unmerged).
+- Do not commit, push, rename or delete anything on the other line's branch without the
+  owner's explicit permission for that exact action. Before doing it, tell the owner which
+  branch and files you will change and wait for a clear yes; that confirmation must exist in
+  the conversation — never assume it.
+- To bring a change over, read the other line's commit and re-implement it in your own line's
+  code and docs. Shared files (`README.md`, `CHANGELOG.md`, `docs/`) are maintained
+  independently on each line.
+- Push only to your own line's branch. Never force-push or delete a shared branch.
+
+Repository protection covers `mac/**` and `win/**` (plus the archived `dev` and
+`feature/windows`): force-push and deletion are blocked for everyone.
 
 ## Commits: few and complete
 - **One commit per finished task**, not per step. A task is one owner request, or a group of
@@ -32,9 +51,9 @@ deletion.
 - Found a mistake before pushing? Amend the commit instead of adding a fix-up commit.
 - Message: a short imperative summary line; a bullet list in the body if the task has parts.
   Commits are authored by the owner; no AI attribution lines.
-- Small tasks go straight to `dev`. A milestone (many files, several days) gets one
-  `feature/<name>` branch and one pull request into `dev`; delete the branch after merging.
-- `dev` → `main` only at a release point the owner approves.
+- Small tasks go straight to `mac/dev`. A milestone (many files, several days) gets one
+  `mac/<name>` branch and one pull request into `mac/dev`; delete the branch after merging.
+- `mac/dev` → `main` only at a release point the owner approves.
 
 ## Versions and releases
 - Versions are `X.Y.Z`. **Releases are patch releases by default** (`0.2.0` → `0.2.1`).
@@ -45,7 +64,7 @@ deletion.
   1. move the Unreleased entries under `## [X.Y.Z] - YYYY-MM-DD` (headings `Added`,
      `Changed`, `Fixed`, `Removed`, in that order); released headings are never rewritten;
   2. set `VERSION` in `scripts/build-app.sh`;
-  3. commit, push `dev`.
+  3. commit, push `mac/dev`.
 - Deploy to the Mac: `./scripts/build-app.sh --install` copies the app into
   `/Applications`. Never quit or relaunch a running Backroom from a script or an agent;
   a task may be running in it. The owner restarts it.
