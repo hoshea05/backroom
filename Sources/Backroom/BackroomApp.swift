@@ -179,6 +179,12 @@ final class AppStore: ObservableObject {
         }
         s.mode = mode
         s.onModeChange = { [weak self] m in self?.mode = m }
+        s.sendConfig = { [weak self] in
+            guard let self else { return nil }
+            let provider = self.activeProvider
+            if provider.needsKey && !KeyStore.hasKey(provider.keychainService) { return nil }
+            return (effort: self.effort, provider: provider)
+        }
         sessions[sel] = s
         return s
     }

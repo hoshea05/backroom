@@ -1,12 +1,41 @@
 import Foundation
 import AppKit
 
+/// A message typed while a reply is running; it waits above the composer and sends next.
+struct QueuedMessage: Identifiable {
+    let id = UUID()
+    let text: String
+    let attachments: [Attachment]
+    let queuedAt: Date
+}
+
+/// Something running right now in a conversation, shown in the info panel's Processes section.
+struct RunningProcess: Identifiable {
+    enum Kind { case tool, background }
+    let id: String
+    let kind: Kind
+    let name: String
+    let summary: String
+    let startedAt: Date
+    let outputPath: String
+    let taskId: String
+}
+
+private struct BackgroundTask {
+    let id: String
+    let summary: String
+    let outputPath: String
+    let startedAt: Date
+    var status: String
+}
+
 /// Runs one long-lived `claude` process for a project in stream-json mode and
 /// translates its events into chat items and permission requests.
 @MainActor
 final class ClaudeSession: ObservableObject {
     @Published var items: [ChatItem] = []
     @Published var pending: [PermissionRequest] = []
+    @Published var queue: [QueuedMessage] = []
     @Published var busy = false
     @Published var running = false
     @Published var costCNY: Double = 0
@@ -25,6 +54,13 @@ final class ClaudeSession: ObservableObject {
     @Published var mode: PermissionMode = .auto
     /// Called when Claude Code changes the mode itself (e.g. leaving plan mode).
     var onModeChange: ((PermissionMode) -> Void)?
+    /// Current effort and provider for sending the next queued message (set by AppStore).
+    var sendConfig: (() -> (effort: Effort, provider: Provider)?)?
+    private var interrupted = false
+    /// When each running tool started (only for live turns, not replayed history).
+    private var toolStart: [String: Date] = [:]
+    /// Background Bash commands started with run_in_background, until their task notification.
+    @Published private var bgTasks: [BackgroundTask] = []
     private var turnStart: Date?
     /// Model steps (main-thread calls) in this turn, and a running average for Auto compact.
     private var stepIDs: Set<String> = []
@@ -180,9 +216,12 @@ final class ClaudeSession: ObservableObject {
                 guard let self else { return }
                 self.running = false
                 self.busy = false
+                self.interrupted = false
                 self.process = nil
                 self.stdin = nil
                 self.pending.removeAll()
+                self.finishRunningTools()
+                self.bgTasks = []
                 if proc.terminationStatus != 0 && proc.terminationReason != .uncaughtSignal {
                     self.items.append(.note(text: "Session ended (exit \(proc.terminationStatus))."))
                 }
@@ -220,6 +259,11 @@ final class ClaudeSession: ObservableObject {
     // MARK: Send
 
     func send(_ text: String, images: [Attachment] = [], effort: Effort, provider: Provider) {
+        if busy {
+            enqueue(text, images: images)
+            return
+        }
+        interrupted = false
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !images.isEmpty else { return }
         ensure(effort: effort, provider: provider)
@@ -246,6 +290,43 @@ final class ClaudeSession: ObservableObject {
         busy = true
         turnStart = Date()
         stepIDs = []
+    }
+
+    // MARK: Queue
+
+    func enqueue(_ text: String, images: [Attachment] = []) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || !images.isEmpty else { return }
+        queue.append(QueuedMessage(text: trimmed, attachments: images, queuedAt: Date()))
+    }
+
+    func removeQueued(_ id: UUID) {
+        queue.removeAll { $0.id == id }
+    }
+
+    func clearQueue() {
+        guard !queue.isEmpty else { return }
+        queue = []
+    }
+
+    /// Send the next queued message now (after Stop or an error paused the queue).
+    @discardableResult
+    func resumeQueue() -> Bool {
+        drainQueue()
+    }
+
+    @discardableResult
+    private func drainQueue() -> Bool {
+        guard !busy, !queue.isEmpty, pending.isEmpty else { return false }
+        guard let cfg = sendConfig?() else { return false }
+        let next = queue.removeFirst()
+        send(next.text, images: next.attachments, effort: cfg.effort, provider: cfg.provider)
+        if !busy {
+            // The process could not be started; keep the message queued.
+            queue.insert(next, at: 0)
+            return false
+        }
+        return true
     }
 
     /// Change how much runs without asking; applies immediately to a running session.
@@ -280,6 +361,7 @@ final class ClaudeSession: ObservableObject {
     }
 
     func interrupt() {
+        interrupted = true
         write(["type": "control_request", "request_id": UUID().uuidString,
                "request": ["subtype": "interrupt"]])
     }
@@ -411,13 +493,25 @@ final class ClaudeSession: ObservableObject {
                     ToolMeta.store["t-" + tid] = ToolMeta.make(raw, input, detail: Self.detail(raw, input))
                     items.append(.tool(id: tid, name: name, summary: Self.summary(name, input),
                                        result: nil, isError: false))
+                    if !replaying { toolStart[tid] = Date() }
                 default: break
                 }
             }
         case "user":
-            guard let msg = o["message"] as? [String: Any],
-                  let content = msg["content"] as? [[String: Any]] else { return }
-            for block in content where block["type"] as? String == "tool_result" {
+            guard let msg = o["message"] as? [String: Any] else { return }
+            if let s = msg["content"] as? String {
+                if s.contains("<task-notification>") { handleTaskNotification(s) }
+                return
+            }
+            guard let content = msg["content"] as? [[String: Any]] else { return }
+            let now = Date()
+            for block in content {
+                if block["type"] as? String == "text", let t = block["text"] as? String,
+                   t.contains("<task-notification>") {
+                    handleTaskNotification(t)
+                    continue
+                }
+                guard block["type"] as? String == "tool_result" else { continue }
                 let tid = (block["tool_use_id"] as? String) ?? ""
                 let isErr = (block["is_error"] as? Bool) ?? false
                 let text = Self.text(of: block["content"])
@@ -425,6 +519,10 @@ final class ClaudeSession: ObservableObject {
                    case .tool(let id, let name, let summary, _, _) = items[i] {
                     items[i] = .tool(id: id, name: name, summary: summary,
                                      result: String(text.prefix(4000)), isError: isErr)
+                    if !replaying {
+                        trackBackgroundResult(toolID: tid, name: name, summary: summary, text: text, now: now)
+                        toolStart.removeValue(forKey: tid)
+                    }
                 }
             }
         case "control_request":
@@ -465,9 +563,12 @@ final class ClaudeSession: ObservableObject {
             Self.markDock("!")
         case "result":
             busy = false
+            let wasInterrupted = interrupted
+            interrupted = false
             let wasCompacting = compacting || compactTurn
             compacting = false
             compactTurn = false
+            finishRunningTools()
             if !wasCompacting, !stepIDs.isEmpty { stepsPerTurn = stepsPerTurn * 0.6 + Double(stepIDs.count) * 0.4 }
             if let t = turnStart { activeSeconds += Date().timeIntervalSince(t); turnStart = nil }
             onTurnEnd?()
@@ -477,16 +578,104 @@ final class ClaudeSession: ObservableObject {
                 if w > 0 { contextWindow = w }
             }
             Self.markDock("✓")
-            if (o["is_error"] as? Bool) == true {
+            var paused = false
+            var compactScheduled = false
+            if wasInterrupted {
+                // Interrupted on purpose (Stop); queued messages wait instead of running at once.
+                paused = true
+            } else if (o["is_error"] as? Bool) == true {
                 items.append(.note(text: "Error: " + ((o["result"] as? String) ?? "unknown")))
+                paused = true
             } else if !wasCompacting, pending.isEmpty, let limit = autoCompactLimit(), contextUsed > limit,
                       contextUsed > postCompact + 50_000, let effort = startedEffort, let provider = startedProvider {
                 items.append(.note(text: "Auto-compacting: \(contextUsed / 1000)K over the \(limit / 1000)K limit"))
+                compactScheduled = true
                 DispatchQueue.main.async { [weak self] in self?.compact(effort: effort, provider: provider) }
             }
+            if !paused && !compactScheduled && !queue.isEmpty { drainQueue() }
         default:
             break
         }
+    }
+
+    // MARK: Processes
+
+    /// What is running right now in this conversation: live tools/subagents and background shells.
+    var processes: [RunningProcess] {
+        var out: [RunningProcess] = []
+        for item in items {
+            if case .tool(let id, let name, let summary, let result, _) = item,
+               result == nil, !name.hasPrefix("↳ "), let started = toolStart[id] {
+                let label = ToolMeta.store["t-" + id]?.label ?? summary
+                out.append(RunningProcess(id: "t-" + id, kind: .tool, name: name, summary: label,
+                                          startedAt: started, outputPath: "", taskId: ""))
+            }
+        }
+        for t in bgTasks where t.status == "running" {
+            out.append(RunningProcess(id: "bg-" + t.id, kind: .background, name: "Bash",
+                                      summary: t.summary, startedAt: t.startedAt,
+                                      outputPath: t.outputPath, taskId: t.id))
+        }
+        return out
+    }
+
+    /// Tools still running when a turn ended are no longer active.
+    private func finishRunningTools() {
+        for i in items.indices {
+            if case .tool(let id, let name, let summary, nil, let isError) = items[i] {
+                items[i] = .tool(id: id, name: name, summary: summary, result: "", isError: isError)
+            }
+        }
+        toolStart.removeAll()
+    }
+
+    private func trackBackgroundResult(toolID: String, name: String, summary: String, text: String, now: Date) {
+        guard !text.isEmpty,
+              let id = Self.firstMatch(#"(?:Command running in background with ID:|moved to the background \(ID:)\s*([A-Za-z0-9_-]+)"#, text)
+        else { return }
+        if bgTasks.contains(where: { $0.id == id }) { return }
+        var outputPath = ""
+        if let p = Self.firstMatch(#"Output is (?:being )?written to:\s*([^\n]+?)(?:\.\s*(?:You will be notified|$))"#, text) {
+            outputPath = p.trimmingCharacters(in: .whitespaces)
+        }
+        if outputPath.isEmpty,
+           let p = Self.firstMatch(#"Output is (?:being )?written to:\s*([^\n]+)"#, text) {
+            outputPath = p.trimmingCharacters(in: .whitespaces)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        }
+        let label = ToolMeta.store["t-" + toolID]?.label ?? (summary.isEmpty ? name : summary)
+        bgTasks.append(BackgroundTask(id: id, summary: label, outputPath: outputPath,
+                                      startedAt: toolStart[toolID] ?? now, status: "running"))
+    }
+
+    private func handleTaskNotification(_ text: String) {
+        guard !replaying,
+              let re = try? NSRegularExpression(pattern: #"<task-notification>[\s\S]*?</task-notification>"#)
+        else { return }
+        let ns = text as NSString
+        for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            let block = ns.substring(with: m.range)
+            guard let id = Self.firstMatch(#"<task-id>([\s\S]*?)</task-id>"#, block)?
+                .trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else { continue }
+            let status = Self.firstMatch(#"<status>([\s\S]*?)</status>"#, block)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? "completed"
+            guard let i = bgTasks.firstIndex(where: { $0.id == id }) else { continue }
+            if status == "running" {
+                bgTasks[i].status = "running"
+            } else {
+                bgTasks.remove(at: i)
+            }
+        }
+    }
+
+    private static func firstMatch(_ pattern: String, _ text: String) -> String? {
+        guard let re = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let ns = text as NSString
+        guard let m = re.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+              m.numberOfRanges > 1 else { return nil }
+        let r = m.range(at: 1)
+        guard r.location != NSNotFound else { return nil }
+        return ns.substring(with: r)
     }
 
     /// modelUsage is cumulative per process; charge only the growth.

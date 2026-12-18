@@ -5,9 +5,20 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Added
+- Queued messages: while a reply is running, Return (or the send button) lines the message up
+  instead of dropping it. Queued messages sit above the input (**×** removes one) and send one
+  after another when the turn ends; after **Stop** or an error the queue waits with **Resume** /
+  **Clear**, and the Stop button is now separate from Send.
+- **Processes** in the info panel: what is running right now in the conversation — tools and
+  subagents still working, and background commands started with `run_in_background` — with a
+  live elapsed time; the section is hidden when nothing runs.
 ### Fixed
 - Reopening or restarting the app no longer shows a blank conversation until you scroll up:
   history appears at the newest message as soon as loading finishes.
+- Resizing the window keeps the chat's scroll position: when you were following the newest
+  message it stays pinned to the bottom, and when you had scrolled up it stays put instead of
+  jumping back to the top.
 ### Removed
 - Check-in pause (Settings → **Pause to check in after**) is removed: long turns no longer
   stop after a number of steps, and the "Paused after N steps" card is gone.

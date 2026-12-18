@@ -45,12 +45,15 @@ Backroom reuses it instead of reinventing it.
   toolbar.
 - **FAQ** (⌘?) explains
   the Effort levels with the active provider's model names.
-- **Claude-style input:** Return sends, Shift+Return adds a line (Return while typing with an
+- **Claude-style input:** Return sends (while a reply is running, it queues the message instead:
+  queued messages sit above the input and send one after another, with Resume / Clear after a
+  Stop or error), Shift+Return adds a line (Return while typing with an
   input method only confirms the text), `/` shows commands
   (skills, `/compact`, `/clear`…), Esc stops, ⌘N starts a new session.
 - **Info panel** (right): folder, provider, model, DeepSeek balance, session tokens, cache hit,
   cost estimate, active time, context used with a **Compact** button and an **Auto-compact at** setting (Auto picks 250K–400K
-  from how many steps your turns take), and files changed.
+  from how many steps your turns take), running tools / background commands with elapsed time,
+  and files changed.
 - Replies are rendered with [MarkdownUI](https://github.com/gonzalezreal/swift-markdown-ui) (remote images are never fetched); consecutive tool calls fold into one line ("Ran 3 commands") that expands on click.
 - Streaming chat with tool calls, and an **approval bar** for every action Claude Code would
   ask about (Allow / Deny / Allow all edits this task).

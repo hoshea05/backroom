@@ -93,6 +93,29 @@ struct InspectorView: View {
                     .help("After a turn, compact when the context is over this size. Auto weighs the cost of compacting against what it saves on later steps, kept between 250K and 400K.")
                 }
 
+                let processes = session.processes
+                if !processes.isEmpty {
+                    section("Processes") {
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(processes) { p in
+                                    HStack(spacing: 6) {
+                                        ProgressView().controlSize(.mini)
+                                        Text(p.kind == .background ? "Background" : p.name)
+                                            .foregroundStyle(.secondary).lineLimit(1)
+                                        Text(p.summary).lineLimit(1).truncationMode(.middle)
+                                        Spacer(minLength: 4)
+                                        Text(Self.duration(max(0, context.date.timeIntervalSince(p.startedAt))))
+                                            .ui(12).foregroundStyle(.secondary).monospacedDigit()
+                                    }
+                                    .ui(13)
+                                    .help(processHelp(p))
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if !session.outputs.isEmpty {
                     section("Outputs") {
                         let all = Array(session.outputs.reversed())
@@ -123,6 +146,14 @@ struct InspectorView: View {
         .background(theme.inspectorBG)
         .task(id: provider.id) { await refreshBalance() }
         .onChange(of: session.busy) { if !session.busy { Task { await refreshBalance() } } }
+    }
+
+    private func processHelp(_ p: RunningProcess) -> String {
+        if p.kind == .background {
+            return "Background command" + (p.summary.isEmpty ? "" : ": " + p.summary)
+                + (p.outputPath.isEmpty ? "" : "\nOutput: " + p.outputPath)
+        }
+        return p.name + (p.summary.isEmpty ? "" : ": " + p.summary)
     }
 
     private var cacheHit: String {

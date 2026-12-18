@@ -177,6 +177,11 @@ struct ChatView: View {
                 .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification)) { _ in pinBottom(proxy) }
                 .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeBackingPropertiesNotification)) { _ in pinBottom(proxy) }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in pinBottom(proxy) }
+                // Resizing reflows the chat: stay pinned to the newest message when following,
+                // and leave the position alone when scrolled up.
+                .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification)) { _ in
+                    if metrics.distanceFromBottom < 80 { pinBottom(proxy) }
+                }
             }
             Divider()
             if session.contextUsed > ContextGuard.threshold, !session.busy, session.pending.isEmpty {
@@ -286,6 +291,9 @@ struct ChatView: View {
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
             }
+            if !session.queue.isEmpty {
+                queueView
+            }
             if !attachments.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
@@ -343,16 +351,15 @@ struct ChatView: View {
                         }
                         .buttonStyle(.plain)
                         .help("Stop (Esc)")
-                    } else {
-                        let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty
-                        Button { send() } label: {
-                            Image(systemName: "arrow.up.circle.fill").font(.system(size: 24))
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(empty ? theme.secondary.opacity(0.5) : theme.accent)
-                        .disabled(empty)
-                        .help("Send (Return)")
                     }
+                    let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty
+                    Button { send() } label: {
+                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 24))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(empty ? theme.secondary.opacity(0.5) : theme.accent)
+                    .disabled(empty)
+                    .help(session.busy ? "Queue message (Return)" : "Send (Return)")
                 }
             }
             .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 6)
@@ -362,6 +369,48 @@ struct ChatView: View {
         .frame(maxWidth: ChatLayout.width)
         .padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 14)
         .frame(maxWidth: .infinity)
+    }
+
+    /// Messages typed while a reply is running; they sit above the input and send in order.
+    private var queueView: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                if session.busy {
+                    Text("Queued · sends after this turn")
+                        .ui(12).foregroundStyle(.secondary)
+                } else {
+                    Text("\(session.queue.count) queued · paused")
+                        .ui(12).foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Button("Resume") { _ = session.resumeQueue() }
+                        .buttonStyle(.borderless)
+                    Button("Clear") { session.clearQueue() }
+                        .buttonStyle(.borderless)
+                }
+            }
+            ForEach(session.queue) { q in
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.up").font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text(q.text.isEmpty ? "Attachment" : q.text)
+                        .ui(13).lineLimit(1).truncationMode(.middle)
+                    if !q.attachments.isEmpty {
+                        Text("\(q.attachments.count) file\(q.attachments.count == 1 ? "" : "s")")
+                            .ui(11).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    Button { session.removeQueued(q.id) } label: {
+                        Image(systemName: "xmark").font(.system(size: 11, weight: .medium))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help("Remove from queue")
+                }
+                .help(q.text.isEmpty ? "Attachment" : q.text)
+            }
+        }
+        .padding(.horizontal, 9).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.35)))
     }
 
     private func pickFiles() {
@@ -402,7 +451,7 @@ struct ChatView: View {
         }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if text == "/clear" { draft = ""; store.newTask(in: project.id); return }
-        guard !text.isEmpty || !attachments.isEmpty, !session.busy, !session.loading else { return }
+        guard !text.isEmpty || !attachments.isEmpty, !session.loading else { return }
         let provider = store.activeProvider
         if provider.needsKey && !KeyStore.hasKey(provider.keychainService) {
             session.items.append(.note(text: "No API key for \(provider.name). Add it in Settings → Providers."))
