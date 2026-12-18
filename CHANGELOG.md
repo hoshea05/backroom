@@ -6,6 +6,9 @@ never rewritten.
 
 ## [Unreleased]
 ### Changed
+- Repository branch cleanup: `main` is now the repository guide (README, docs and LICENSE
+  only, no code), the old `dev` branch was deleted (its history stays in `mac/dev` and
+  `win/dev`), and `feature/windows` remains a frozen archive.
 - Branch lines split: Mac work continues on `mac/dev` (`mac/<name>` feature branches), Windows
   on `win/dev`; `main` stays the release baseline and the old `dev` / `feature/windows`
   branches are frozen read-only. The two lines are never merged; cross-line writes need the

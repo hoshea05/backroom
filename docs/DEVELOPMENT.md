@@ -4,6 +4,7 @@ Rules for anyone changing Backroom, people and coding agents alike (including ag
 running inside Backroom on this repo).
 
 ## Build and check
+On the macOS line (`mac/dev`):
 ```sh
 swift build                        # debug build
 ./scripts/build-app.sh             # release app in dist/
@@ -12,15 +13,18 @@ Headless self-tests live in `Sources/Backroom/SelfTest.swift` (run the debug bin
 `BACKROOM_SELFTEST_DIR=<empty dir>` plus the variables listed there). Run the ones that cover
 what you changed before committing.
 
+## Repository branches
+- **`main`** — the repository front page: `README.md`, `docs/` and `LICENSE` only. It holds
+  no code and is changed only for repository management the owner has approved.
+- **`mac/dev`** — the macOS line (`Sources/` etc.; Mac feature branches are `mac/<name>`).
+- **`win/dev`** — the Windows line (`windows/`; Windows feature branches are `win/<name>`).
+- **`feature/windows`** — frozen, read-only archive of the old Windows line: never commit
+  to, push to, rename or delete it. The old `dev` branch was deleted; its history is kept
+  in `mac/dev` and `win/dev`.
+
 ## Mac and Windows: two lines, never merged
 The macOS app (`Sources/` etc.) and the Windows app (`windows/`) are developed on two
-separate branch groups:
-- **`mac/dev`** — the macOS line (Mac feature branches are `mac/<name>`).
-- **`win/dev`** — the Windows line (Windows feature branches are `win/<name>`).
-- **`main`** — release baseline.
-
-The old `dev` and `feature/windows` branches are frozen, read-only archives: never commit
-to, push to, rename or delete them.
+separate branch groups.
 
 **Reading across lines is allowed.** Run `git fetch origin` and read the other line with
 `git show origin/win/dev:<path>` (Mac side: `git show origin/mac/dev:<path>`), to see how it
@@ -45,8 +49,8 @@ task) does not count as permission to touch a Windows branch, and the other way 
   independently on each line.
 - Push only to your own line's branch. Never force-push or delete a shared branch.
 
-Repository protection covers `mac/**` and `win/**` (plus the archived `dev` and
-`feature/windows`): force-push and deletion are blocked for everyone.
+Repository protection covers `mac/**`, `win/**` and the archived `feature/windows`:
+force-push and deletion are blocked for everyone.
 
 ## Commits: few and complete
 - **One commit per finished task**, not per step. A task is one owner request, or a group of
@@ -59,7 +63,7 @@ Repository protection covers `mac/**` and `win/**` (plus the archived `dev` and
   Commits are authored by the owner; no AI attribution lines.
 - Small tasks go straight to `mac/dev`. A milestone (many files, several days) gets one
   `mac/<name>` branch and one pull request into `mac/dev`; delete the branch after merging.
-- `mac/dev` → `main` only at a release point the owner approves.
+- Releases are made on `mac/dev`; `main` holds no code and never receives release merges.
 
 ## Versions and releases
 - Versions are `X.Y.Z`. **Releases are patch releases by default** (`0.2.0` → `0.2.1`).
