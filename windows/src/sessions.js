@@ -190,6 +190,7 @@ function excerpt(file, limit = 2500) {
 
 function createSessionIndex(paths) {
   const namesFile = path.join(paths.configDir, 'backroom-session-names.json');
+  const titleCache = new Map();
 
   function folderFor(projectPath) {
     return path.join(paths.configDir, 'projects', slug(projectPath));
@@ -266,7 +267,20 @@ function createSessionIndex(paths) {
       } catch {
         continue;
       }
-      const title = custom[id] !== undefined ? custom[id] : firstPrompt(file);
+      let title;
+      if (custom[id] !== undefined) {
+        title = custom[id];
+      } else {
+        // Reading every transcript's first prompt on each refresh made the sidebar stall on
+        // projects with many or large conversations; cache it until the file changes.
+        const cached = titleCache.get(file);
+        if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+          title = cached.title;
+        } else {
+          title = firstPrompt(file);
+          titleCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, title });
+        }
+      }
       if (!title) continue;
       out.push({ id, title, date: stat.mtimeMs, file, size: stat.size, cwd: null, fromClaude: false });
     }

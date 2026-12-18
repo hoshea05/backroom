@@ -71,6 +71,17 @@ const ui = {
   inspectorSelKey: null,
   saveDraftTimer: null,
   activeQuestionReqId: null,
+  composing: false,
+  itemCache: new Map(),
+  groupCache: new Map(),
+  lastChatHtml: '',
+  lastChatKey: null,
+  lastSidebarHtml: '',
+  lastInspectorHtml: '',
+  queueHtml: '',
+  attHtml: '',
+  slashHtml: '',
+  sessionRenderTimer: null,
 };
 
 let composerDraft = '';
@@ -251,8 +262,17 @@ function onSessionUpdate(payload) {
     renderModeMenu();
     ui.activeQuestionReqId = null;
   }
+  // Streaming sends many session updates per second. Rebuilding the whole chat for each one
+  // froze clicks (mode, effort, sidebar) on long conversations; coalesce them into a frame.
+  if (ui.sessionRenderTimer) return;
+  ui.sessionRenderTimer = setTimeout(() => {
+    ui.sessionRenderTimer = null;
+    applySessionView();
+  }, 50);
+}
+
+function applySessionView() {
   applyPreferences();
-  renderToolbar();
   renderChat();
   renderCards();
   renderInspector();
@@ -348,7 +368,12 @@ function renderSidebar() {
     }
     html += `</div>`;
   }
+  if (html === ui.lastSidebarHtml) {
+    scroll.scrollTop = top;
+    return;
+  }
   scroll.innerHTML = html;
+  ui.lastSidebarHtml = html;
   scroll.scrollTop = top;
 }
 
@@ -713,6 +738,28 @@ function isLongInput(text) {
 
 function renderItem(item) {
   if (!item) return '';
+  let sig = '';
+  if (item.type === 'user') {
+    sig = `u|${ui.expandedInputs.has(item.id) ? 1 : 0}|${item.text || ''}|${item.images ? item.images.length : 0}|${item.files ? item.files.join('\n') : ''}`;
+  } else if (item.type === 'assistant') {
+    sig = `a|${item.text || ''}`;
+  } else if (item.type === 'tool') {
+    sig = `t|${ui.expandedTools.has(item.id) ? 1 : 0}|${item.result == null ? '\u0000' : item.result}|${item.isError ? 1 : 0}|${item.name || ''}|${item.summary || ''}`;
+  } else if (item.type === 'thinking') {
+    sig = `k|${ui.openThinking.has(item.id) ? 1 : 0}|${item.seconds || 0}|${item.text || ''}`;
+  } else if (item.type === 'note') {
+    sig = `n|${item.text || ''}`;
+  }
+  const cached = ui.itemCache.get(item.id);
+  if (cached && cached.sig === sig) return cached.html;
+  const html = renderItemHtml(item);
+  ui.itemCache.set(item.id, { sig, html });
+  if (ui.itemCache.size > 4000) ui.itemCache.clear();
+  return html;
+}
+
+function renderItemHtml(item) {
+  if (!item) return '';
   if (item.type === 'user') {
     let html = `<div class="user-bubble">`;
     if (item.images && item.images.length) {
@@ -790,6 +837,19 @@ function renderStepRow(row) {
 
 function renderToolGroup(block, live) {
   const items = block.items;
+  const open = ui.openGroups.has(block.id);
+  const sig =
+    `${block.id}|${open ? 1 : 0}|${live ? 1 : 0}|${[...ui.openRows].join(',')}|` +
+    items.map((it) => `${it.id}\u0001${it.result == null ? '\u0000' : it.result}\u0001${it.isError ? 1 : 0}\u0001${it.name || ''}\u0001${it.summary || ''}`).join('\u0002');
+  const cached = ui.groupCache.get(block.id);
+  if (cached && cached.sig === sig) return cached.html;
+  const html = renderToolGroupHtml(block, items, live, open);
+  ui.groupCache.set(block.id, { sig, html });
+  if (ui.groupCache.size > 1500) ui.groupCache.clear();
+  return html;
+}
+
+function renderToolGroupHtml(block, items, live, open) {
   let rows = [];
   let headline = '';
   let current = null;
@@ -804,7 +864,6 @@ function renderToolGroup(block, live) {
   const added = rows.reduce((a, r) => a + (r.added || 0), 0);
   const removed = rows.reduce((a, r) => a + (r.removed || 0), 0);
   const failed = rows.some((r) => r.failed);
-  const open = ui.openGroups.has(block.id);
   let html = `<div class="tool-group">
     <button type="button" class="tool-headline" data-group="${esc(block.id)}">
       ${current ? spin(true) : ''}
@@ -832,6 +891,8 @@ function renderChat() {
   const isImported = sel && sel.kind === 'claude';
   if (!session || session.key !== S.selectionKey) {
     ui.keepScroll = false;
+    ui.lastChatKey = null;
+    ui.lastChatHtml = '';
     inner.innerHTML = `<div class="loading-row">${spin(false)}<span>Loading conversation…</span></div>`;
     $('composer-area').classList.toggle('hidden', isImported);
     return;
@@ -870,11 +931,18 @@ function renderChat() {
   // Replacing innerHTML collapses #chat-inner and makes the scroller clamp to the top, so
   // remember the position and put it back: follow the newest message only when the owner is
   // at the bottom, and keep the reading spot when a fold is opened or closed.
+  if (ui.lastChatKey === session.key && ui.lastChatHtml === html) {
+    updateJumpButton();
+    $('composer-area').classList.toggle('hidden', !!isImported);
+    return;
+  }
   const sc = $('chat-scroll');
   const keepTop = sc.scrollTop;
   const keepSpot = ui.keepScroll;
   ui.keepScroll = false;
   inner.innerHTML = html;
+  ui.lastChatKey = session.key;
+  ui.lastChatHtml = html;
   if (!keepSpot && (ui.scrollToBottomPending || ui.followBottom)) {
     sc.scrollTop = sc.scrollHeight;
     ui.scrollToBottomPending = false;
@@ -1322,7 +1390,10 @@ function renderSlashMenu() {
   const list = slashSuggestionsNow();
   if (!list.length) {
     menu.classList.add('hidden');
-    menu.innerHTML = '';
+    if (ui.slashHtml !== '') {
+      menu.innerHTML = '';
+      ui.slashHtml = '';
+    }
     return;
   }
   const desc = {
@@ -1336,12 +1407,16 @@ function renderSlashMenu() {
     roundtable: 'Expert panel discussion',
     pm: 'Project manager check',
   };
-  menu.innerHTML = list
+  const html = list
     .map(
       (cmd, i) =>
         `<button type="button" class="slash-row ${i === 0 ? 'active' : ''}" data-slash="${esc(cmd)}"><span class="slash-cmd mono">/${esc(cmd)}</span><span class="slash-desc">${esc(desc[cmd] || '')}</span></button>`
     )
     .join('');
+  if (ui.slashHtml !== html) {
+    menu.innerHTML = html;
+    ui.slashHtml = html;
+  }
   menu.classList.remove('hidden');
 }
 
@@ -1350,11 +1425,13 @@ function renderAttachments() {
   if (!box) return;
   if (!composerAttachments.length) {
     box.classList.add('hidden');
-    box.innerHTML = '';
+    if (ui.attHtml !== '') {
+      box.innerHTML = '';
+      ui.attHtml = '';
+    }
     return;
   }
-  box.classList.remove('hidden');
-  box.innerHTML = composerAttachments
+  const html = composerAttachments
     .map((a, i) => {
       const inner = a.isImage
         ? `<img class="att-thumb" src="${userImageUrl(a)}" alt="" />`
@@ -1362,6 +1439,11 @@ function renderAttachments() {
       return `<div class="att-item" title="${esc(a.name)}">${inner}<button type="button" class="att-remove" data-att-remove="${i}" title="Remove">${icon('xCircle', 16)}</button></div>`;
     })
     .join('');
+  if (ui.attHtml !== html) {
+    box.innerHTML = html;
+    ui.attHtml = html;
+  }
+  box.classList.remove('hidden');
 }
 
 function renderQueue() {
@@ -1370,7 +1452,10 @@ function renderQueue() {
   const q = (session && session.queue) || [];
   if (!q.length) {
     box.classList.add('hidden');
-    box.innerHTML = '';
+    if (ui.queueHtml !== '') {
+      box.innerHTML = '';
+      ui.queueHtml = '';
+    }
     return;
   }
   box.classList.remove('hidden');
@@ -1391,17 +1476,28 @@ function renderQueue() {
       <button type="button" class="queue-x" data-queue="remove" data-queue-remove="${esc(it.id)}" title="Remove from queue">${icon('x', 12)}</button>
     </div>`;
   }
-  box.innerHTML = html;
+  if (ui.queueHtml !== html) {
+    box.innerHTML = html;
+    ui.queueHtml = html;
+  }
 }
 
 function renderComposerState() {
   if (!S) return;
+  const ta = $('composer');
   const placeholder = $('placeholder');
-  if (placeholder) placeholder.style.display = composerDraft === '' ? 'block' : 'none';
+  if (placeholder) {
+    const show = !ui.composing && composerDraft === '' && (!ta || ta.value === '');
+    const d = show ? 'block' : 'none';
+    if (placeholder.style.display !== d) placeholder.style.display = d;
+  }
   const busy = !!(session && session.busy);
   const sendBtn = $('send-btn');
   if (sendBtn) {
-    sendBtn.innerHTML = icon('arrowUp', 22);
+    if (sendBtn.dataset.icon !== 'arrowUp') {
+      sendBtn.innerHTML = icon('arrowUp', 22);
+      sendBtn.dataset.icon = 'arrowUp';
+    }
     sendBtn.title = busy ? 'Queue message (Return)' : 'Send (Return)';
     sendBtn.classList.remove('busy');
     const empty = composerDraft.trim() === '' && composerAttachments.length === 0;
@@ -1410,19 +1506,25 @@ function renderComposerState() {
   }
   const stopBtn = $('stop-btn');
   if (stopBtn) {
-    stopBtn.innerHTML = icon('stop', 24);
+    if (stopBtn.dataset.icon !== 'stop') {
+      stopBtn.innerHTML = icon('stop', 24);
+      stopBtn.dataset.icon = 'stop';
+    }
     stopBtn.classList.toggle('hidden', !busy);
     stopBtn.disabled = !busy;
   }
   const chip = $('mode-chip');
   if (chip) {
     const m = modeInfo(currentMode());
-    chip.textContent = m.label;
+    if (chip.textContent !== m.label) chip.textContent = m.label;
     chip.title = `Permission mode: ${m.help}`;
     chip.className = m.raw === 'bypassPermissions' ? 'bypass' : '';
   }
   const attachBtn = $('attach-btn');
-  if (attachBtn) attachBtn.innerHTML = icon('paperclip', 16);
+  if (attachBtn && attachBtn.dataset.icon !== 'paperclip') {
+    attachBtn.innerHTML = icon('paperclip', 16);
+    attachBtn.dataset.icon = 'paperclip';
+  }
   renderQueue();
   renderAttachments();
   renderSlashMenu();
@@ -1468,6 +1570,20 @@ function wireComposer() {
   }
 
   ta.addEventListener('input', handleInput);
+  // Chinese/Japanese IME composition: the placeholder must stay hidden while composed text is
+  // on screen, even before the input event carries a committed value.
+  ta.addEventListener('compositionstart', () => {
+    ui.composing = true;
+    renderComposerState();
+  });
+  ta.addEventListener('compositionupdate', () => {
+    ui.composing = true;
+    renderComposerState();
+  });
+  ta.addEventListener('compositionend', () => {
+    ui.composing = false;
+    handleInput();
+  });
 
   ta.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) return;
@@ -1844,8 +1960,10 @@ function renderInspector() {
     }
     html += inspSection('Outputs', out);
   }
+  if (ui.inspectorSelKey === S.selectionKey && ui.lastInspectorHtml === html) return;
   const keepTop = ui.inspectorSelKey === S.selectionKey ? ins.scrollTop : 0;
   ui.inspectorSelKey = S.selectionKey;
+  ui.lastInspectorHtml = html;
   ins.innerHTML = html;
   ins.scrollTop = keepTop;
 }

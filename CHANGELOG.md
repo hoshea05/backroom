@@ -22,6 +22,14 @@ never rewritten.
 ### Changed
 - Permission modes are now just **Auto**, **Plan** and **Bypass permissions**; Manual and
   Accept edits are removed. A saved old mode opens as Auto.
+### Fixed
+- The Effort buttons and the permission-mode chip respond reliably while a reply streams:
+  the toolbar is no longer rebuilt on every streamed chunk, the chat redraws at most about
+  20 times a second, unchanged messages, tool groups, sidebar rows and info-panel sections
+  are reused, and the sidebar caches each transcript's title until the file changes. This
+  also fixes the sidebar feeling stuck or not folding when clicked.
+- While typing with an IME (e.g. pinyin), the "Message…" placeholder stays hidden until the
+  composition is committed or cancelled.
 ### Removed
 - Check-in pause (Settings → **Pause to check in after**) is removed: long turns no longer
   stop after a number of steps, and the "Paused after N steps" card is gone.
