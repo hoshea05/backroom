@@ -187,7 +187,9 @@ class AppStore extends EventEmitter {
       titling: [...this.titling],
       balances: this.balances,
       balanceLoading: this.balanceLoading,
-      pace: this.usageLog.dailyPace(),
+      pace: this.usageLog.combinedPace(),
+      // Raw local map only: peers merge maps per machine, merged totals would double count.
+      usage: this.usageLog.days(),
     };
   }
 

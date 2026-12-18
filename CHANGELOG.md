@@ -15,7 +15,14 @@ never rewritten.
   (Tailscale)** lets other machines connect here (off by default; listens only on the
   Tailscale address, no other network can reach it); that toggle always belongs to this PC,
   even while another terminal is selected. Model providers stay in Settings → Providers and
-  are shown in the info panel.
+  are shown in the info panel. The protocol matches the Mac line (`/ping`, `/events`, `/rpc`
+  on port 47810), so Windows and Mac Backrooms can control each other.
+- **Shared usage (Tailscale):** the balance **Est. runs out in** (ETA) in the info panel now
+  combines the daily spend of the connected machines (Windows and Mac) instead of each
+  machine counting only its own spend. A machine offers its raw daily spend map in `/ping`
+  and state pushes while Remote access is on, and sends it over `shareUsage` while it
+  controls another terminal; each machine keeps the last seen map for a machine that is
+  currently off and computes the pace locally; the balance still comes from the provider.
 
 ## [0.2.3] - 2026-12-18
 ### Added

@@ -3,7 +3,7 @@
 // control this machine's store. Plain HTTP + Server-Sent Events, bound to the Tailscale
 // address only (no other interface can reach it).
 //
-//   GET  /ping    -> { app, version, name, os, running }
+//   GET  /ping    -> { app, version, name, os, running, usage }
 //   GET  /events  -> SSE: first `state` and `session`, then live updates
 //   POST /rpc     -> { name, payload } -> { ok, result } | { ok: false, error }
 
@@ -64,6 +64,8 @@ function createHost({ store, dispatch, bindAddress, port, info = {}, heartbeatMs
   const hostName = info.name || os.hostname();
   const hostOs = info.os || process.platform;
   const running = typeof info.running === 'function' ? info.running : () => 0;
+  // This machine's own daily spend history (raw, { 'yyyy-MM-dd': CNY }), for the shared pace.
+  const usage = typeof info.usage === 'function' ? info.usage : () => ({});
   const uploads = uploadDir || path.join(os.tmpdir(), 'backroom-uploads');
 
   function broadcast(event, data) {
@@ -89,7 +91,7 @@ function createHost({ store, dispatch, bindAddress, port, info = {}, heartbeatMs
       const url = new URL(req.url || '/', 'http://localhost');
       if (req.method === 'GET' && url.pathname === '/ping') {
         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-        res.end(JSON.stringify({ app: 'backroom', version, name: hostName, os: hostOs, running: running() }));
+        res.end(JSON.stringify({ app: 'backroom', version, name: hostName, os: hostOs, running: running(), usage: usage() }));
         return;
       }
       if (req.method === 'GET' && url.pathname === '/events') {

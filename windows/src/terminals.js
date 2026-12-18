@@ -44,6 +44,7 @@ const REMOTE_ALLOWED = new Set([
   'setPref',
   'setDraft',
   'refreshBalance',
+  'shareUsage',
   'saveProvider',
   'addProvider',
   'removeProvider',
@@ -129,8 +130,15 @@ class TerminalManager extends EventEmitter {
 
   decorate(state) {
     const remote = this.isRemote && this.client ? { id: this.client.id, name: this.client.name, status: this.client.status } : null;
+    const out = { ...(state || {}) };
+    // The host's raw daily spend joins the shared pace (keyed by its terminal id). An older
+    // host without a raw `usage` map keeps its own `pace` value.
+    if (remote && this.store && this.store.usageLog && state && state.usage && typeof state.usage === 'object') {
+      this.store.usageLog.mergePeer(this.client.id, state.usage);
+      out.pace = this.store.usageLog.combinedPace();
+    }
     return {
-      ...(state || {}),
+      ...out,
       terminals: {
         active: this.active,
         list: this.list && this.list.length ? this.list : [this.localEntry()],
@@ -161,9 +169,14 @@ class TerminalManager extends EventEmitter {
     this.selfIp = res && res.self ? res.self.ip : '';
     const seenSelf = this.selfIp;
     const peers = ((res && res.peers) || []).filter((p) => p && p.online && p.ip && p.ip !== seenSelf);
+    let usageChanged = false;
     const probed = await Promise.all(
       peers.map(async (d) => {
         const ping = await this.probe(d.ip);
+        // Peers' raw daily spend joins the shared pace; last seen map is kept when a peer is off.
+        if (ping && ping.usage && this.store && this.store.usageLog) {
+          if (this.store.usageLog.mergePeer(d.ip, ping.usage)) usageChanged = true;
+        }
         return {
           id: d.ip,
           name: d.name || d.ip,
@@ -178,7 +191,23 @@ class TerminalManager extends EventEmitter {
     );
     this.list = [this.localEntry(), ...probed];
     this.listAt = Date.now();
+    if (usageChanged) {
+      if (this.active === 'local') this.store.emitState();
+      else this.reemit();
+    }
     return this.list;
+  }
+
+  // While controlling another terminal, send this PC's raw daily spend to its host so both
+  // machines' pace/ETA include both machines even when this PC's host is off.
+  async pushUsage() {
+    if (!this.client || this.active === 'local' || !this.store || !this.store.usageLog) return;
+    // Keyed by the Tailscale IPv4 the host also sees in /ping; without one, skip rather than
+    // inventing a second key that would double count this machine's spend.
+    if (!this.selfIp) return;
+    try {
+      await this.client.rpc('shareUsage', { id: this.selfIp, days: this.store.usageLog.days() }, 5000);
+    } catch {}
   }
 
   async listTerminals({ fresh = true } = {}) {
@@ -225,6 +254,7 @@ class TerminalManager extends EventEmitter {
         return;
       }
       if (JSON.stringify(this.list) !== before) this.reemit();
+      await this.pushUsage();
     }, this.pollMs);
     if (this.pollTimer.unref) this.pollTimer.unref();
   }
@@ -322,6 +352,7 @@ class TerminalManager extends EventEmitter {
     if (prev) prev.stop();
     this.emit('state', this.decorate(client.lastState));
     this.emit('session', client.lastSession || { key: null, state: null });
+    await this.pushUsage();
     return { switched: true, active: this.active };
   }
 
