@@ -190,6 +190,7 @@ function excerpt(file, limit = 2500) {
 
 function createSessionIndex(paths) {
   const namesFile = path.join(paths.configDir, 'backroom-session-names.json');
+  const effortsFile = path.join(paths.configDir, 'backroom-session-efforts.json');
   const titleCache = new Map();
 
   function folderFor(projectPath) {
@@ -212,6 +213,29 @@ function createSessionIndex(paths) {
     try {
       fs.mkdirSync(path.dirname(namesFile), { recursive: true });
       fs.writeFileSync(namesFile, JSON.stringify(d));
+    } catch {
+      // ignore
+    }
+  }
+
+  function efforts() {
+    try {
+      const d = JSON.parse(fs.readFileSync(effortsFile, 'utf8'));
+      return d && typeof d === 'object' && !Array.isArray(d) ? d : {};
+    } catch {
+      return {};
+    }
+  }
+
+  // Remembers the Effort level chosen in one conversation (shared file name with the Mac line).
+  function setEffort(id, raw) {
+    if (!id) return;
+    const d = { ...efforts() };
+    if (d[id] === raw) return;
+    d[id] = String(raw);
+    try {
+      fs.mkdirSync(path.dirname(effortsFile), { recursive: true });
+      fs.writeFileSync(effortsFile, JSON.stringify(d));
     } catch {
       // ignore
     }
@@ -297,7 +321,7 @@ function createSessionIndex(paths) {
     rename(s.id, '');
   }
 
-  return { namesFile, folderFor, names, rename, firstPrompt, history, tail, excerpt, list, trash };
+  return { namesFile, effortsFile, folderFor, names, rename, efforts, setEffort, firstPrompt, history, tail, excerpt, list, trash };
 }
 
 const tailFn = tail;

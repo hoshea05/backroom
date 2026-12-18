@@ -119,6 +119,7 @@ class ClaudeSession extends EventEmitter {
     this.activeSeconds = 0;
     this.compacting = false;
     this.mode = 'backroom-auto';
+    this.effort = 'standard';
 
     this.turnStart = null;
     this.stepIDs = new Set();
@@ -136,6 +137,8 @@ class ClaudeSession extends EventEmitter {
     this.decoder = new StringDecoder('utf8');
     this.promptFile = null;
     this.lastUsage = {};
+    this.streamMid = null;
+    this.streamBlocks = new Map();
     this.draft = '';
     this.draftAttachments = [];
     this.replaying = false;
@@ -229,7 +232,7 @@ class ClaudeSession extends EventEmitter {
     const mode = models.getPermissionMode(this.mode);
     const args = [
       '-p', '--input-format', 'stream-json', '--output-format', 'stream-json',
-      '--verbose', '--permission-prompt-tool', 'stdio',
+      '--verbose', '--include-partial-messages', '--permission-prompt-tool', 'stdio',
       '--permission-mode', mode.cliMode, '--allow-dangerously-skip-permissions',
       '--settings', providers.settingsJSON(provider),
     ];
@@ -483,6 +486,18 @@ class ClaudeSession extends EventEmitter {
     return true;
   }
 
+  // Change this conversation's Effort level (saved per session; the store sets the default
+  // for new conversations).
+  setEffort(raw) {
+    if (!models.EFFORT_ORDER.includes(raw)) return;
+    if (this.effort === raw) return;
+    this.effort = raw;
+    if (this.sessionID && this.sessionIndex && typeof this.sessionIndex.setEffort === 'function') {
+      this.sessionIndex.setEffort(this.sessionID, raw);
+    }
+    this.emitChange();
+  }
+
   setMode(rawMode) {
     this.mode = models.getPermissionMode(rawMode).raw;
     if (this.running) {
@@ -626,11 +641,107 @@ class ClaudeSession extends EventEmitter {
     if (any) this.emitChange();
   }
 
+  // Partial streaming (--include-partial-messages): deltas grow the same thinking/assistant
+  // items; the final assistant event replaces each block's text (no duplication).
+  handleStreamEvent(o) {
+    if (typeof o.parent_tool_use_id === 'string') return; // subagent output stays hidden
+    const ev = o.event;
+    if (!ev || typeof ev !== 'object') return;
+    if (ev.type === 'message_start') {
+      const msg = ev.message && typeof ev.message === 'object' ? ev.message : {};
+      this.streamMid = typeof msg.id === 'string' && msg.id ? msg.id : uuid();
+      this.streamBlocks = new Map();
+    } else if (ev.type === 'content_block_start') {
+      const idx = ev.index;
+      const mid = this.streamMid;
+      const cb = ev.content_block;
+      if (!mid || typeof idx !== 'number' || !cb || typeof cb !== 'object') return;
+      if (cb.type === 'text') {
+        const existing = this.items.find((it) => it && it.id === mid && it.type === 'assistant');
+        const base = existing ? existing.text || '' : '';
+        if (!existing) this.items.push({ type: 'assistant', id: mid, text: '' });
+        this.streamBlocks.set(idx, { mid, kind: 'text', base, text: '', startedAt: Date.now(), finalized: false });
+      } else if (cb.type === 'thinking') {
+        const existing = this.items.find((it) => it && it.id === mid && it.type === 'thinking');
+        const base = existing ? (existing.text ? existing.text + '\n\n' : '') : '';
+        if (!existing) this.items.push({ type: 'thinking', id: mid, text: '', seconds: 0 });
+        this.streamBlocks.set(idx, { mid, kind: 'thinking', base, text: '', startedAt: Date.now(), finalized: false });
+      }
+    } else if (ev.type === 'content_block_delta') {
+      const b = this.streamBlocks.get(ev.index);
+      if (!b || b.finalized) return;
+      const d = ev.delta || {};
+      if (b.kind === 'text' && d.type === 'text_delta' && typeof d.text === 'string') {
+        b.text += d.text;
+        this.flushStreamBlocks();
+      } else if (b.kind === 'thinking' && d.type === 'thinking_delta' && typeof d.thinking === 'string') {
+        b.text += d.thinking;
+        this.flushStreamBlocks();
+      }
+    } else if (ev.type === 'message_stop') {
+      this.flushStreamBlocks();
+      const ab =
+        ev.abandoned_blocks && typeof ev.abandoned_blocks === 'object'
+          ? ev.abandoned_blocks
+          : o.abandoned_blocks && typeof o.abandoned_blocks === 'object'
+          ? o.abandoned_blocks
+          : null;
+      const fromIdx = ab && typeof ab.from_block_index === 'number' ? ab.from_block_index : Infinity;
+      this.removeProvisionalBlocks(fromIdx);
+      this.streamMid = null;
+      this.streamBlocks.clear();
+    }
+  }
+
+  // A block that never got its final `assistant` event (empty block, or a stream the CLI
+  // abandoned before retrying) must not leave an empty/stale bubble behind.
+  removeProvisionalBlocks(abandonedFrom) {
+    const keys = [...this.streamBlocks.keys()].sort((a, b) => b - a);
+    for (const idx of keys) {
+      const b = this.streamBlocks.get(idx);
+      if (!b) continue;
+      if (b.finalized && idx < abandonedFrom) continue;
+      const type = b.kind === 'text' ? 'assistant' : 'thinking';
+      const i = this.items.findIndex((it) => it && it.id === b.mid && it.type === type);
+      if (i < 0) continue;
+      let base = b.base;
+      if (b.kind === 'thinking' && base.endsWith('\n\n')) base = base.slice(0, -2);
+      if (!base) this.items.splice(i, 1);
+      else this.items[i] = { ...this.items[i], text: base };
+    }
+  }
+
+  flushStreamBlocks() {
+    for (const b of this.streamBlocks.values()) {
+      if (b.finalized || !b.text) continue;
+      const type = b.kind === 'text' ? 'assistant' : 'thinking';
+      const idx = this.items.findIndex((it) => it && it.id === b.mid && it.type === type);
+      if (idx < 0) continue;
+      this.items[idx] = { ...this.items[idx], text: b.base + b.text };
+    }
+  }
+
+  takeStreamBlock(mid, kind) {
+    const keys = [...this.streamBlocks.keys()].sort((a, b) => a - b);
+    for (const k of keys) {
+      const b = this.streamBlocks.get(k);
+      if (b && !b.finalized && b.kind === kind && b.mid === mid) {
+        b.finalized = true;
+        return b;
+      }
+    }
+    return null;
+  }
+
   handle(o) {
     const now = Date.now();
     const prevLast = this.lastEvent;
     this.lastEvent = now;
     try {
+      if (o.type === 'stream_event') {
+        this.handleStreamEvent(o);
+        return;
+      }
       switch (o.type) {
         case 'system': {
           if (o.subtype === 'init' && typeof o.session_id === 'string') {
@@ -673,23 +784,44 @@ class ClaudeSession extends EventEmitter {
             if (block.type === 'thinking') {
               const t = String(block.thinking || '').trim();
               if (!t || isSub) continue;
-              const secs = Math.max(1, (now - prevLast) / 1000);
-              const idx = this.items.findIndex((it) => it && it.id === mid && it.type === 'thinking');
-              if (idx >= 0) {
-                const old = this.items[idx];
-                this.items[idx] = { ...old, text: old.text + '\n\n' + t, seconds: old.seconds + secs };
+              const sb = this.takeStreamBlock(mid, 'thinking');
+              if (sb) {
+                sb.text = t;
+                const secs = Math.max(1, (now - sb.startedAt) / 1000);
+                const idx = this.items.findIndex((it) => it && it.id === mid && it.type === 'thinking');
+                if (idx >= 0) {
+                  const old = this.items[idx];
+                  this.items[idx] = { ...old, text: sb.base + t, seconds: old.seconds + (this.replaying ? 0 : secs) };
+                } else {
+                  this.items.push({ type: 'thinking', id: mid, text: sb.base + t, seconds: this.replaying ? 0 : secs });
+                }
               } else {
-                this.items.push({ type: 'thinking', id: mid, text: t, seconds: this.replaying ? 0 : secs });
+                const secs = Math.max(1, (now - prevLast) / 1000);
+                const idx = this.items.findIndex((it) => it && it.id === mid && it.type === 'thinking');
+                if (idx >= 0) {
+                  const old = this.items[idx];
+                  this.items[idx] = { ...old, text: old.text + '\n\n' + t, seconds: old.seconds + secs };
+                } else {
+                  this.items.push({ type: 'thinking', id: mid, text: t, seconds: this.replaying ? 0 : secs });
+                }
               }
             } else if (block.type === 'text') {
               const t = String(block.text || '');
               if (!t || isSub) continue;
-              const idx = this.items.findIndex((it) => it && it.id === mid && it.type === 'assistant');
-              if (idx >= 0) {
-                const old = this.items[idx];
-                this.items[idx] = { ...old, text: old.text + t };
+              const sb = this.takeStreamBlock(mid, 'text');
+              if (sb) {
+                sb.text = t;
+                const idx = this.items.findIndex((it) => it && it.id === mid && it.type === 'assistant');
+                if (idx >= 0) this.items[idx] = { ...this.items[idx], text: sb.base + t };
+                else this.items.push({ type: 'assistant', id: mid, text: sb.base + t });
               } else {
-                this.items.push({ type: 'assistant', id: mid, text: t });
+                const idx = this.items.findIndex((it) => it && it.id === mid && it.type === 'assistant');
+                if (idx >= 0) {
+                  const old = this.items[idx];
+                  this.items[idx] = { ...old, text: old.text + t };
+                } else {
+                  this.items.push({ type: 'assistant', id: mid, text: t });
+                }
               }
             } else if (block.type === 'tool_use') {
               const tid = typeof block.id === 'string' && block.id ? block.id : uuid();
@@ -813,6 +945,8 @@ class ClaudeSession extends EventEmitter {
         }
         case 'result': {
           this.busy = false;
+          this.streamMid = null;
+          this.streamBlocks.clear();
           const wasInterrupted = this.interrupted;
           this.interrupted = false;
           const wasCompacting = this.compacting || this.compactTurn;
@@ -1017,6 +1151,7 @@ class ClaudeSession extends EventEmitter {
       activeSeconds: this.activeSeconds,
       compacting: this.compacting,
       mode: this.mode,
+      effort: this.effort,
       stepsPerTurn: this.stepsPerTurn,
       draft: this.draft,
       queue: this.queue.map((q) => ({

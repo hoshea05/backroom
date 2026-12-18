@@ -320,10 +320,23 @@ function onSessionUpdate(payload) {
 
 function applySessionView() {
   applyPreferences();
+  syncToolbarEffort();
   renderChat();
   renderCards();
   renderInspector();
   renderComposerState();
+}
+
+// Keep the toolbar Effort buttons in sync with the active conversation (per-session Effort).
+function syncToolbarEffort() {
+  if (!S || !session) return;
+  const effort = session.effort || S.prefs.effort;
+  const seg = document.querySelector('#toolbar .segmented');
+  if (!seg) return;
+  seg.title = EFFORT_HELP[effort] || '';
+  seg.querySelectorAll('[data-effort]').forEach((btn) => {
+    btn.classList.toggle('active', btn.getAttribute('data-effort') === effort);
+  });
 }
 
 function applyPreferences() {
@@ -708,7 +721,7 @@ function renderToolbar() {
   const tb = $('toolbar');
   const p = activeProvider();
   const project = activeProject();
-  const effort = S.prefs.effort;
+  const effort = (session && session.effort) || S.prefs.effort;
   tb.innerHTML = `
     <div class="tb-title">
       <div class="tb-project">${esc(project ? project.name : '')}</div>
@@ -933,7 +946,13 @@ function renderToolGroup(block, live) {
   const open = ui.openGroups.has(block.id);
   const sig =
     `${block.id}|${open ? 1 : 0}|${live ? 1 : 0}|${[...ui.openRows].join(',')}|` +
-    items.map((it) => `${it.id}\u0001${it.result == null ? '\u0000' : it.result}\u0001${it.isError ? 1 : 0}\u0001${it.name || ''}\u0001${it.summary || ''}`).join('\u0002');
+    items
+      .map(
+        (it) =>
+          `${it.id}\u0001${it.result == null ? '\u0000' : it.result}\u0001${it.isError ? 1 : 0}\u0001${it.name || ''}\u0001${it.summary || ''}` +
+          (it.type === 'thinking' ? `\u0001${it.seconds || 0}\u0001${it.text || ''}` : '')
+      )
+      .join('\u0002');
   const cached = ui.groupCache.get(block.id);
   if (cached && cached.sig === sig) return cached.html;
   const html = renderToolGroupHtml(block, items, live, open);
@@ -2414,7 +2433,7 @@ function wireModals() {
     const m = ui.modal;
     if (!m || m.type !== 'settings') return;
     const t = e.target;
-    if (t.id === 'set-effort') action('setEffort', t.value).catch(apiError);
+    if (t.id === 'set-effort') action('setDefaultEffort', t.value).catch(apiError);
     else if (t.id === 'set-zoom') action('setPref', { key: 'textZoom', value: parseFloat(t.value) }).catch(apiError);
   });
 
@@ -2422,7 +2441,7 @@ function wireModals() {
     const m = ui.modal;
     if (!m || m.type !== 'settings') return;
     const t = e.target;
-    if (t.id === 'set-effort') action('setEffort', t.value).catch(apiError);
+    if (t.id === 'set-effort') action('setDefaultEffort', t.value).catch(apiError);
     else if (t.id === 'set-zoom') action('setPref', { key: 'textZoom', value: parseFloat(t.value) }).catch(apiError);
     else if (t.id === 'set-bypass') action('setPref', { key: 'allowBypass', value: !!t.checked }).catch(apiError);
     else if (t.id === 'set-allow-remote') action('setLocalHost', { enabled: !!t.checked }).catch(apiError);
@@ -2614,7 +2633,7 @@ function renderSettingsModal() {
     const zoomOpts = TEXT_ZOOM_STEPS.map((z) => `<option value="${z}" ${Math.abs(z - (Number(S.prefs.textZoom) || 1)) < 0.001 ? 'selected' : ''}>${Math.round(z * 100)}%</option>`).join('');
     body = `<div class="settings-general">
       <div class="form-row"><span class="form-label">Effort</span><select id="set-effort">${effortOpts}</select></div>
-      <div class="caption">${esc(EFFORT_HELP[S.prefs.effort])}</div>
+      <div class="caption">${esc(EFFORT_HELP[S.prefs.effort])} Default for new conversations; each conversation remembers its own.</div>
       <div class="form-row"><span class="form-label">Text size</span><select id="set-zoom" title="Same as View → Zoom In (Ctrl+=), Zoom Out (Ctrl+-) and Actual Size (Ctrl+0)">${zoomOpts}</select></div>
       <label class="check-row"><input type="checkbox" id="set-bypass" ${S.prefs.allowBypass ? 'checked' : ''} /><span>Allow bypass permissions</span></label>
       <div class="caption">Adds “Bypass permissions” to the mode menu: everything runs without asking. Blocked folders and deny rules still apply.</div>

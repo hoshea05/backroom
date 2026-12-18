@@ -40,6 +40,7 @@ const REMOTE_ALLOWED = new Set([
   'skipQuestion',
   'setMode',
   'setEffort',
+  'setDefaultEffort',
   'setProvider',
   'setPref',
   'setDraft',

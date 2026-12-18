@@ -238,6 +238,7 @@ test('images and file attachments are sent by path / inline', async (t) => {
     assert.ok(recorded.text.includes('Attached files'));
     assert.ok(recorded.text.includes('notes.txt'));
     assert.ok(recorded.args.includes('--input-format'));
+    assert.ok(recorded.args.includes('--include-partial-messages'));
     assert.equal(fs.realpathSync(recorded.cwd), fs.realpathSync(ctx.projectDir));
     const settingsIdx = recorded.args.indexOf('--settings');
     const settings = JSON.parse(recorded.args[settingsIdx + 1]);
@@ -441,4 +442,65 @@ test('permission modes: only Auto, Plan and Bypass', () => {
   assert.deepEqual(models.PERMISSION_ORDER, ['auto', 'plan', 'bypass']);
   assert.equal(models.getPermissionMode('default').raw, 'backroom-auto');
   assert.equal(models.getPermissionMode('acceptEdits').raw, 'backroom-auto');
+});
+
+test('streaming: partial deltas grow text; final assistant blocks replace without duplicating', () => {
+  const ctx = setup(null);
+  const s = makeSession(ctx);
+  const feed = (o) => s.consume(JSON.stringify(o) + '\n');
+  const ev = (event) => ({ type: 'stream_event', event });
+  const text = () => (s.items.find((i) => i.type === 'assistant') || {}).text;
+  const think = () => (s.items.find((i) => i.type === 'thinking') || {}).text;
+
+  feed(ev({ type: 'message_start', message: { id: 'msg_s1' } }));
+  feed(ev({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }));
+  feed(ev({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Think ' } }));
+  feed({ type: 'system', subtype: 'noise' });
+  assert.equal(think(), 'Think ');
+  feed(ev({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'hard.' } }));
+  assert.equal(think(), 'Think hard.');
+  feed({ type: 'assistant', message: { id: 'msg_s1', content: [{ type: 'thinking', thinking: 'Think hard.' }] } });
+  assert.equal(think(), 'Think hard.'); // final replaced, not appended twice
+  feed(ev({ type: 'content_block_stop', index: 0 }));
+  feed(ev({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }));
+  feed(ev({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Hello' } }));
+  assert.equal(text(), 'Hello');
+  feed(ev({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: ', ' } }));
+  feed(ev({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'world' } }));
+  assert.equal(text(), 'Hello, world');
+  feed({ type: 'assistant', message: { id: 'msg_s1', content: [{ type: 'text', text: 'Hello, world' }] } });
+  feed(ev({ type: 'content_block_stop', index: 1 }));
+  feed(ev({ type: 'message_stop' }));
+  assert.equal(text(), 'Hello, world');
+  assert.equal(s.items.filter((i) => i.type === 'assistant').length, 1);
+  assert.equal(s.items.filter((i) => i.type === 'thinking').length, 1);
+  // Subagent partials stay hidden.
+  s.consume(JSON.stringify({ type: 'stream_event', parent_tool_use_id: 'tu1', event: { type: 'message_start', message: { id: 'sub1' } } }) + '\n');
+  s.consume(JSON.stringify(ev({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })) + '\n');
+  s.consume(JSON.stringify(ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'secret' } })) + '\n');
+  assert.ok(!s.items.some((i) => i.text === 'secret' || i.id === 'sub1'));
+
+  // Abandoned stream (no final assistant event) and empty blocks leave no stale bubble.
+  feed(ev({ type: 'message_start', message: { id: 'msg_abandoned' } }));
+  feed(ev({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }));
+  feed(ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'partial' } }));
+  feed(ev({ type: 'message_stop', abandoned_blocks: { api_message_id: 'msg_abandoned', from_block_index: 0 } }));
+  assert.ok(!s.items.some((i) => i.id === 'msg_abandoned' || i.text === 'partial'));
+  feed(ev({ type: 'message_start', message: { id: 'msg_empty' } }));
+  feed(ev({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }));
+  feed(ev({ type: 'message_stop' }));
+  assert.ok(!s.items.some((i) => i.id === 'msg_empty'));
+});
+
+test('effort: saved per session in the efforts file and serialized in the snapshot', () => {
+  const ctx = setup(null);
+  const s = makeSession(ctx);
+  s.sessionID = 'sess-effort-1';
+  assert.equal(s.serialize().effort, 'standard');
+  s.setEffort('thorough');
+  assert.equal(s.effort, 'thorough');
+  assert.equal(s.serialize().effort, 'thorough');
+  assert.equal(ctx.sessionIndex.efforts()['sess-effort-1'], 'thorough');
+  s.setEffort('bogus');
+  assert.equal(s.effort, 'thorough');
 });
