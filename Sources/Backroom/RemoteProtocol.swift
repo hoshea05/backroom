@@ -429,8 +429,13 @@ extension ClaudeSession {
                 let id = JSONHelp.str(d["id"]).flatMap(UUID.init(uuidString:)) ?? UUID()
                 var pics: [Data] = []
                 for img in (d["images"] as? [Any]) ?? [] {
-                    if let idict = JSONHelp.dict(img), let b64 = JSONHelp.str(idict["data"]), let data = Data(base64Encoded: b64) {
+                    // Incremental snapshots strip image bytes; keep an empty placeholder so
+                    // AppStore knows to fetch it from `/image`.
+                    guard let idict = JSONHelp.dict(img) else { continue }
+                    if let b64 = JSONHelp.str(idict["data"]), let data = Data(base64Encoded: b64), !data.isEmpty {
                         pics.append(data)
+                    } else {
+                        pics.append(Data())
                     }
                 }
                 let files = ((d["files"] as? [Any]) ?? []).compactMap { $0 as? String }

@@ -317,6 +317,23 @@ final class RemoteClient {
         throw ClientError.host((json["error"] as? String) ?? "\(self.name) rejected \(name)")
     }
 
+    /// Fetch one user-image's bytes from the host (`/image`), used when a patch-capable host
+    /// strips image data out of session snapshots.
+    func fetchImage(key: String, itemID: String, index: Int) async -> Data? {
+        var comps = URLComponents(string: baseURL + "/image")
+        comps?.queryItems = [
+            URLQueryItem(name: "key", value: key),
+            URLQueryItem(name: "item", value: itemID),
+            URLQueryItem(name: "index", value: String(index)),
+        ]
+        guard let url = comps?.url else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 120
+        guard let (data, resp) = try? await urlSession.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else { return nil }
+        return data
+    }
+
     func stop() {
         loopTask?.cancel()
         loopTask = nil

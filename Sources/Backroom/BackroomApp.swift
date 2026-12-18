@@ -148,8 +148,12 @@ final class AppStore: ObservableObject {
     private var terminalClient: RemoteClient?
     private var terminalHost: RemoteHost?
     private var proxySession: ClaudeSession?
-    private var resyncCheckWork: DispatchWorkItem?
     private var lastResyncRequest = Date.distantPast
+    /// Remote user images arrive without their bytes (`?patch=1`); each is fetched once from
+    /// `/image` and kept here so later session patches can put it back.
+    private var remoteImageCache: [String: Data] = [:]
+    private var remoteImageTasks: Set<String> = []
+    private var remoteImageAttempts: [String: Int] = [:]
     private var pollTask: Task<Void, Never>?
     private var hostStateSink: AnyCancellable?
     private var hostStateWork: DispatchWorkItem?
@@ -905,26 +909,10 @@ final class AppStore: ObservableObject {
         let prevKey = remoteMirror?.selectionKey
         remoteMirror = mirror
         // A different conversation: drop the shared proxy's draft until its own snapshot lands.
-        if prevKey != mirror.selectionKey {
-            if let proxy = proxySession {
-                proxy.draft = ""
-                proxy.draftAttachments = []
-            }
-            if let key = mirror.selectionKey { scheduleRemoteResyncCheck(expectedKey: key) }
+        if prevKey != mirror.selectionKey, let proxy = proxySession {
+            proxy.draft = ""
+            proxy.draftAttachments = []
         }
-    }
-
-    /// If a full snapshot for the newly selected conversation never lands (for example it was
-    /// pushed before its state event and dropped as stale), ask the host to resynchronise.
-    private func scheduleRemoteResyncCheck(expectedKey: String) {
-        resyncCheckWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.remoteMirror?.selectionKey == expectedKey else { return }
-            if let proxy = self.proxySession, proxy.remoteProxyKey == expectedKey { return }
-            self.requestRemoteResync()
-        }
-        resyncCheckWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
     private func requestRemoteResync() {
@@ -945,17 +933,20 @@ final class AppStore: ObservableObject {
     /// reuse the items before `itemsFrom` already shown.
     func applyRemoteSession(_ json: [String: Any]) {
         guard let key = json["key"] as? String else { return }
-        if let expected = remoteMirror?.selectionKey, key != expected { return }
         guard let state = json["state"] as? [String: Any] else { return }
         let proxy = remoteProxySession()
         if let from = JSONHelp.int(json["itemsFrom"]), let tail = json["items"] as? [Any] {
             // A patch is relative to the full snapshot for this key; if the proxy does not
-            // hold that base (state arrived late, key changed, prefix mismatch), resync.
+            // hold that base (key changed, prefix mismatch), resync.
             guard proxy.remoteProxyKey == key, proxy.applyRemotePatch(itemsFrom: from, items: tail, meta: state) else {
                 requestRemoteResync()
                 return
             }
         } else {
+            if proxy.remoteProxyKey != key {
+                remoteImageCache.removeAll()
+                remoteImageAttempts.removeAll()
+            }
             proxy.applyRemoteSnapshot(state)
             proxy.remoteProxyKey = key
         }
@@ -963,6 +954,60 @@ final class AppStore: ObservableObject {
         if state["effort"] == nil, let raw = remoteMirror?.effortRaw, let e = Effort(rawValue: raw) {
             proxy.effort = e
         }
+        loadRemoteImages(proxy, key: key)
+    }
+
+    /// Fill in user-image bytes stripped from incremental snapshots; each image is fetched
+    /// from `/image` once and patched into the proxy's matching user item.
+    private func loadRemoteImages(_ proxy: ClaudeSession, key: String) {
+        guard let client = terminalClient else { return }
+        var pending: [(id: UUID, index: Int, tag: String)] = []
+        for item in proxy.items {
+            guard case .user(let id, _, let images, _) = item else { continue }
+            for (i, data) in images.enumerated() where data.isEmpty {
+                pending.append((id, i, "\(key)#\(id.uuidString)#\(i)"))
+            }
+        }
+        guard !pending.isEmpty else { return }
+        // Put cached images back immediately (a patch may have re-sent their placeholder).
+        for entry in pending {
+            if let cached = remoteImageCache[entry.tag] {
+                replaceRemoteImage(proxy, id: entry.id, index: entry.index, data: cached)
+            }
+        }
+        for entry in pending where remoteImageCache[entry.tag] == nil {
+            if remoteImageTasks.contains(entry.tag) { continue }
+            remoteImageTasks.insert(entry.tag)
+            let itemID = entry.id
+            let index = entry.index
+            let tag = entry.tag
+            Task { @MainActor [weak self, weak proxy, weak client] in
+                let data = await client?.fetchImage(key: key, itemID: itemID.uuidString, index: index)
+                guard let self else { return }
+                self.remoteImageTasks.remove(tag)
+                guard let client, self.terminalClient === client, let proxy, proxy.remoteProxyKey == key else { return }
+                if let data {
+                    self.remoteImageCache[tag] = data
+                    self.replaceRemoteImage(proxy, id: itemID, index: index, data: data)
+                    return
+                }
+                // Transient failure: retry a few times while this conversation is still shown.
+                let attempts = self.remoteImageAttempts[tag, default: 0]
+                guard attempts < 3 else { return }
+                self.remoteImageAttempts[tag] = attempts + 1
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard self.terminalClient === client, proxy.remoteProxyKey == key else { return }
+                self.loadRemoteImages(proxy, key: key)
+            }
+        }
+    }
+
+    private func replaceRemoteImage(_ proxy: ClaudeSession, id: UUID, index: Int, data: Data) {
+        guard let pos = proxy.items.firstIndex(where: { $0.id == id.uuidString }),
+              case .user(let uid, let text, var images, let files) = proxy.items[pos],
+              index >= 0, index < images.count else { return }
+        images[index] = data
+        proxy.items[pos] = .user(id: uid, text: text, images: images, files: files)
     }
 
     // MARK: Terminal management
@@ -1069,6 +1114,8 @@ final class AppStore: ObservableObject {
             prev?.stop()
             terminalClient = nil
             proxySession = nil
+            remoteImageCache.removeAll()
+            remoteImageAttempts.removeAll()
             remoteConnStatus = .offline
             activeTerminalID = "local"
             remoteMirror = nil
@@ -1119,11 +1166,16 @@ final class AppStore: ObservableObject {
         prev?.stop()
         // The proxy session's bridge points at the previous client; a fresh one is made lazily.
         proxySession = nil
+        remoteImageCache.removeAll()
+        remoteImageAttempts.removeAll()
         terminalClient = client
         activeTerminalID = client.id
         remoteConnStatus = client.status
         if let st = client.lastState { applyRemoteState(st) }
-        for se in client.takeSessionReplay() { applyRemoteSession(se) }
+        for se in client.takeSessionReplay() {
+            if let expected = remoteMirror?.selectionKey, let k = se["key"] as? String, k != expected { continue }
+            applyRemoteSession(se)
+        }
         pushUsageToRemote()
     }
 
@@ -1183,6 +1235,9 @@ final class AppStore: ObservableObject {
                         guard let self else { return NSNull() as Any }
                         return try await self.hostDispatch(name, payload) ?? NSNull()
                     }.value
+                },
+                image: { [weak self] key, itemID, index in
+                    await Task { @MainActor in self?.hostImageData(key: key, itemID: itemID, index: index) }.value
                 })
             let bound = try host.start()
             guard generation == hostGeneration, UserDefaults.standard.bool(forKey: "allowRemote") else {
@@ -1201,6 +1256,22 @@ final class AppStore: ObservableObject {
         guard generation == hostGeneration else { return }
         localHostStatus = status
         if status.running { scheduleHostState() }
+    }
+
+    /// Raw user-image bytes for the host's `GET /image` endpoint (no base64 round trip).
+    func hostImageData(key: String, itemID: String, index: Int) -> (Data, String)? {
+        guard let sel = localSelection, let curKey = SelectionJSON.key(sel) as? String, curKey == key,
+              let s = localSessionFor(sel) else { return nil }
+        let want = RemoteHost.canonicalIDForImage(itemID)
+        for item in s.items {
+            if case .user(let id, _, let images, _) = item,
+               RemoteHost.canonicalIDForImage(id.uuidString) == want,
+               index >= 0, index < images.count {
+                let data = images[index]
+                return data.isEmpty ? nil : (data, "image/png")
+            }
+        }
+        return nil
     }
 
     /// Host RPC `resyncSession`: forget client patch baselines and push a full snapshot.

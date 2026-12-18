@@ -432,6 +432,20 @@ enum SelfTest {
         print("PATCH items:", b.items.count, "draft:", b.draft, "rejected-bad-prefix:", !b.applyRemotePatch(itemsFrom: 99, items: [], meta: meta))
         ok = ok && patchOK
 
+        // A stripped image (empty data) keeps a placeholder for lazy fetching.
+        var stripped = snap
+        if var its = stripped["items"] as? [[String: Any]], var imgs = its[0]["images"] as? [[String: Any]] {
+            imgs[0]["data"] = ""
+            its[0]["images"] = imgs
+            stripped["items"] = its
+        }
+        let ph = ClaudeSession(project: Project(name: "ph", path: "/tmp"))
+        ph.applyRemoteSnapshot(stripped)
+        var phOK = false
+        if case .user(_, _, let imgs, _) = ph.items.first { phOK = imgs.count == 1 && imgs[0].isEmpty }
+        print("PLACEHOLDER image:", phOK)
+        ok = ok && phOK
+
         // Shared daily usage: merge this machine's map with a peer's and compute one pace.
         let localDays = ["2026-12-17": 2.0, "2026-12-18": 1.0]
         let peerDays = UsageLog.parseDays(["2026-12-17": 1, "2026-12-18": 3.0, "bad": "x"])
@@ -457,7 +471,11 @@ enum SelfTest {
         var state: [String: Any] = ["machine": "mac-host", "hello": 1, "projects": [], "providers": [], "prefs": [:]]
         var session: [String: Any] = [
             "key": "new:p:t",
-            "state": ["items": [["type": "note", "id": UUID().uuidString, "text": "mac"]], "busy": false, "pending": []],
+            "state": ["items": [
+                ["type": "note", "id": UUID().uuidString, "text": "mac"],
+                ["type": "user", "id": "11111111-2222-3333-4444-555555555555", "text": "pic", "files": [],
+                 "images": [["mediaType": "image/png", "data": Data([1, 2, 3]).base64EncodedString()]]],
+            ], "busy": false, "pending": []],
         ]
         Task { @MainActor in
             let port = Int(env["BACKROOM_SELFTEST_PORT"] ?? "0") ?? 0

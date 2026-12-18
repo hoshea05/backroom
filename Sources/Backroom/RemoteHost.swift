@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import zlib
 
 /// Embedded Backroom host: lets another Backroom on the same Tailscale network view and
 /// control this machine. Plain HTTP + Server-Sent Events, bound to the Tailscale address only
@@ -32,10 +33,49 @@ final class RemoteHost {
 
     typealias StateFn = () async -> Any
     typealias DispatchFn = (String, Any?) async throws -> Any?
+    /// Raw image bytes + media type for `GET /image?key=&item=&index=`.
+    typealias ImageFn = (_ key: String, _ itemID: String, _ index: Int) async -> (Data, String)?
 
     /// One SSE subscriber. Writes go through its own serial queue (never the caller's thread),
     /// so a stalled peer cannot block the app and chunk frames never interleave. The socket
     /// also has a 5 s send timeout, so a stuck write fails and the client is dropped.
+    /// Streaming gzip encoder (RFC 1952) flushed after every SSE frame. Used only on the
+    /// client's serial write queue.
+    private final class GzipEncoder {
+        private var stream = z_stream()
+        private var ready = false
+
+        init?() {
+            let rc = deflateInit2_(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8,
+                                   Z_DEFAULT_STRATEGY, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
+            guard rc == Z_OK else { return nil }
+            ready = true
+        }
+
+        deinit { if ready { deflateEnd(&stream) } }
+
+        func encode(_ input: Data) -> Data {
+            guard ready, !input.isEmpty else { return Data() }
+            var out = Data()
+            let chunkSize = 64 * 1024
+            var buffer = [UInt8](repeating: 0, count: chunkSize)
+            input.withUnsafeBytes { raw in
+                stream.next_in = UnsafeMutablePointer<Bytef>(mutating: raw.bindMemory(to: Bytef.self).baseAddress)
+                stream.avail_in = uInt(input.count)
+                repeat {
+                    let produced: Int = buffer.withUnsafeMutableBytes { ob in
+                        stream.next_out = ob.bindMemory(to: Bytef.self).baseAddress
+                        stream.avail_out = uInt(chunkSize)
+                        _ = deflate(&stream, Z_SYNC_FLUSH)
+                        return chunkSize - Int(stream.avail_out)
+                    }
+                    if produced > 0 { out.append(buffer, count: produced) }
+                } while stream.avail_in > 0 || stream.avail_out == 0
+            }
+            return out
+        }
+    }
+
     private final class Client {
         let fd: Int32
         let patchCapable: Bool
@@ -45,16 +85,32 @@ final class RemoteHost {
         var patchMeta: String?
         private let queue = DispatchQueue(label: "io.github.backroom.host.client")
         private var closed = false
+        private let gzip: GzipEncoder?
+        private let onClose: (() -> Void)?
 
-        init(fd: Int32, patchCapable: Bool = false) {
+        init(fd: Int32, patchCapable: Bool = false, gzip: Bool = false, onClose: (() -> Void)? = nil) {
             self.fd = fd
             self.patchCapable = patchCapable
+            self.gzip = gzip ? GzipEncoder() : nil
+            self.onClose = onClose
         }
 
-        func write(_ data: Data) {
+        /// Send one raw SSE payload, chunk-framed and gzip-compressed when requested.
+        func write(_ payload: Data) {
             queue.async { [fd] in
                 guard !self.closed else { return }
-                if !RemoteHost.writeAllRaw(fd, data) { self.closeOnQueue() }
+                let framed: Data
+                if let gz = self.gzip {
+                    let compressed = gz.encode(payload)
+                    if compressed.isEmpty { return }
+                    var out = Data("\(String(compressed.count, radix: 16))\r\n".utf8)
+                    out.append(compressed)
+                    out.append(contentsOf: [0x0D, 0x0A])
+                    framed = out
+                } else {
+                    framed = RemoteHost.chunkFrame(payload)
+                }
+                if !RemoteHost.writeAllRaw(fd, framed) { self.closeOnQueue() }
             }
         }
 
@@ -66,6 +122,7 @@ final class RemoteHost {
             guard !closed else { return }
             closed = true
             Darwin.close(fd)
+            onClose?()
         }
     }
 
@@ -75,6 +132,7 @@ final class RemoteHost {
     private let stateFn: StateFn
     private let sessionFn: StateFn
     private let dispatch: DispatchFn
+    private let imageFn: ImageFn?
     private let heartbeatMs: Int
     private let lock = NSLock()
     private let connQueue = DispatchQueue(label: "io.github.backroom.host.conn", attributes: .concurrent)
@@ -88,7 +146,8 @@ final class RemoteHost {
     private var activePort = 0
 
     init(bindAddress: String, port: Int, info: Info, heartbeatMs: Int = 15_000,
-         state: @escaping StateFn, session: @escaping StateFn, dispatch: @escaping DispatchFn) {
+         state: @escaping StateFn, session: @escaping StateFn, dispatch: @escaping DispatchFn,
+         image: ImageFn? = nil) {
         self.bindAddress = bindAddress
         self.requestedPort = port
         self.info = info
@@ -96,6 +155,7 @@ final class RemoteHost {
         self.stateFn = state
         self.sessionFn = session
         self.dispatch = dispatch
+        self.imageFn = image
     }
 
     // MARK: Start / stop
@@ -188,7 +248,7 @@ final class RemoteHost {
     }
 
     private func heartbeat() {
-        let frame = Self.chunkFrame(Data(": ping\n\n".utf8))
+        let frame = Data(": ping\n\n".utf8)
         lock.lock()
         let conns = Array(clients.values)
         lock.unlock()
@@ -209,15 +269,14 @@ final class RemoteHost {
                 if c.patchCapable {
                     if let frame = sessionFrame(for: json, client: c) { c.write(frame) }
                 } else {
-                    if fullFrame == nil { fullFrame = Self.encodeEvent(event, json).map(Self.chunkFrame) }
+                    if fullFrame == nil { fullFrame = Self.encodeEvent(event, json) }
                     if let f = fullFrame { c.write(f) }
                 }
             }
             return
         }
         guard let payload = Self.encodeEvent(event, json) else { return }
-        let frame = Self.chunkFrame(payload)
-        for c in conns { c.write(frame) }
+        for c in conns { c.write(payload) }
     }
 
     private static func jsonText(_ value: Any) -> String? {
@@ -251,6 +310,12 @@ final class RemoteHost {
         return true
     }
 
+    private func removeClient(_ fd: Int32) {
+        lock.lock()
+        clients.removeValue(forKey: fd)
+        lock.unlock()
+    }
+
     private func setPatchBaseline(_ client: Client, payload: Any) {
         guard let dict = payload as? [String: Any],
               let key = dict["key"] as? String,
@@ -268,15 +333,36 @@ final class RemoteHost {
         client.patchMeta = Self.jsonText(meta) ?? "{}"
     }
 
+    /// Patch-capable clients fetch user images separately via `/image`, so their session
+    /// snapshots carry only the image count/metadata without the (large) base64 bytes.
+    private static func stripImageData(_ payload: Any) -> Any {
+        guard var dict = payload as? [String: Any],
+              var state = dict["state"] as? [String: Any],
+              let items = state["items"] as? [Any] else { return payload }
+        state["items"] = items.map { item -> Any in
+            guard var d = item as? [String: Any],
+                  let imgs = d["images"] as? [Any], !imgs.isEmpty else { return item }
+            d["images"] = imgs.map { img -> Any in
+                guard var m = img as? [String: Any] else { return img }
+                m["data"] = ""
+                return m
+            }
+            return d
+        }
+        dict["state"] = state
+        return dict
+    }
+
     /// One SSE frame for a patch-capable client: full on first send or key change, otherwise
     /// only metadata plus the items from the first difference onward. Nil when nothing changed.
     private func sessionFrame(for payload: Any, client: Client) -> Data? {
+        let payload = Self.stripImageData(payload)
         guard let dict = payload as? [String: Any],
               let key = dict["key"] as? String,
               let state = dict["state"] as? [String: Any],
               let keyText = Self.jsonText(key) else {
             setPatchBaseline(client, payload: payload)
-            return Self.encodeEvent("session", payload).map(Self.chunkFrame)
+            return Self.encodeEvent("session", payload)
         }
         let items = (state["items"] as? [Any]) ?? []
         let itemStrings = items.map { Self.jsonText($0) ?? "null" }
@@ -297,12 +383,12 @@ final class RemoteHost {
             var out = Data("event: session\ndata: ".utf8)
             out.append(Data(json.utf8))
             out.append(contentsOf: [0x0A, 0x0A])
-            return Self.chunkFrame(out)
+            return out
         }
         client.patchKey = key
         client.patchItems = itemStrings
         client.patchMeta = metaText
-        return Self.encodeEvent("session", payload).map(Self.chunkFrame)
+        return Self.encodeEvent("session", payload)
     }
 
     var isRunning: Bool {
@@ -367,7 +453,12 @@ final class RemoteHost {
         }
         if req.method == "GET" && path == "/events" {
             let wantsPatch = req.query.split(separator: "&").contains { $0 == "patch=1" }
-            serveEvents(fd, patchCapable: wantsPatch)
+            let wantsGzip = (req.headers["accept-encoding"] ?? "").lowercased().contains("gzip")
+            serveEvents(fd, patchCapable: wantsPatch, gzip: wantsGzip)
+            return
+        }
+        if req.method == "GET" && path == "/image" {
+            serveImage(fd, req)
             return
         }
         if req.method == "POST" && path == "/rpc" {
@@ -378,21 +469,24 @@ final class RemoteHost {
         Darwin.close(fd)
     }
 
-    private func serveEvents(_ fd: Int32, patchCapable: Bool) {
+    private func serveEvents(_ fd: Int32, patchCapable: Bool, gzip: Bool) {
         // Chunked encoding: URLSession (the Mac client) only streams a body as events
         // arrive when its length is framed; Node fetch (the Windows client) reads it too.
+        // With gzip, every frame is flushed so the stream stays incremental.
         let head = "HTTP/1.1 200 OK\r\n"
             + "Content-Type: text/event-stream; charset=utf-8\r\n"
+            + (gzip ? "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n" : "")
             + "Cache-Control: no-cache, no-transform\r\n"
             + "Connection: keep-alive\r\n"
             + "Transfer-Encoding: chunked\r\n"
             + "X-Accel-Buffering: no\r\n\r\n"
-        let initial = Self.chunkFrame(Data(": connected\n\n".utf8))
-        guard writeAll(fd, Data(head.utf8)), writeAll(fd, initial) else {
+        guard writeAll(fd, Data(head.utf8)) else {
             Darwin.close(fd)
             return
         }
-        let client = Client(fd: fd, patchCapable: patchCapable)
+        let client = Client(fd: fd, patchCapable: patchCapable, gzip: gzip,
+                            onClose: { [weak self] in self?.removeClient(fd) })
+        client.write(Data(": connected\n\n".utf8))
         Task { @MainActor [weak self] in
             guard let self else { return }
             let state = await self.stateFn()
@@ -401,9 +495,64 @@ final class RemoteHost {
                 client.close()
                 return
             }
-            if patchCapable { self.setPatchBaseline(client, payload: session) }
-            if let d = Self.encodeEvent("state", state) { client.write(Self.chunkFrame(d)) }
-            if let d = Self.encodeEvent("session", session) { client.write(Self.chunkFrame(d)) }
+            let wireSession = patchCapable ? Self.stripImageData(session) : session
+            if patchCapable { self.setPatchBaseline(client, payload: wireSession) }
+            if let d = Self.encodeEvent("state", state) { client.write(d) }
+            if let d = Self.encodeEvent("session", wireSession) { client.write(d) }
+        }
+    }
+
+    static func canonicalIDForImage(_ s: String) -> String {
+        UUID(uuidString: s)?.uuidString.lowercased() ?? s.lowercased()
+    }
+
+    /// `GET /image?key=<session key>&item=<item id>&index=<n>` -> raw image bytes.
+    private func serveImage(_ fd: Int32, _ req: HTTPRequest) {
+        let items = URLComponents(string: "http://localhost/image?" + req.query)?.queryItems ?? []
+        func param(_ name: String) -> String? { items.first { $0.name == name }?.value }
+        guard let key = param("key"), let itemID = param("item"),
+              let index = param("index").flatMap(Int.init) else {
+            respond(fd, status: 400, reason: "Bad Request", json: ["error": "Bad image request"])
+            Darwin.close(fd)
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { Darwin.close(fd); return }
+            var resolved: (Data, String)?
+            if let fn = self.imageFn {
+                resolved = await fn(key, itemID, index)
+            } else {
+                // Fallback for hosts without a direct image lookup: read the active snapshot.
+                let payload = await self.sessionFn()
+                if let dict = payload as? [String: Any], (dict["key"] as? String) == key,
+                   let state = dict["state"] as? [String: Any],
+                   let list = state["items"] as? [Any] {
+                    let want = Self.canonicalIDForImage(itemID)
+                    for any in list {
+                        guard let d = any as? [String: Any], let rawID = d["id"] as? String,
+                              Self.canonicalIDForImage(rawID) == want,
+                              let imgs = d["images"] as? [Any], index >= 0, index < imgs.count,
+                              let img = imgs[index] as? [String: Any] else { continue }
+                        let media = (img["mediaType"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "image/png"
+                        if let b64 = img["data"] as? String, let data = Data(base64Encoded: b64), !data.isEmpty {
+                            resolved = (data, media)
+                        }
+                        break
+                    }
+                }
+            }
+            guard let (body, mediaType) = resolved, !body.isEmpty else {
+                self.respond(fd, status: 404, reason: "Not Found", json: ["error": "No image"])
+                Darwin.close(fd)
+                return
+            }
+            // Write large bodies off the main actor so a slow link cannot freeze the host UI.
+            DispatchQueue.global(qos: .utility).async {
+                var tv = timeval(tv_sec: 120, tv_usec: 0)
+                setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+                self.respondRaw(fd, status: 200, reason: "OK", contentType: mediaType, body: body)
+                Darwin.close(fd)
+            }
         }
     }
 
@@ -517,6 +666,17 @@ final class RemoteHost {
         let body = (try? JSONSerialization.data(withJSONObject: json)) ?? Data("{}".utf8)
         var head = "HTTP/1.1 \(status) \(reason)\r\n"
         head += "Content-Type: application/json\r\n"
+        head += "Cache-Control: no-store\r\n"
+        head += "Content-Length: \(body.count)\r\n"
+        head += "Connection: close\r\n\r\n"
+        var out = Data(head.utf8)
+        out.append(body)
+        _ = writeAll(fd, out)
+    }
+
+    private func respondRaw(_ fd: Int32, status: Int, reason: String, contentType: String, body: Data) {
+        var head = "HTTP/1.1 \(status) \(reason)\r\n"
+        head += "Content-Type: \(contentType)\r\n"
         head += "Cache-Control: no-store\r\n"
         head += "Content-Length: \(body.count)\r\n"
         head += "Connection: close\r\n\r\n"

@@ -56,10 +56,13 @@ never rewritten.
 - Permission modes are now just **Auto**, **Plan** and **Bypass permissions**; Manual and
   Accept edits are removed. A saved old mode opens as Auto.
 ### Fixed
-- Remote control over Tailscale no longer floods the connection: after the first full session
-  snapshot, hosts that support incremental snapshots (`GET /events?patch=1`) send only the
-  metadata and the changed tail of the item list, so streaming a reply while controlling
-  another machine stays small instead of re-sending the whole conversation history.
+- Remote control over Tailscale no longer floods the connection or stalls loading a
+  conversation: the event stream is gzip-compressed when the client accepts it, hosts that
+  support incremental snapshots (`GET /events?patch=1`) send only the metadata and the
+  changed tail of the item list after the first full snapshot, and user images are fetched
+  separately on demand (`GET /image`) instead of being re-sent as base64 in every snapshot.
+  Streaming a reply while controlling another machine stays small, and a conversation with a
+  long history and pasted screenshots opens right away while its images fill in.
 - Chat status spinners ("Thinking…", "Working…" and running steps) now share one size and
   spacing, so the rows line up instead of one spinner being smaller and the text cramped.
 - The chat no longer clears or stays blank after sending a message or reopening a

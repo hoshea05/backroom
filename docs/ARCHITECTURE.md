@@ -36,9 +36,12 @@ Backroom.app (SwiftUI)
   `GET /events?patch=1` opts a client into incremental session snapshots: the first snapshot
   (and any key change) is full `{key, state}`; later ones are `{key, state (no items),
   itemsFrom, items}` where `items` replaces the tail from index `itemsFrom` onward. Clients
-  without the query keep getting full snapshots.
+  without the query keep getting full snapshots and images inline. Patch clients get gzip
+  compression when they send `Accept-Encoding: gzip`, stripped user-image bytes (`data: ""`)
+  in snapshots, and raw bytes from `GET /image?key=<key>&item=<id>&index=<n>`.
 - `RemoteClient.swift`: client for another machine's host (SSE stream + RPC). Requests
-  `?patch=1`; applies incremental session snapshots in order and coalesces full ones.
+  `?patch=1`; applies incremental session snapshots in order and coalesces full ones; fills
+  stripped user images lazily via `/image`.
 - `UsageLog.swift`: daily spend history and the balance ETA; merges local + peer maps
   (`backroom-usage-peers.json`) into one shared pace (mirrors `windows/src/usage.js`).
 - `SessionIndex.swift` also stores per-conversation Effort (`backroom-session-efforts.json`,
