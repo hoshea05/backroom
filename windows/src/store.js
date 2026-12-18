@@ -253,13 +253,17 @@ class AppStore extends EventEmitter {
       s = new ClaudeSession({ ...common, resume: info, background: true });
     } else return null;
 
+    // Each conversation remembers its own Effort; a saved one wins, else the default.
+    const savedEffort = s.sessionID && this.sessionIndex.efforts ? this.sessionIndex.efforts()[s.sessionID] : null;
+    s.effort = models.EFFORT_ORDER.includes(savedEffort) ? savedEffort : this.effort;
     s.sendConfig = () => {
       const provider = this.activeProvider;
       if (providers.needsKey(provider) && !this.keyStore.hasKey(provider.keychainService)) return null;
-      return { effort: this.effort, provider };
+      return { effort: s.effort, provider };
     };
     s.onSessionID = (sid) => {
       if (this.destroyed) return;
+      if (this.sessionIndex && typeof this.sessionIndex.setEffort === 'function') this.sessionIndex.setEffort(sid, s.effort);
       const skey = selKey({ kind: 'session', projectId: project.id, id: sid });
       if (!this.sessions.has(skey)) {
         this.sessions.set(skey, s);
@@ -662,9 +666,20 @@ class AppStore extends EventEmitter {
 
   // MARK: Actions on the active session
 
+  // Toolbar picker: Effort belongs to the active conversation (saved per session).
   setEffort(raw) {
     if (!models.EFFORT_ORDER.includes(raw)) return;
+    const s = this.selection ? this.sessionFor(this.selection) : null;
+    if (s) s.setEffort(raw);
+    this.emitActiveSession();
+    this.emitState();
+  }
+
+  // Settings: the default Effort for new conversations.
+  setDefaultEffort(raw) {
+    if (!models.EFFORT_ORDER.includes(raw)) return;
     this.effort = raw;
+    this.emitState();
   }
 
   setMode(raw) {
@@ -712,7 +727,7 @@ class AppStore extends EventEmitter {
       s.enqueue(text, attachments || []);
       return;
     }
-    s.send(text, attachments || [], this.effort, provider);
+    s.send(text, attachments || [], s.effort, provider);
   }
 
   stopProcessActive(procId) {
@@ -738,7 +753,7 @@ class AppStore extends EventEmitter {
 
   compactActive() {
     const s = this.selection ? this.sessionFor(this.selection) : null;
-    if (s) s.compact(this.effort, this.activeProvider);
+    if (s) s.compact(s.effort, this.activeProvider);
   }
 
   interruptActive() {

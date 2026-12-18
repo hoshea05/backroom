@@ -133,6 +133,7 @@ function buildHandlers() {
     skipQuestion: ({ reqId }) => store.skipQuestionActive(reqId),
     setMode: (raw) => store.setMode(raw),
     setEffort: (raw) => store.setEffort(raw),
+    setDefaultEffort: (raw) => store.setDefaultEffort(raw),
     setProvider: (id) => store.useProvider(id),
     setPref: ({ key, value }) => store.setPref(key, value),
     setDraft: ({ key, text }) => store.setDraft(key, text),

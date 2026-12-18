@@ -313,3 +313,23 @@ test('store: messages sent while busy are queued, removable and resumable', asyn
   await waitFor(() => !s.busy && s.queue.length === 0, 8000, 'queue resumed');
   assert.ok(s.items.some((i) => i.type === 'user' && i.text === 'later'));
 });
+
+test('store: effort is per conversation; Settings keeps the default for new ones', async (t) => {
+  const ctx = setup(t);
+  const { store } = ctx;
+  const s = store.sessionFor(store.selection);
+  assert.equal(s.effort, store.effort);
+  const before = store.effort;
+  store.setEffort('quick');
+  assert.equal(s.effort, 'quick');
+  assert.equal(store.effort, before); // the default did not change
+  s.sessionID = SID;
+  store.setEffort('thorough');
+  assert.equal(ctx.store.sessionIndex.efforts()[SID], 'thorough');
+  // A fresh conversation starts from the default, not the last session's choice.
+  store.setDefaultEffort('standard');
+  assert.equal(store.effort, 'standard');
+  const s2 = store.sessionFor({ kind: 'newTask', projectId: ctx.idA, token: 'another' });
+  assert.equal(s2.effort, 'standard');
+  assert.equal(s.effort, 'thorough');
+});

@@ -47,10 +47,10 @@ windows/
     paths.js         Paths (blocked folders, ~ expansion)
     models.js        Effort, PermissionMode, Pricing, AutoCompact, AskUserQuestion, ListContinuation, SlashCommands
     providers.js     ProviderStore, KeyStore, Balance, ProviderCall, HandOff, TitleMaker, AutoJudge
-    sessions.js      SessionIndex (list, replay history, excerpt/tail, rename, trash)
+    sessions.js      SessionIndex (list, replay history, excerpt/tail, rename/efforts, trash)
     claudeimport.js  ClaudeImport (config links/junctions, conversation assignment, copyForResume)
     tools.js         ToolMeta, StepBuilder rows/headline/live line, DisplayBlock grouping
-    session.js       ClaudeSession: spawns `claude` via cross-spawn, stream-json parsing, approvals
+    session.js       ClaudeSession: spawns `claude` via cross-spawn, stream-json + partial deltas, approvals
     usage.js         UsageLog and the balance ETA; merges local + peer daily spend into one shared pace
     store.js         AppStore: projects, conversations, sessions, providers, balances
     tailscale.js     lists machines on the tailnet (`tailscale status --json`) and this PC's address
