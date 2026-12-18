@@ -1,0 +1,232 @@
+'use strict';
+// Client for another Backroom's embedded host (src/host.js): one SSE stream for state and
+// session pushes, POST /rpc for actions.
+
+const { EventEmitter } = require('events');
+const { DEFAULT_PORT } = require('./tailscale');
+
+function parseSseBlock(block) {
+  let event = 'message';
+  const dataLines = [];
+  for (const raw of block.split(/\r?\n/)) {
+    if (!raw || raw.startsWith(':')) continue;
+    const i = raw.indexOf(':');
+    const field = i < 0 ? raw : raw.slice(0, i);
+    let value = i < 0 ? '' : raw.slice(i + 1);
+    if (value.startsWith(' ')) value = value.slice(1);
+    if (field === 'event') event = value;
+    else if (field === 'data') dataLines.push(value);
+  }
+  if (!dataLines.length) return null;
+  try {
+    return { event, data: JSON.parse(dataLines.join('\n')) };
+  } catch {
+    return null;
+  }
+}
+
+class RemoteClient extends EventEmitter {
+  constructor({ id, ip, port = DEFAULT_PORT, name = '', fetchImpl = globalThis.fetch, retryMs = 1500 }) {
+    super();
+    this.id = id || ip;
+    this.ip = ip;
+    this.port = port;
+    this.name = name || ip;
+    this.fetchImpl = fetchImpl;
+    this.retryMs = retryMs;
+    this.status = 'offline'; // 'offline' | 'connecting' | 'online'
+    this.lastState = null;
+    this.lastSession = null;
+    this.stopped = false;
+    this.started = false;
+    this.abort = null;
+    this.retryTimer = null;
+    this.onlineWaiters = [];
+  }
+
+  get baseUrl() {
+    return `http://${this.ip}:${this.port}`;
+  }
+
+  setStatus(next, error) {
+    if (this.status === next) return;
+    const prev = this.status;
+    this.status = next;
+    this.emit('status', { status: next, error: error || null, previous: prev });
+  }
+
+  async ping(timeoutMs = 1000) {
+    try {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), timeoutMs);
+      const res = await this.fetchImpl(`${this.baseUrl}/ping`, { signal: ctl.signal });
+      clearTimeout(timer);
+      if (!res.ok) return null;
+      const json = await res.json();
+      return json && json.app === 'backroom' ? json : null;
+    } catch {
+      return null;
+    }
+  }
+
+  start() {
+    if (this.started) return;
+    this.started = true;
+    this.stopped = false;
+    this._loop();
+  }
+
+  async _loop() {
+    while (!this.stopped) {
+      this.setStatus('connecting');
+      try {
+        await this._connectOnce();
+      } catch (err) {
+        if (this.stopped) break;
+        this.setStatus('offline', err && err.message ? err.message : String(err));
+      }
+      if (this.stopped) break;
+      await new Promise((resolve) => {
+        this._retryResolve = resolve;
+        this.retryTimer = setTimeout(() => {
+          this.retryTimer = null;
+          this._retryResolve = null;
+          resolve();
+        }, this.retryMs);
+      });
+    }
+  }
+
+  async _connectOnce() {
+    const ctl = new AbortController();
+    this.abort = ctl;
+    let res;
+    try {
+      res = await this.fetchImpl(`${this.baseUrl}/events`, {
+        signal: ctl.signal,
+        headers: { Accept: 'text/event-stream' },
+      });
+    } catch (err) {
+      if (ctl.signal.aborted) return;
+      throw err;
+    }
+    if (!res || !res.ok || !res.body) throw new Error('Host refused the connection');
+    const reader = res.body.getReader ? res.body.getReader() : null;
+    if (!reader) throw new Error('No stream from host');
+    const decoder = new TextDecoder();
+    let buf = '';
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let idx;
+        while ((idx = buf.search(/\r?\n\r?\n/)) >= 0) {
+          const sep = buf.slice(idx).match(/^\r?\n\r?\n/)[0];
+          const block = buf.slice(0, idx);
+          buf = buf.slice(idx + sep.length);
+          const msg = parseSseBlock(block);
+          if (msg) this._handleEvent(msg.event, msg.data);
+        }
+      }
+    } catch (err) {
+      if (ctl.signal.aborted) return;
+      throw err;
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {}
+      if (this.abort === ctl) this.abort = null;
+    }
+    if (!this.stopped) this.setStatus('offline', 'Connection closed');
+  }
+
+  _handleEvent(event, data) {
+    if (event === 'state') {
+      this.lastState = data;
+      const was = this.status;
+      this.setStatus('online');
+      this.emit('state', data);
+      if (was !== 'online') {
+        const waiters = this.onlineWaiters.splice(0);
+        for (const w of waiters) w.resolve();
+      }
+    } else if (event === 'session') {
+      this.lastSession = data;
+      this.emit('session', data);
+    }
+  }
+
+  waitOnline(timeoutMs = 6000) {
+    if (this.status === 'online' && this.lastState) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const entry = {
+        resolve: () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        reject: (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      };
+      const timer = setTimeout(() => {
+        const i = this.onlineWaiters.indexOf(entry);
+        if (i >= 0) this.onlineWaiters.splice(i, 1);
+        reject(new Error(`Timed out connecting to ${this.name}`));
+      }, timeoutMs);
+      this.onlineWaiters.push(entry);
+    });
+  }
+
+  async rpc(name, payload, timeoutMs = 120000) {
+    if (this.stopped) throw new Error(`${this.name} is not connected`);
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    let res;
+    try {
+      res = await this.fetchImpl(`${this.baseUrl}/rpc`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, payload: payload === undefined ? null : payload }),
+        signal: ctl.signal,
+      });
+    } catch (err) {
+      clearTimeout(timer);
+      throw new Error(`Cannot reach ${this.name}`);
+    }
+    clearTimeout(timer);
+    let json = null;
+    try {
+      json = await res.json();
+    } catch {}
+    if (!json) throw new Error(`${this.name} sent an invalid reply`);
+    if (!json.ok) throw new Error(json.error || `${this.name} rejected ${name}`);
+    return json.result;
+  }
+
+  stop() {
+    this.stopped = true;
+    this.started = false;
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    if (this._retryResolve) {
+      const wake = this._retryResolve;
+      this._retryResolve = null;
+      wake();
+    }
+    if (this.abort) {
+      try {
+        this.abort.abort();
+      } catch {}
+      this.abort = null;
+    }
+    const waiters = this.onlineWaiters.splice(0);
+    for (const w of waiters) w.reject(new Error('Stopped'));
+    this.setStatus('offline');
+  }
+}
+
+module.exports = { RemoteClient, parseSseBlock };

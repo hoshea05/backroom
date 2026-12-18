@@ -9,6 +9,7 @@ const DEFAULTS = {
   permMode: 'backroom-auto',
   activeProvider: '',
   allowBypass: false,
+  allowRemote: false,
   autoCompact: 'auto',
   textZoom: 1.0,
   showInspector: true,

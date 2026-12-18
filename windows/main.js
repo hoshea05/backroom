@@ -10,10 +10,15 @@ const { Prefs } = require('./src/prefs');
 const providers = require('./src/providers');
 const { AppStore, GENERAL_ID } = require('./src/store');
 const models = require('./src/models');
+const tailscale = require('./src/tailscale');
+const { createHost } = require('./src/host');
+const { TerminalManager, countRunning, REMOTE_ALLOWED, LOCAL_ONLY_ACTIONS } = require('./src/terminals');
 
 let win = null;
 let store = null;
 let prefs = null;
+let managerRef = null;
+let hostServerRef = null;
 
 function keyCipher() {
   try {
@@ -96,6 +101,7 @@ function buildHandlers() {
     select: (sel) => store.select(sel),
     newTask: (projectId) => store.newTask(projectId),
     toggleProject: (id) => store.toggleProject(id),
+    addProjectPath: ({ path: dirPath }) => store.addProjectPath(dirPath),
     addProject: async () => {
       const r = await dialog.showOpenDialog(win, {
         title: 'Add Project',
@@ -391,18 +397,117 @@ if (!gotLock) {
       claudePath: process.env.BACKROOM_CLAUDE_PATH || null,
     };
     store = new AppStore({ paths, prefs, keyStore, deps });
-    store.on('state', (s) => {
+    const handlers = buildHandlers();
+
+    // Remote terminal hosting and switching (Tailscale).
+    const hostName = require('os').hostname();
+    let hostServer = null;
+    let hostStatus = { enabled: prefs.get('allowRemote') === true, running: false, address: '', port: tailscale.DEFAULT_PORT, error: '' };
+
+    let hostQueue = Promise.resolve();
+    function queueHost(fn) {
+      const run = hostQueue.then(fn, fn);
+      hostQueue = run.catch(() => {});
+      return run;
+    }
+
+    function startHost() {
+      return queueHost(doStartHost);
+    }
+
+    function stopHost() {
+      return queueHost(doStopHost);
+    }
+
+    async function doStartHost() {
+      const status = { enabled: true, running: false, address: '', port: tailscale.DEFAULT_PORT, error: '' };
+      try {
+        const st = await tailscale.getStatus();
+        const ip = st && st.self ? st.self.ip : '';
+        if (!ip) throw new Error(st && st.error ? st.error : 'Tailscale is not connected');
+        const version = require('./package.json').version;
+        const dispatch = (name, payload) => {
+          if (!REMOTE_ALLOWED.has(name)) throw new Error('Action not allowed: ' + name);
+          if (name === 'setPref' && payload && payload.key === 'allowBypass') throw new Error('Action not allowed: ' + name);
+          const fn = handlers[name];
+          if (!fn) throw new Error('Unknown action: ' + name);
+          return fn(payload);
+        };
+        hostServer = createHost({
+          store,
+          dispatch,
+          bindAddress: ip,
+          port: tailscale.DEFAULT_PORT,
+          info: { name: hostName, os: process.platform, version, running: () => countRunning(store) },
+        });
+        const bound = await hostServer.start();
+        hostServerRef = hostServer;
+        status.running = true;
+        status.address = bound.address;
+        status.port = bound.port;
+      } catch (err) {
+        if (hostServer) {
+          try {
+            await hostServer.close();
+          } catch {}
+          hostServer = null;
+          hostServerRef = null;
+        }
+        status.error = err && err.message ? err.message : String(err);
+      }
+      hostStatus = status;
+      return hostStatus;
+    }
+
+    async function doStopHost() {
+      if (hostServer) {
+        try {
+          await hostServer.close();
+        } catch {}
+        hostServer = null;
+        hostServerRef = null;
+      }
+      hostStatus = { enabled: false, running: false, address: '', port: tailscale.DEFAULT_PORT, error: '' };
+      return hostStatus;
+    }
+
+    const manager = new TerminalManager({
+      store,
+      handlers,
+      info: { name: hostName, os: process.platform },
+      prefs,
+      port: tailscale.DEFAULT_PORT,
+    });
+    managerRef = manager;
+    manager.hostStatus = hostStatus;
+    manager.onSetHost = async (enabled) => {
+      const next = enabled ? await startHost() : await stopHost();
+      manager.hostStatus = { ...next };
+    };
+    manager.on('state', (s) => {
       if (win && !win.isDestroyed()) win.webContents.send('state', s);
     });
-    store.on('session', (s) => {
+    manager.on('session', (s) => {
       if (win && !win.isDestroyed()) win.webContents.send('session', s);
     });
+    store.on('state', (s) => manager.onLocalState(s));
+    store.on('session', (s) => manager.onLocalSession(s));
+    manager.startPolling();
+    if (hostStatus.enabled) {
+      startHost().then((st) => {
+        manager.hostStatus = { ...st };
+        manager.reemit();
+      });
+    }
 
-    const handlers = buildHandlers();
     ipcMain.handle('action', async (_e, name, payload) => {
-      const fn = handlers[name];
-      if (!fn) throw new Error('Unknown action: ' + name);
-      return await fn(payload);
+      if (LOCAL_ONLY_ACTIONS.has(name)) {
+        if (name === 'ready') return await manager.ready();
+        const fn = handlers[name];
+        if (!fn) throw new Error('Unknown action: ' + name);
+        return await fn(payload);
+      }
+      return await manager.action(name, payload);
     });
 
     buildMenu();
@@ -435,6 +540,12 @@ if (!gotLock) {
         tray.destroy();
       } catch {}
       tray = null;
+    }
+    if (managerRef) managerRef.stop();
+    if (hostServerRef && hostServerRef.close) {
+      try {
+        hostServerRef.close();
+      } catch {}
     }
     if (store) store.stopAll();
   });

@@ -103,7 +103,8 @@ const env = {
   BACKROOM_CAPTURE_JS: flowFile,
 };
 
-const child = spawn(electron, ['.'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+// Own user-data dir: the single-instance lock and prefs do not collide with a running Backroom.
+const child = spawn(electron, ['.', `--user-data-dir=${path.join(home, 'user-data')}`], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
 let log = '';
 child.stdout.on('data', (d) => (log += d));
 child.stderr.on('data', (d) => (log += d));

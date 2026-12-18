@@ -347,7 +347,8 @@ button {
   color: var(--accent-contrast);
   font-weight: 600;
 }
-#provider-select {
+#provider-select,
+#terminal-select {
   border: 1px solid var(--control-border);
   background: var(--control-bg);
   color: var(--text);
@@ -355,6 +356,9 @@ button {
   padding: 4px 7px;
   font-size: calc(12px * var(--z));
   max-width: 150px;
+}
+#terminal-select {
+  max-width: 230px;
 }
 .peak-wrap {
   position: relative;
