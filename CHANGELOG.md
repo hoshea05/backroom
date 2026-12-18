@@ -6,6 +6,14 @@ never rewritten.
 
 ## [Unreleased]
 ### Added
+- Replies stream as they are written: Claude Code's partial message events grow the reply
+  line by line (up to ~25 updates a second) instead of dropping the whole answer in at once.
+  The chat follows the reply only while you are at the bottom, so scrolling up to read stays
+  put; sending a message jumps to the bottom once, and queued or background turns do not
+  pull you down.
+- Effort is saved per conversation (`backroom-session-efforts.json`): reopening a
+  conversation restores its level, and changing it affects only that conversation. Settings
+  → General → Effort is the default for new conversations.
 - **Terminal switcher (Tailscale):** the toolbar's provider dropdown is now a terminal selector
   listing this Mac and the other machines on your Tailscale network. Pick another machine whose
   Backroom has remote access turned on and the whole window (sidebar, conversations, chat,

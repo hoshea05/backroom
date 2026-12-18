@@ -22,7 +22,7 @@ struct GeneralSettings: View {
             Picker("Effort", selection: Binding(get: { store.effort }, set: { store.effort = $0 })) {
                 ForEach(Effort.allCases) { Text($0.label).tag($0) }
             }
-            Text(store.effort.help).font(.caption).foregroundStyle(.secondary)
+            Text(store.effort.help + " Default for new conversations; each conversation remembers its own.").font(.caption).foregroundStyle(.secondary)
             Picker("Text size", selection: $textZoom) {
                 ForEach(TextZoom.steps, id: \.self) { Text("\(Int(($0 * 100).rounded()))%").tag($0) }
             }

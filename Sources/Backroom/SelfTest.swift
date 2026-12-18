@@ -23,6 +23,10 @@ enum SelfTest {
             runProtocolTest()
             return
         }
+        if env["BACKROOM_SELFTEST_STREAM"] != nil {
+            runStreamTest(dir)
+            return
+        }
         if env["BACKROOM_SELFTEST_APPLY_STATE"] != nil {
             runApplyStateTest()
             return
@@ -185,6 +189,73 @@ enum SelfTest {
         }
     }
 
+    // MARK: Partial streaming check
+
+    /// Runs a fake `claude` that speaks `--include-partial-messages`: the reply must appear in
+    /// growing pieces and end with the exact final text (no duplicated blocks).
+    private static func runStreamTest(_ dir: String) {
+        let script = dir + "/fake-claude-stream.sh"
+        let body = #"""
+        #!/bin/sh
+        read line
+        echo '{"type":"system","subtype":"init","session_id":"11111111-2222-3333-4444-555555555555","slash_commands":[]}'
+        sleep 0.1
+        echo '{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_stream_1"}}}'
+        echo '{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}}'
+        echo '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Think "}}}'
+        sleep 0.1
+        echo '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hard."}}}'
+        echo '{"type":"assistant","message":{"id":"msg_stream_1","content":[{"type":"thinking","thinking":"Think hard."}],"usage":{"input_tokens":100}}}'
+        echo '{"type":"stream_event","event":{"type":"content_block_stop","index":0}}'
+        echo '{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}}'
+        echo '{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Hello"}}}'
+        sleep 0.15
+        echo '{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":", "}}}'
+        sleep 0.15
+        echo '{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"world"}}}'
+        echo '{"type":"assistant","message":{"id":"msg_stream_1","content":[{"type":"text","text":"Hello, world"}],"usage":{"input_tokens":100}}}'
+        echo '{"type":"stream_event","event":{"type":"content_block_stop","index":1}}'
+        echo '{"type":"stream_event","event":{"type":"message_stop"}}'
+        sleep 0.1
+        echo '{"type":"result","subtype":"success","is_error":false,"modelUsage":{"fake":{"inputTokens":10,"cacheReadInputTokens":0,"outputTokens":5,"contextWindow":1000000}}}'
+        sleep 0.3
+        """#
+        try? body.write(toFile: script, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script)
+        setenv("BACKROOM_CLAUDE_PATH", script, 1)
+        let session = ClaudeSession(project: Project(name: "stream", path: dir))
+        let provider = Provider(name: "Fake", baseURL: "http://127.0.0.1:1", keychainService: "",
+                                mainModel: "fake", proModel: "", fastModel: "")
+        var seen: [String] = []
+        let started = Date()
+        session.send("hi", images: [], effort: .thorough, provider: provider)
+        timer = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                var assistant = ""
+                var thinking = ""
+                for item in session.items {
+                    switch item {
+                    case .assistant(_, let t): assistant = t
+                    case .thinking(_, let t, _): thinking = t
+                    default: break
+                    }
+                }
+                if !assistant.isEmpty, seen.last != assistant { seen.append(assistant) }
+                if (!session.busy && Date().timeIntervalSince(started) > 0.3) || Date().timeIntervalSince(started) > 8 {
+                    let finalAssistant = session.items.compactMap { if case .assistant(_, let t) = $0 { return t } else { return nil } }.joined()
+                    let finalThinking = session.items.compactMap { if case .thinking(_, let t, _) = $0 { return t } else { return nil } }.joined()
+                    let progressive = seen.count >= 2 && seen.first != "Hello, world" && seen.last == "Hello, world"
+                    let ok = progressive && finalAssistant == "Hello, world" && finalThinking == "Think hard."
+                    print("STREAM seen:", seen)
+                    print("STREAM final thinking:", finalThinking, "| assistant:", finalAssistant)
+                    print("STREAM:", ok ? "PASS" : "FAIL")
+                    session.stop()
+                    exit(0)
+                }
+            }
+        }
+    }
+
     // MARK: Tailscale / remote protocol checks
 
     /// Decode a Windows-shaped state and session into AppStore and check the remote-aware views,
@@ -323,6 +394,7 @@ enum SelfTest {
         a.contextUsed = 12_345
         a.costCNY = 0.42
         a.mode = .plan
+        a.effort = .thorough
         a.draft = "draft text"
         let snap = a.hostSnapshot()
         let b = ClaudeSession(project: Project(name: "b", path: "/tmp"))
@@ -331,7 +403,7 @@ enum SelfTest {
               "busy:", b.busy, "sid:", b.sessionID ?? "nil", "ctx:", b.contextUsed,
               "mode:", b.mode.rawValue, "draft:", b.draft)
         var ok = b.items.count == 5 && b.pending.count == 1 && b.queue.count == 1 && b.busy
-            && b.sessionID == "sid-1" && b.contextUsed == 12_345 && b.mode == .plan && b.draft == "draft text"
+            && b.sessionID == "sid-1" && b.contextUsed == 12_345 && b.mode == .plan && b.effort == .thorough && b.draft == "draft text"
             && b.queue.first?.id == "q1" && b.pending.first?.id == "req1"
             && ToolMeta.store["t-tool1"]?.kind == .run && ToolMeta.store["t-tool1"]?.label == "List files"
         if case .user(let id, let text, let imgs, let files) = b.items[0] {

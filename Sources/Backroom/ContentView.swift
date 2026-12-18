@@ -84,6 +84,7 @@ struct ChatView: View {
     @State private var slashIndex = 0
     @State private var metrics = ScrollMetricsBox()
     @State private var showJumpToBottom = false
+    @State private var scrollToBottomOnSend = false
     @State private var remoteDraftKey: String?
     @AppStorage("showInspector") private var showInspector = true
 
@@ -175,12 +176,19 @@ struct ChatView: View {
                 }
                 // Follow the reply while it streams (text grows in place, so count alone misses it),
                 // but only when the owner is already at the bottom so scrolling up stays put.
+                // Sending a message jumps to the bottom once; a queued message or a new turn
+                // never yanks you down while you are reading above.
                 .onReceive(session.$items) { _ in
-                    guard session.busy, metrics.distanceFromBottom < 80 else { return }
+                    if scrollToBottomOnSend {
+                        scrollToBottomOnSend = false
+                        DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
+                        return
+                    }
+                    guard metrics.distanceFromBottom < 80 else { return }
                     DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
                 .onChange(of: session.busy) { _, busy in
-                    if busy || metrics.distanceFromBottom < 80 {
+                    if !busy && metrics.distanceFromBottom < 80 {
                         proxy.scrollTo("bottom", anchor: .bottom)
                     }
                 }
@@ -238,11 +246,11 @@ struct ChatView: View {
         .navigationSubtitle(project.path.replacingOccurrences(of: store.homePath, with: "~"))
         .toolbar {
             ToolbarItemGroup {
-                Picker("Effort", selection: Binding(get: { store.effort }, set: { store.effort = $0 })) {
+                Picker("Effort", selection: Binding(get: { session.effort }, set: { session.setEffort($0) })) {
                     ForEach(Effort.allCases) { Text($0.label).tag($0).help($0.help) }
                 }
                 .pickerStyle(.segmented)
-                .help(store.effort.help)
+                .help(session.effort.help + " (this conversation only)")
                 TerminalPicker()
                 if store.activeProvider.offPeakHalfPrice { RateBadge() }
                 FAQToolbarButton()
@@ -474,7 +482,16 @@ struct ChatView: View {
             session.items.append(.note(text: "No API key for \(provider.name). Add it in Settings → Providers."))
             return
         }
-        session.send(text, images: attachments, effort: store.effort, provider: provider)
+        if !session.busy {
+            scrollToBottomOnSend = true
+            // If the send never produces an item (e.g. a failed remote RPC), drop the flag so
+            // a later update does not jump the chat unexpectedly.
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                scrollToBottomOnSend = false
+            }
+        }
+        session.send(text, images: attachments, effort: session.effort, provider: provider)
         draft = ""
         attachments = []
     }

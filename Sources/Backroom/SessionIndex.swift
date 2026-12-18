@@ -15,6 +15,8 @@ struct SessionInfo: Identifiable, Hashable {
 
 enum SessionIndex {
     static var namesFile: String { Paths.configDir + "/backroom-session-names.json" }
+    /// Per-conversation Effort level (session id -> quick/standard/thorough).
+    static var effortsFile: String { Paths.configDir + "/backroom-session-efforts.json" }
     /// First-prompt titles by transcript path, kept until the file's mtime or size changes.
     private static var titleCache: [String: (mtime: Date, size: Int, title: String?)] = [:]
     private static let cacheLock = NSLock()
@@ -38,6 +40,22 @@ enum SessionIndex {
         var d = names()
         d[id] = title.trimmingCharacters(in: .whitespaces).isEmpty ? nil : title
         if let data = try? JSONEncoder().encode(d) { FileManager.default.createFile(atPath: namesFile, contents: data) }
+    }
+
+    static func efforts() -> [String: String] {
+        guard let data = FileManager.default.contents(atPath: effortsFile),
+              let d = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return d
+    }
+
+    /// Remembers the Effort level chosen in one conversation (shared file name with Windows).
+    static func setEffort(_ effort: Effort, for id: String) {
+        guard !id.isEmpty else { return }
+        var d = efforts()
+        guard d[id] != effort.rawValue else { return }
+        d[id] = effort.rawValue
+        try? FileManager.default.createDirectory(atPath: Paths.configDir, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(d) { FileManager.default.createFile(atPath: effortsFile, contents: data) }
     }
 
     static func list(projectPath: String) -> [SessionInfo] {

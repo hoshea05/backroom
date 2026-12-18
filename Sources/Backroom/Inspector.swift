@@ -23,7 +23,7 @@ struct InspectorView: View {
                     row("Folder", URL(fileURLWithPath: project.path).lastPathComponent)
                         .help(project.path.replacingOccurrences(of: store.homePath, with: "~"))
                     row("Provider", provider.name)
-                    row("Model", store.effort.worker(provider).replacingOccurrences(of: "[1m]", with: ""))
+                    row("Model", session.effort.worker(provider).replacingOccurrences(of: "[1m]", with: ""))
                 }
 
                 section("Usage") {
@@ -75,7 +75,7 @@ struct InspectorView: View {
                     ProgressView(value: min(used / limit, 1))
                         .tint(used / limit > 0.7 ? .red : theme.accent)
                     Button {
-                        session.compact(effort: store.effort, provider: provider)
+                        session.compact(effort: session.effort, provider: provider)
                     } label: {
                         Label(session.compacting ? "Compacting…" : "Compact", systemImage: "rectangle.compress.vertical")
                     }

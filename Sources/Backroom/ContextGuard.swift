@@ -25,7 +25,7 @@ struct ContextGuard: View {
                 }
                 Spacer(minLength: 8)
                 Button(session.compacting ? "Compacting…" : "Compact") {
-                    session.compact(effort: store.effort, provider: store.activeProvider)
+                    session.compact(effort: session.effort, provider: store.activeProvider)
                 }
                 .disabled(session.compacting || working)
                 Button(working ? "Writing note…" : "New session") {

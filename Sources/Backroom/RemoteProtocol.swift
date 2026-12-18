@@ -395,6 +395,7 @@ extension ClaudeSession {
             "activeSeconds": activeSeconds,
             "compacting": compacting,
             "mode": mode.rawValue,
+            "effort": effort.rawValue,
             "stepsPerTurn": stepsPerTurn,
             "draft": draft,
             "queue": queueOut,
@@ -510,6 +511,7 @@ extension ClaudeSession {
         activeSeconds = JSONHelp.num(json["activeSeconds"]) ?? 0
         compacting = JSONHelp.bool(json["compacting"])
         if let raw = JSONHelp.str(json["mode"]), let m = PermissionMode(rawValue: raw) { mode = m }
+        if let raw = JSONHelp.str(json["effort"]), let e = Effort(rawValue: raw) { effort = e }
         stepsPerTurn = JSONHelp.num(json["stepsPerTurn"]) ?? 15
         draft = JSONHelp.str(json["draft"]) ?? ""
     }
@@ -758,7 +760,7 @@ extension AppStore {
             if provider.needsKey && !KeyStore.hasKey(provider.keychainService) {
                 s.items.append(.note(text: "No API key for \(provider.name). Add it in Settings → Providers."))
             } else {
-                s.send(text, images: atts, effort: localEffort, provider: provider)
+                s.send(text, images: atts, effort: s.effort, provider: provider)
             }
             return NSNull()
         case "removeQueued":
@@ -772,7 +774,7 @@ extension AppStore {
             return NSNull()
         case "compact":
             if let s = localActiveSessionForDispatch() {
-                s.compact(effort: localEffort, provider: localActiveProvider)
+                s.compact(effort: s.effort, provider: localActiveProvider)
             }
             return NSNull()
         case "interrupt":
@@ -811,6 +813,14 @@ extension AppStore {
             }
             return NSNull()
         case "setEffort":
+            // Toolbar picker: Effort belongs to the active conversation (saved per session).
+            if let raw = payload as? String, let e = Effort(rawValue: raw) {
+                if let s = localActiveSessionForDispatch() { s.setEffort(e) }
+                objectWillChange.send()
+            }
+            return NSNull()
+        case "setDefaultEffort":
+            // Settings: the default for new conversations.
             if let raw = payload as? String, let e = Effort(rawValue: raw) {
                 effortRaw = e.rawValue
                 objectWillChange.send()

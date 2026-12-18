@@ -60,6 +60,10 @@ final class ClaudeSession: ObservableObject {
     @Published var activeSeconds: Double = 0
     @Published var compacting = false
     @Published var mode: PermissionMode = .auto
+    /// Effort chosen for this conversation (saved per session; new sessions start from Settings).
+    @Published var effort: Effort = .standard
+    /// Called when the Effort choice changes (AppStore persists it for this session).
+    var onEffortChange: ((Effort) -> Void)?
     /// Called when Claude Code changes the mode itself (e.g. leaving plan mode).
     var onModeChange: ((PermissionMode) -> Void)?
     /// Current effort and provider for sending the next queued message (set by AppStore).
@@ -102,6 +106,22 @@ final class ClaudeSession: ObservableObject {
     private var buffer = Data()
     private var lastUsage: [String: [String: Any]] = [:]
     private var startedEffort: Effort?
+
+    /// One content block streamed with `--include-partial-messages`. Deltas accumulate in
+    /// `text`; the published item is refreshed at most ~25 times a second so a long reply
+    /// appears line by line without rebuilding the chat for every token.
+    private struct StreamBlock {
+        let mid: String
+        let kind: String
+        let itemID: String
+        let base: String
+        let startedAt: Date
+        var text = ""
+        var finalized = false
+    }
+    private var streamMid: String?
+    private var streamBlocks: [Int: StreamBlock] = [:]
+    private var streamFlushScheduled = false
 
     /// `background: true` reads the transcript off the main thread so the window never stalls.
     init(project: Project, resume: SessionInfo? = nil, background: Bool = false) {
@@ -157,6 +177,8 @@ final class ClaudeSession: ObservableObject {
     // MARK: Start / stop
 
     static func claudePath() -> String? {
+        if let p = ProcessInfo.processInfo.environment["BACKROOM_CLAUDE_PATH"], !p.isEmpty,
+           FileManager.default.isExecutableFile(atPath: p) { return p }
         let candidates = [Paths.home + "/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
@@ -188,7 +210,8 @@ final class ClaudeSession: ObservableObject {
             return
         }
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
-                    "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", mode.cliMode,
+                    "--verbose", "--include-partial-messages",
+                    "--permission-prompt-tool", "stdio", "--permission-mode", mode.cliMode,
                     "--allow-dangerously-skip-permissions"]
         args += ["--settings", provider.settingsJSON()]
         // A resumed conversation keeps its old model name otherwise.
@@ -238,6 +261,9 @@ final class ClaudeSession: ObservableObject {
                 self.finishRunningTools()
                 self.bgTasks = []
                 self.backgroundRequested = []
+                self.flushStreamItems()
+                self.streamMid = nil
+                self.streamBlocks.removeAll()
                 if proc.terminationStatus != 0 && proc.terminationReason != .uncaughtSignal {
                     self.items.append(.note(text: "Session ended (exit \(proc.terminationStatus))."))
                 }
@@ -360,6 +386,18 @@ final class ClaudeSession: ObservableObject {
             return false
         }
         return true
+    }
+
+    /// Change this conversation's Effort level. On a remote terminal it goes over RPC.
+    func setEffort(_ e: Effort) {
+        if let rb = remoteBridge {
+            effort = e
+            rb.fire("setEffort", e.rawValue)
+            return
+        }
+        guard e != effort else { return }
+        effort = e
+        onEffortChange?(e)
     }
 
     /// Change how much runs without asking; applies immediately to a running session.
@@ -507,9 +545,134 @@ final class ClaudeSession: ObservableObject {
         }
     }
 
+    // MARK: Partial streaming
+
+    private func handleStreamEvent(_ o: [String: Any]) {
+        // Subagent (reviewer) output stays hidden, like its final assistant messages.
+        if o["parent_tool_use_id"] is String { return }
+        guard let ev = o["event"] as? [String: Any], let kind = ev["type"] as? String else { return }
+        switch kind {
+        case "message_start":
+            let mid = ((ev["message"] as? [String: Any])?["id"] as? String) ?? UUID().uuidString
+            streamMid = mid
+            streamBlocks.removeAll()
+        case "content_block_start":
+            guard let idx = ev["index"] as? Int, let mid = streamMid,
+                  let cb = ev["content_block"] as? [String: Any], let type = cb["type"] as? String else { return }
+            let now = Date()
+            if type == "text" {
+                let itemID = "a-" + mid
+                var base = ""
+                if let i = items.firstIndex(where: { $0.id == itemID }), case .assistant(_, let old) = items[i] {
+                    base = old
+                } else {
+                    items.append(.assistant(id: mid, text: ""))
+                }
+                streamBlocks[idx] = StreamBlock(mid: mid, kind: "text", itemID: itemID, base: base, startedAt: now)
+            } else if type == "thinking" {
+                let itemID = "k-" + mid
+                var base = ""
+                if let i = items.firstIndex(where: { $0.id == itemID }), case .thinking(_, let old, _) = items[i] {
+                    base = old.isEmpty ? "" : old + "\n\n"
+                } else {
+                    items.append(.thinking(id: mid, text: "", seconds: 0))
+                }
+                streamBlocks[idx] = StreamBlock(mid: mid, kind: "thinking", itemID: itemID, base: base, startedAt: now)
+            }
+        case "content_block_delta":
+            guard let idx = ev["index"] as? Int, var block = streamBlocks[idx],
+                  let delta = ev["delta"] as? [String: Any], let dt = delta["type"] as? String else { return }
+            if block.kind == "text", dt == "text_delta", let t = delta["text"] as? String {
+                block.text += t
+                streamBlocks[idx] = block
+                scheduleStreamFlush()
+            } else if block.kind == "thinking", dt == "thinking_delta", let t = delta["thinking"] as? String {
+                block.text += t
+                streamBlocks[idx] = block
+                scheduleStreamFlush()
+            }
+        case "message_stop":
+            flushStreamItems()
+            let ab = (ev["abandoned_blocks"] as? [String: Any]) ?? (o["abandoned_blocks"] as? [String: Any])
+            let fromIdx = (ab?["from_block_index"] as? Int) ?? Int.max
+            removeProvisionalBlocks(from: fromIdx)
+            streamMid = nil
+            streamBlocks.removeAll()
+        default:
+            break
+        }
+    }
+
+    /// A block that never got its final `assistant` event (empty block, or a stream the CLI
+    /// abandoned before retrying) must not leave an empty/stale bubble behind.
+    private func removeProvisionalBlocks(from abandonedFrom: Int) {
+        let sorted = streamBlocks.keys.sorted(by: >)
+        for idx in sorted {
+            guard let b = streamBlocks[idx] else { continue }
+            if b.finalized && idx < abandonedFrom { continue }
+            guard let i = items.firstIndex(where: { $0.id == b.itemID }) else { continue }
+            var base = b.base
+            if b.kind == "thinking", base.hasSuffix("\n\n") { base = String(base.dropLast(2)) }
+            if base.isEmpty {
+                items.remove(at: i)
+            } else if case .thinking(_, _, let secs) = items[i] {
+                items[i] = .thinking(id: b.mid, text: base, seconds: secs)
+            } else {
+                items[i] = .assistant(id: b.mid, text: base)
+            }
+        }
+    }
+
+    private func scheduleStreamFlush() {
+        guard !streamFlushScheduled else { return }
+        streamFlushScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.streamFlushScheduled = false
+                self.flushStreamItems()
+            }
+        }
+    }
+
+    private func flushStreamItems() {
+        for (_, block) in streamBlocks where !block.finalized && !block.text.isEmpty {
+            guard let i = items.firstIndex(where: { $0.id == block.itemID }) else { continue }
+            switch items[i] {
+            case .assistant:
+                items[i] = .assistant(id: block.mid, text: block.base + block.text)
+            case .thinking(_, _, let secs):
+                items[i] = .thinking(id: block.mid, text: block.base + block.text, seconds: secs)
+            default:
+                break
+            }
+        }
+    }
+
+    private func takeStreamBlock(mid: String, kind: String) -> (Int, StreamBlock)? {
+        for idx in streamBlocks.keys.sorted() {
+            if var b = streamBlocks[idx], !b.finalized, b.kind == kind, b.mid == mid {
+                b.finalized = true
+                streamBlocks[idx] = b
+                return (idx, b)
+            }
+        }
+        return nil
+    }
+
     private func handle(_ o: [String: Any]) {
         defer { lastEvent = Date() }
-        switch o["type"] as? String {
+        if o["type"] as? String == "stream_event" {
+            handleStreamEvent(o)
+            return
+        }
+        // Flush queued streamed text before a real event (not for the system events the CLI
+        // interleaves between deltas, which would defeat the ~25 fps coalescing).
+        let eventType = o["type"] as? String
+        if eventType == "assistant" || eventType == "user" || eventType == "result" {
+            flushStreamItems()
+        }
+        switch eventType {
         case "system":
             if o["subtype"] as? String == "init", let sid = o["session_id"] as? String {
                 sessionID = sid
@@ -540,18 +703,39 @@ final class ClaudeSession: ObservableObject {
                 case "thinking":
                     let t = ((block["thinking"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                     if t.isEmpty || isSub { continue }
-                    let secs = max(1, Date().timeIntervalSince(lastEvent))
-                    if let i = items.firstIndex(where: { $0.id == "k-" + mid }),
-                       case .thinking(_, let old, let s) = items[i] {
-                        items[i] = .thinking(id: mid, text: old + "\n\n" + t, seconds: s + secs)
+                    if let (idx, sb) = takeStreamBlock(mid: mid, kind: "thinking") {
+                        streamBlocks[idx]?.finalized = true
+                        streamBlocks[idx]?.text = t
+                        let secs = max(1, Date().timeIntervalSince(sb.startedAt))
+                        if let i = items.firstIndex(where: { $0.id == sb.itemID }),
+                           case .thinking(_, _, let oldSecs) = items[i] {
+                            items[i] = .thinking(id: mid, text: sb.base + t, seconds: oldSecs + (replaying ? 0 : secs))
+                        } else {
+                            items.append(.thinking(id: mid, text: sb.base + t, seconds: replaying ? 0 : secs))
+                        }
                     } else {
-                        items.append(.thinking(id: mid, text: t, seconds: replaying ? 0 : secs))
+                        let secs = max(1, Date().timeIntervalSince(lastEvent))
+                        if let i = items.firstIndex(where: { $0.id == "k-" + mid }),
+                           case .thinking(_, let old, let s) = items[i] {
+                            items[i] = .thinking(id: mid, text: old + "\n\n" + t, seconds: s + secs)
+                        } else {
+                            items.append(.thinking(id: mid, text: t, seconds: replaying ? 0 : secs))
+                        }
                     }
                 case "text":
                     let t = (block["text"] as? String) ?? ""
                     if t.isEmpty || isSub { continue }
-                    if let i = items.firstIndex(where: { $0.id == "a-" + mid }),
-                       case .assistant(_, let old) = items[i] {
+                    if let (idx, sb) = takeStreamBlock(mid: mid, kind: "text") {
+                        streamBlocks[idx]?.finalized = true
+                        streamBlocks[idx]?.text = t
+                        if let i = items.firstIndex(where: { $0.id == sb.itemID }),
+                           case .assistant = items[i] {
+                            items[i] = .assistant(id: mid, text: sb.base + t)
+                        } else {
+                            items.append(.assistant(id: mid, text: sb.base + t))
+                        }
+                    } else if let i = items.firstIndex(where: { $0.id == "a-" + mid }),
+                              case .assistant(_, let old) = items[i] {
                         items[i] = .assistant(id: mid, text: old + t)
                     } else {
                         items.append(.assistant(id: mid, text: t))

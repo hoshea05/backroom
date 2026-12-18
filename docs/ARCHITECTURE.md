@@ -36,6 +36,9 @@ Backroom.app (SwiftUI)
 - `RemoteClient.swift`: client for another machine's host (SSE stream + RPC).
 - `UsageLog.swift`: daily spend history and the balance ETA; merges local + peer maps
   (`backroom-usage-peers.json`) into one shared pace (mirrors `windows/src/usage.js`).
+- `SessionIndex.swift` also stores per-conversation Effort (`backroom-session-efforts.json`,
+  shared file name with Windows); `ClaudeSession` runs Claude Code with
+  `--include-partial-messages` and coalesces `stream_event` deltas into the chat (~25 fps).
 - `RemoteProtocol.swift`: the state/session JSON shared with the Windows line, the remote
   session proxy (ClaudeSession forwarding actions over RPC) and the host RPC handlers.
   AppStore keeps this Mac's local data separate from the remote mirror, so switching back to

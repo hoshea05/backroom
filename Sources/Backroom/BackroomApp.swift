@@ -209,11 +209,29 @@ final class AppStore: ObservableObject {
             modeRaw = newValue.rawValue; objectWillChange.send()
         }
     }
+    /// Default Effort for new conversations (Settings). Each conversation saves its own.
     var effort: Effort {
         get { Effort(rawValue: remoteMirror?.effortRaw ?? effortRaw) ?? .standard }
         set {
-            if remoteMirror != nil { rpcFire("setEffort", newValue.rawValue); return }
+            if remoteMirror != nil { rpcSetDefaultEffort(newValue); return }
             effortRaw = newValue.rawValue; objectWillChange.send()
+        }
+    }
+
+    /// Remote Settings default: new hosts take `setDefaultEffort`; older hosts only know
+    /// `setEffort` (their global default), so fall back to that.
+    private func rpcSetDefaultEffort(_ e: Effort) {
+        guard let client = terminalClient else { return }
+        Task { [weak self] in
+            do {
+                _ = try await client.rpc("setDefaultEffort", e.rawValue)
+            } catch {
+                do {
+                    _ = try await client.rpc("setEffort", e.rawValue)
+                } catch {
+                    self?.remoteAlert = error.localizedDescription
+                }
+            }
         }
     }
     var activeProvider: Provider {
@@ -340,8 +358,20 @@ final class AppStore: ObservableObject {
             guard let info = localClaudeLists[project.id]?.first(where: { $0.file == file }) else { return nil }
             s = ClaudeSession(project: project, resume: info, background: true)   // read-only until continued
         }
+        // Each conversation remembers its own Effort; a saved one wins, else the default.
+        if let id = s.sessionID, let saved = SessionIndex.efforts()[id].flatMap(Effort.init(rawValue:)) {
+            s.effort = saved
+        } else {
+            s.effort = localEffort
+        }
+        s.onEffortChange = { [weak self, weak s] e in
+            guard let self, let s else { return }
+            if let id = s.sessionID { SessionIndex.setEffort(e, for: id) }
+            self.objectWillChange.send()
+        }
         s.onSessionID = { [weak self, weak s] sid in
             guard let self, let s else { return }
+            SessionIndex.setEffort(s.effort, for: sid)
             let key = Selection.session(project: project.id, id: sid)
             if self.sessions[key] == nil {
                 self.sessions[key] = s
@@ -365,11 +395,11 @@ final class AppStore: ObservableObject {
             self.modeRaw = m.rawValue
             self.objectWillChange.send()
         }
-        s.sendConfig = { [weak self] in
+        s.sendConfig = { [weak self, weak s] in
             guard let self else { return nil }
             let provider = self.localActiveProvider
             if provider.needsKey && !KeyStore.hasKey(provider.keychainService) { return nil }
-            return (effort: self.localEffort, provider: provider)
+            return (effort: s?.effort ?? self.localEffort, provider: provider)
         }
         sessions[sel] = s
         sessionSinks[ObjectIdentifier(s)] = s.objectWillChange.sink { [weak self, weak s] _ in
@@ -891,6 +921,10 @@ final class AppStore: ObservableObject {
         guard let state = json["state"] as? [String: Any] else { return }
         let proxy = remoteProxySession()
         proxy.applyRemoteSnapshot(state)
+        // Older hosts have no per-session Effort in the snapshot; use their state's effort.
+        if state["effort"] == nil, let raw = remoteMirror?.effortRaw, let e = Effort(rawValue: raw) {
+            proxy.effort = e
+        }
     }
 
     // MARK: Terminal management
