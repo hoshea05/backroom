@@ -42,6 +42,7 @@ class RemoteClient extends EventEmitter {
     this.abort = null;
     this.retryTimer = null;
     this.onlineWaiters = [];
+    this.lastResyncAt = 0;
   }
 
   get baseUrl() {
@@ -102,7 +103,7 @@ class RemoteClient extends EventEmitter {
     this.abort = ctl;
     let res;
     try {
-      res = await this.fetchImpl(`${this.baseUrl}/events`, {
+      res = await this.fetchImpl(`${this.baseUrl}/events?patch=1`, {
         signal: ctl.signal,
         headers: { Accept: 'text/event-stream' },
       });
@@ -152,9 +153,37 @@ class RemoteClient extends EventEmitter {
         for (const w of waiters) w.resolve();
       }
     } else if (event === 'session') {
-      this.lastSession = data;
-      this.emit('session', data);
+      if (data && data.itemsFrom !== undefined && data.itemsFrom !== null) {
+        // Incremental snapshot: relative to the full snapshot held for the same key.
+        const base = this.lastSession;
+        const from = data.itemsFrom;
+        const baseItems = base && base.state && Array.isArray(base.state.items) ? base.state.items : null;
+        const tail = Array.isArray(data.items) ? data.items : null;
+        if (!base || base.key !== data.key || !baseItems || !tail || !Number.isInteger(from) || from < 0 || from > baseItems.length) {
+          this.requestResync();
+          return;
+        }
+        const merged = {
+          key: data.key,
+          state: { ...(data.state || {}), items: baseItems.slice(0, from).concat(tail) },
+        };
+        this.lastSession = merged;
+        this.emit('session', merged);
+      } else {
+        this.lastSession = data;
+        this.emit('session', data);
+      }
     }
+  }
+
+  // A patch could not be applied (late state, changed key, missing base): ask the host to
+  // reset its baselines and send a full snapshot, at most once a second.
+  requestResync() {
+    const now = Date.now();
+    if (now - this.lastResyncAt < 1000) return;
+    this.lastResyncAt = now;
+    if (this.stopped || !this.started) return;
+    this.rpc('resyncSession', null, 5000).catch(() => {});
   }
 
   waitOnline(timeoutMs = 6000) {

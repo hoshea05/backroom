@@ -172,6 +172,12 @@ function buildHandlers() {
       if (store.usageLog.mergePeer(id, payload.days)) store.emitState();
       return null;
     },
+    // A controlling client could not apply an incremental session patch: forget every
+    // client's baseline and push the current state and conversation in full.
+    resyncSession: () => {
+      if (hostServerRef) hostServerRef.resync();
+      return null;
+    },
     openPath: (p) => shell.openPath(String(p || '')),
     showInFolder: (p) => shell.showItemInFolder(String(p || '')),
     openExternal: (url) => {

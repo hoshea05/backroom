@@ -46,6 +46,7 @@ const REMOTE_ALLOWED = new Set([
   'setDraft',
   'refreshBalance',
   'shareUsage',
+  'resyncSession',
   'saveProvider',
   'addProvider',
   'removeProvider',

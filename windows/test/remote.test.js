@@ -417,6 +417,272 @@ test('usage: daily spend is shared across terminals (ping, state and push)', asy
   }
 });
 
+// --- Incremental session snapshots (GET /events?patch=1) ---
+
+function sseReader(response) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  const queue = [];
+  let pending = null;
+  let closed = false;
+  (async () => {
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let idx;
+        while ((idx = buf.search(/\r?\n\r?\n/)) >= 0) {
+          const sep = buf.slice(idx).match(/^\r?\n\r?\n/)[0];
+          const block = buf.slice(0, idx);
+          buf = buf.slice(idx + sep.length);
+          let event = 'message';
+          const dataLines = [];
+          for (const raw of block.split(/\r?\n/)) {
+            if (!raw || raw.startsWith(':')) continue;
+            const i = raw.indexOf(':');
+            const field = i < 0 ? raw : raw.slice(0, i);
+            let v = i < 0 ? '' : raw.slice(i + 1);
+            if (v.startsWith(' ')) v = v.slice(1);
+            if (field === 'event') event = v;
+            else if (field === 'data') dataLines.push(v);
+          }
+          if (!dataLines.length) continue;
+          const item = { event, data: JSON.parse(dataLines.join('\n')) };
+          if (pending) {
+            const p = pending;
+            pending = null;
+            p.resolve(item);
+          } else {
+            queue.push(item);
+          }
+        }
+      }
+    } catch {}
+    closed = true;
+    if (pending) {
+      const p = pending;
+      pending = null;
+      p.reject(new Error('stream closed'));
+    }
+  })();
+  return {
+    next(timeoutMs = 1000) {
+      if (queue.length) return Promise.resolve(queue.shift());
+      if (closed) return Promise.reject(new Error('stream closed'));
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          if (pending) pending = null;
+          reject(new Error('timeout waiting for event'));
+        }, timeoutMs);
+        pending = {
+          resolve: (v) => {
+            clearTimeout(timer);
+            resolve(v);
+          },
+          reject: (e) => {
+            clearTimeout(timer);
+            reject(e);
+          },
+        };
+      });
+    },
+    async nextNothing(ms = 120) {
+      const got = await this.next(ms).catch(() => null);
+      if (got) throw new Error('unexpected event: ' + JSON.stringify(got));
+    },
+    cancel() {
+      try {
+        Promise.resolve(reader.cancel()).catch(() => {});
+      } catch {}
+    },
+  };
+}
+
+test('host patches: same-session changes send only the tail, unchanged sends nothing, key change and resync send full', async () => {
+  const store = fakeStore();
+  const item = (text) => ({ type: 'note', text });
+  store.state.selectionKey = 'new:p:t';
+  store.sess = { key: 'new:p:t', state: { items: [item('a'), item('b')], draft: '' } };
+  let host;
+  const handlers = {
+    resyncSession: () => {
+      host.resync();
+      return null;
+    },
+  };
+  host = createHost({
+    store,
+    dispatch: hostDispatch(handlers),
+    bindAddress: '127.0.0.1',
+    port: 0,
+    info: { name: 'host-pc', os: 'win32', version: '0.3.0' },
+    uploadDir: tmpDir(),
+    pushMs: 10,
+    heartbeatMs: 60000,
+  });
+  const bound = await host.start();
+  const base = `http://127.0.0.1:${bound.port}`;
+  const ctl = new AbortController();
+  const res = await fetch(base + '/events?patch=1', { signal: ctl.signal });
+  const stream = sseReader(res);
+  const legacyRes = await fetch(base + '/events', { signal: ctl.signal });
+  const legacy = sseReader(legacyRes);
+  try {
+    // First push: full snapshot, with the state event before it.
+    const firstState = await stream.next();
+    assert.equal(firstState.event, 'state');
+    assert.equal(firstState.data.selectionKey, 'new:p:t');
+    const first = await stream.next();
+    assert.equal(first.event, 'session');
+    assert.equal(first.data.key, 'new:p:t');
+    assert.equal(first.data.itemsFrom, undefined);
+    assert.deepEqual(first.data.state.items.map((x) => x.text), ['a', 'b']);
+
+    // The old client got the full snapshot too.
+    await legacy.next();
+    const legacyFirst = await legacy.next();
+    assert.equal(legacyFirst.data.itemsFrom, undefined);
+    assert.equal(legacyFirst.data.state.items.length, 2);
+
+    // Appending an item sends only the metadata and the new tail from index 2.
+    store.sess.state.items.push(item('c'));
+    store.sess.state.draft = 'typing';
+    store.emitActiveSession();
+    const p1 = await stream.next();
+    assert.equal(p1.event, 'session');
+    assert.equal(p1.data.key, 'new:p:t');
+    assert.equal(p1.data.itemsFrom, 2);
+    assert.deepEqual(p1.data.items, [item('c')]);
+    assert.equal(p1.data.state.items, undefined);
+    assert.equal(p1.data.state.draft, 'typing');
+    // The old client still receives a full snapshot.
+    const legacy2 = await legacy.next();
+    assert.equal(legacy2.data.itemsFrom, undefined);
+    assert.deepEqual(legacy2.data.state.items.map((x) => x.text), ['a', 'b', 'c']);
+
+    // Changing the last item patches from the first differing index.
+    store.sess.state.items[2] = item('c2');
+    store.emitActiveSession();
+    const p2 = await stream.next();
+    assert.equal(p2.data.itemsFrom, 2);
+    assert.deepEqual(p2.data.items.map((x) => x.text), ['c2']);
+
+    // Nothing changed: nothing is sent.
+    store.emitActiveSession();
+    await stream.nextNothing();
+
+    // A different conversation is always sent in full.
+    store.state.selectionKey = 's:other';
+    store.sess = { key: 's:other', state: { items: [item('z')], draft: '' } };
+    store.emitState();
+    store.emitActiveSession();
+    const st3 = await stream.next();
+    assert.equal(st3.event, 'state');
+    const full3 = await stream.next();
+    assert.equal(full3.data.key, 's:other');
+    assert.equal(full3.data.itemsFrom, undefined);
+    assert.deepEqual(full3.data.state.items.map((x) => x.text), ['z']);
+
+    // resyncSession resets baselines and pushes the current conversation in full.
+    store.sess.state.draft = 'after resync';
+    const rpc = await (await fetch(base + '/rpc', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'resyncSession', payload: null }),
+    })).json();
+    assert.equal(rpc.ok, true);
+    const stR = await stream.next();
+    assert.equal(stR.event, 'state');
+    assert.equal(stR.data.selectionKey, 's:other');
+    const re = await stream.next();
+    assert.equal(re.event, 'session');
+    assert.equal(re.data.key, 's:other');
+    assert.equal(re.data.itemsFrom, undefined);
+    assert.deepEqual(re.data.state.items.map((x) => x.text), ['z']);
+    assert.equal(re.data.state.draft, 'after resync');
+
+    // A queued push that was older than the resync is dropped, not sent after it.
+    store.sess.state.draft = 'queued before resync';
+    store.emitActiveSession();
+    host.resync();
+    const stQ = await stream.next();
+    assert.equal(stQ.event, 'state');
+    const q = await stream.next();
+    assert.equal(q.event, 'session');
+    assert.equal(q.data.itemsFrom, undefined);
+    assert.equal(q.data.state.draft, 'queued before resync');
+    await stream.nextNothing(150);
+
+    // A session snapshot for a conversation that is no longer selected is dropped; the
+    // state event for the new selection goes out without the stale snapshot.
+    store.emit('session', { key: 's:stale', state: { items: [item('old')] } });
+    store.state.selectionKey = 's:fresh';
+    store.sess = { key: 's:fresh', state: { items: [item('fresh')], draft: '' } };
+    store.emitState();
+    const stF = await stream.next();
+    assert.equal(stF.event, 'state');
+    assert.equal(stF.data.selectionKey, 's:fresh');
+    await stream.nextNothing(150);
+    // The new conversation itself still arrives (in full, since its key changed).
+    store.emitActiveSession();
+    const fresh = await stream.next();
+    assert.equal(fresh.event, 'session');
+    assert.equal(fresh.data.key, 's:fresh');
+    assert.equal(fresh.data.itemsFrom, undefined);
+    assert.deepEqual(fresh.data.state.items.map((x) => x.text), ['fresh']);
+  } finally {
+    ctl.abort();
+    stream.cancel();
+    legacy.cancel();
+    await host.close();
+  }
+});
+
+test('remote client: merges incremental snapshots and asks to resync when out of step', async () => {
+  const rpcCalls = [];
+  const client = new RemoteClient({
+    id: '127.0.0.1',
+    ip: '127.0.0.1',
+    port: 1,
+    name: 'host-pc',
+    fetchImpl: async (url, opts) => {
+      const body = JSON.parse(opts.body);
+      rpcCalls.push(body);
+      return { ok: true, json: async () => ({ ok: true, result: null }) };
+    },
+  });
+  client.started = true;
+  const seen = [];
+  client.on('session', (s) => seen.push(s));
+  const full = { key: 's:p:x', state: { items: [{ text: 'a' }, { text: 'b' }], draft: '' } };
+  client._handleEvent('session', full);
+  assert.equal(client.lastSession.state.items.length, 2);
+
+  // Valid patch: keep the prefix, replace the tail, update metadata.
+  client._handleEvent('session', { key: 's:p:x', state: { draft: 'd' }, itemsFrom: 1, items: [{ text: 'B' }, { text: 'c' }] });
+  assert.equal(client.lastSession.state.draft, 'd');
+  assert.deepEqual(client.lastSession.state.items.map((x) => x.text), ['a', 'B', 'c']);
+  assert.equal(seen[seen.length - 1].key, 's:p:x');
+
+  // itemsFrom past the held items cannot be applied: keep the old snapshot and request resync.
+  client._handleEvent('session', { key: 's:p:x', state: {}, itemsFrom: 9, items: [] });
+  assert.deepEqual(client.lastSession.state.items.map((x) => x.text), ['a', 'B', 'c']);
+  assert.equal(rpcCalls.length, 1);
+  assert.equal(rpcCalls[0].name, 'resyncSession');
+
+  // A patch for another key is rejected too (and throttled within a second).
+  client._handleEvent('session', { key: 's:p:y', state: {}, itemsFrom: 0, items: [] });
+  assert.equal(client.lastSession.key, 's:p:x');
+  assert.equal(rpcCalls.length, 1);
+
+  // A full snapshot resets the base for the new key.
+  client._handleEvent('session', { key: 's:p:y', state: { items: [{ text: 'new' }] } });
+  assert.equal(client.lastSession.key, 's:p:y');
+  assert.equal(client.lastSession.state.items[0].text, 'new');
+});
+
 function localDayKey(date) {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
