@@ -29,12 +29,12 @@ Rules for committing, releases and working across the two lines:
 Both platforms release the **same version number**, and every version is **one GitHub
 Release** on `main`:
 - **macOS:** `Backroom-<version>-mac.dmg`
-- **Windows:** `Backroom.Setup.<version>.exe` (installer) and `Backroom.<version>.exe`
-  (portable)
+- **Windows:** `Backroom.Setup.<version>.exe` (installer)
 
 Open [Releases](https://github.com/hoshea05/backroom/releases), pick the version you want,
 and download the installer for your platform. Every installer is standalone, so any older
-version can be installed at any time.
+version can be installed at any time. (GitHub also lists automatic Source code zip/tar.gz
+links on every release; they are not installers.)
 
 ## Features (v0.1)
 - **Sidebar like the Claude app:** General (conversations not tied to a project) and your
