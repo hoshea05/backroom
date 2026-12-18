@@ -126,7 +126,9 @@ class AppStore extends EventEmitter {
   }
 
   get modeRaw() {
-    return this.prefs.get('permMode') || 'backroom-auto';
+    const v = this.prefs.get('permMode');
+    const known = models.PERMISSION_ORDER.map((k) => models.PERMISSION_MODES[k].raw);
+    return known.includes(v) ? v : models.PERMISSION_MODES.auto.raw;
   }
 
   set modeRaw(v) {
@@ -709,6 +711,12 @@ class AppStore extends EventEmitter {
       return;
     }
     s.send(text, attachments || [], this.effort, provider);
+  }
+
+  stopProcessActive(procId) {
+    const s = this.selection ? this.sessionFor(this.selection) : null;
+    if (s) return s.stopProcess(procId);
+    return false;
   }
 
   removeQueuedActive(id) {

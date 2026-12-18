@@ -20,8 +20,6 @@ const EFFORT_HELP = {
 };
 const PERM_MODES = [
   { raw: 'backroom-auto', label: 'Auto', help: 'Runs what it judges lower-risk, asks for the rest' },
-  { raw: 'default', label: 'Manual', help: 'Asks before edits and most commands' },
-  { raw: 'acceptEdits', label: 'Accept edits', help: 'Edits project files without asking' },
   { raw: 'plan', label: 'Plan', help: 'Explores and presents a plan before editing' },
   { raw: 'bypassPermissions', label: 'Bypass permissions', help: 'Runs everything without asking' },
 ];
@@ -51,6 +49,7 @@ const ui = {
   showAllOutputs: new Set(),
   dismissedGuard: new Map(),
   modeMenuOpen: false,
+  peakOpen: false,
   settingsOpen: false,
   settingsTab: 'general',
   settingsProviders: [],
@@ -611,7 +610,7 @@ function renderToolbar() {
       <select id="provider-select" title="Model provider (edit in Settings)">
         ${S.providers.map((pr) => `<option value="${esc(pr.id)}" ${pr.id === p.id ? 'selected' : ''}>${esc(pr.name)}</option>`).join('')}
       </select>
-      ${p.offPeakHalfPrice ? '<span id="rate-badge" class="rate-badge"></span>' : ''}
+      ${p.offPeakHalfPrice ? '<div class="peak-wrap"><button type="button" id="rate-badge" class="rate-badge"></button><div id="peak-popover" class="peak-popover hidden"></div></div>' : ''}
       <button type="button" class="tb-btn" data-tb="faq" title="What each Effort does and which models it uses">${icon('help', 15)}<span>FAQ</span></button>
       <button type="button" class="tb-btn" data-tb="new-session" title="Start a fresh conversation in this project">${icon('edit', 14)}<span>New Session</span></button>
       <button type="button" class="tb-btn ${S.prefs.showInspector ? 'active' : ''}" data-tb="inspector" title="Show or hide the info panel">${icon('info', 15)}<span>Info</span></button>
@@ -644,16 +643,33 @@ function updateRateBadge() {
   } catch {}
   badge.innerHTML = `<span class="dot ${peak ? 'orange' : 'green'}"></span><span>${peak ? 'Peak' : 'Off-peak ½'}</span>`;
   let title = '';
-  if (until) title += (peak ? 'Full price until ' : 'Half price until ') + timeLabel(until, now) + '. ';
-  title += peak
+  let untilText = '';
+  if (until) {
+    untilText = (peak ? 'Full price until ' : 'Half price until ') + timeLabel(until, now);
+    title += untilText + '. ';
+  }
+  const note = peak
     ? 'DeepSeek peak hours: full price. Peak is Mon–Fri 01–04 and 06–10 UTC (09–12, 14–18 Beijing). Big tasks are half price outside these hours.'
     : 'DeepSeek off-peak: half price. Peak is Mon–Fri 01–04 and 06–10 UTC (09–12, 14–18 Beijing). Chinese public holidays are off-peak all day (not detected here).';
+  title += note;
   badge.title = title;
+  const pop = $('peak-popover');
+  if (pop) {
+    pop.innerHTML = `<div class="peak-title"><span class="dot ${peak ? 'orange' : 'green'}"></span>${peak ? 'Peak — full price' : 'Off-peak — half price'}</div>${
+      untilText ? `<div class="peak-until">${esc(untilText)}</div>` : ''
+    }<div class="peak-note">${esc(note)}</div>`;
+    pop.classList.toggle('hidden', !ui.peakOpen);
+  }
 }
 
 function wireToolbar() {
   const tb = $('toolbar');
   tb.addEventListener('click', (e) => {
+    if (e.target.closest('#rate-badge')) {
+      ui.peakOpen = !ui.peakOpen;
+      updateRateBadge();
+      return;
+    }
     const seg = e.target.closest('.seg-btn');
     if (seg) {
       action('setEffort', seg.getAttribute('data-effort')).catch(apiError);
@@ -1734,7 +1750,7 @@ function renderProcesses(s) {
         : `${label}${sum ? ': ' + sum : ''}`;
       return `<div class="proc-row" title="${esc(title)}">${spin(true)}<span class="proc-name">${esc(label)}</span><span class="proc-sum">${esc(
         sum
-      )}</span><span class="proc-time" data-start="${Number(p.startedAt) || 0}">${esc(procElapsed(p.startedAt))}</span></div>`;
+      )}</span><span class="proc-time" data-start="${Number(p.startedAt) || 0}">${esc(procElapsed(p.startedAt))}</span><button type="button" class="proc-stop" data-proc-stop="${esc(p.id)}" title="${bg ? 'Stop this background task' : 'Stop the running tool (stops this turn)'}">${icon('stop', 11)}</button></div>`;
     })
     .join('');
   return inspSection('Processes', rows);
@@ -1837,6 +1853,11 @@ function renderInspector() {
 function wireInspector() {
   const ins = $('inspector');
   ins.addEventListener('click', (e) => {
+    const stopEl = e.target.closest('[data-proc-stop]');
+    if (stopEl) {
+      action('stopProcess', stopEl.getAttribute('data-proc-stop')).catch(apiError);
+      return;
+    }
     const el = e.target.closest('[data-insp]');
     if (!el) return;
     const a = el.getAttribute('data-insp');
@@ -1966,8 +1987,6 @@ time, even while a task runs.
 | Mode | What runs without asking |
 |---|---|
 | Auto (default) | reading, edits inside the project, and commands the fast model judges low-risk. Pushes, uploads, deletes outside the project, sudo, keys and release scripts are asked. If the check fails, it asks. |
-| Manual | nothing: asks before edits and most commands |
-| Accept edits | file edits; commands are still asked |
 | Plan | read-only; ends with a plan for you to approve |
 | Bypass permissions | everything (enable it in Settings first) |
 
@@ -2425,6 +2444,10 @@ function wireGlobal() {
       ui.modeMenuOpen = false;
       renderModeMenu();
     }
+    if (ui.peakOpen && !e.target.closest('.peak-wrap')) {
+      ui.peakOpen = false;
+      updateRateBadge();
+    }
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
@@ -2439,6 +2462,10 @@ function wireGlobal() {
       if (ui.modeMenuOpen) {
         ui.modeMenuOpen = false;
         renderModeMenu();
+      }
+      if (ui.peakOpen) {
+        ui.peakOpen = false;
+        updateRateBadge();
       }
     }
     if (e.key === 'F1') {

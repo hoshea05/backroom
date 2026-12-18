@@ -182,7 +182,7 @@ test('store: bypass mode needs the setting and is cleared when the setting is tu
   const ctx = setup(t);
   const { store } = ctx;
   store.setMode('bypassPermissions');
-  assert.equal(store.modeRaw, 'default');
+  assert.equal(store.modeRaw, 'backroom-auto');
   store.setPref('allowBypass', true);
   store.setMode('bypassPermissions');
   assert.equal(store.modeRaw, 'bypassPermissions');

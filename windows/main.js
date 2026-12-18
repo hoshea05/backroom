@@ -1,7 +1,7 @@
 'use strict';
 // Electron main process: window, menu, IPC and all app state.
 
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, safeStorage, nativeTheme } = require('electron');
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, shell, safeStorage, nativeTheme, screen } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -121,6 +121,7 @@ function buildHandlers() {
     clearQueue: () => store.clearQueueActive(),
     compact: () => store.compactActive(),
     interrupt: () => store.interruptActive(),
+    stopProcess: (id) => store.stopProcessActive(id),
     answer: ({ reqId, allow, always }) => store.answerActive(reqId, allow, always),
     answerQuestion: ({ reqId, answers }) => store.answerQuestionActive(reqId, answers),
     skipQuestion: ({ reqId }) => store.skipQuestionActive(reqId),
@@ -185,12 +186,76 @@ function buildHandlers() {
   };
 }
 
+const DEFAULT_WINDOW = { width: 1440, height: 920 };
+let quitting = false;
+let tray = null;
+let boundsTimer = null;
+
+function windowSize() {
+  let width = DEFAULT_WINDOW.width;
+  let height = DEFAULT_WINDOW.height;
+  const saved = prefs && prefs.get('windowBounds');
+  if (saved && typeof saved === 'object' && Number(saved.width) >= 900 && Number(saved.height) >= 580) {
+    width = Math.round(Number(saved.width));
+    height = Math.round(Number(saved.height));
+  }
+  try {
+    const area = screen.getPrimaryDisplay().workAreaSize;
+    width = Math.max(900, Math.min(width, area.width - 16));
+    height = Math.max(580, Math.min(height, area.height - 16));
+  } catch {}
+  return { width, height };
+}
+
+function saveWindowBounds() {
+  if (!win || win.isDestroyed() || !prefs) return;
+  const b = win.getNormalBounds ? win.getNormalBounds() : win.getBounds();
+  if (!b || b.width < 900 || b.height < 580) return;
+  prefs.set('windowBounds', { width: b.width, height: b.height });
+}
+
+function showWindow() {
+  if (!win || win.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function createTray() {
+  if (tray) return;
+  try {
+    tray = new Tray(path.join(__dirname, 'assets', 'icon.ico'));
+    tray.setToolTip('Backroom');
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: 'Show Backroom', click: () => showWindow() },
+        { type: 'separator' },
+        {
+          label: 'Exit',
+          click: () => {
+            quitting = true;
+            app.quit();
+          },
+        },
+      ])
+    );
+    tray.on('click', () => showWindow());
+  } catch {
+    tray = null;
+  }
+}
+
 function createWindow() {
+  const { width, height } = windowSize();
   win = new BrowserWindow({
-    width: 1280,
-    height: 840,
+    width,
+    height,
     minWidth: 900,
     minHeight: 580,
+    center: true,
     title: 'Backroom',
     backgroundColor: '#FFFFFF',
     show: false,
@@ -216,6 +281,25 @@ function createWindow() {
       console.log('[renderer]', level, message);
     });
   }
+  win.on('resize', () => {
+    if (boundsTimer) clearTimeout(boundsTimer);
+    boundsTimer = setTimeout(() => {
+      boundsTimer = null;
+      saveWindowBounds();
+    }, 350);
+  });
+  // Closing the window keeps Backroom running in the tray; Exit (menu or tray) really quits.
+  win.on('close', (e) => {
+    if (boundsTimer) {
+      clearTimeout(boundsTimer);
+      boundsTimer = null;
+    }
+    saveWindowBounds();
+    if (!quitting) {
+      e.preventDefault();
+      win.hide();
+    }
+  });
   win.on('closed', () => {
     win = null;
   });
@@ -286,10 +370,7 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (win) {
-      if (win.isMinimized()) win.restore();
-      win.focus();
-    }
+    showWindow();
   });
 
   app.whenReady().then(() => {
@@ -326,6 +407,7 @@ if (!gotLock) {
 
     buildMenu();
     createWindow();
+    createTray();
     if (process.env.BACKROOM_CAPTURE) {
       win.webContents.once('did-finish-load', () => {
         runCapture();
@@ -334,14 +416,26 @@ if (!gotLock) {
     // Open Settings window path? Settings and FAQ are in-app modals.
 
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      showWindow();
     });
   });
 
   app.on('window-all-closed', () => {
-    app.quit();
+    if (quitting) app.quit();
   });
   app.on('before-quit', () => {
+    quitting = true;
+    if (boundsTimer) {
+      clearTimeout(boundsTimer);
+      boundsTimer = null;
+    }
+    saveWindowBounds();
+    if (tray) {
+      try {
+        tray.destroy();
+      } catch {}
+      tray = null;
+    }
     if (store) store.stopAll();
   });
 }

@@ -8,6 +8,20 @@ never rewritten.
 ### Added
 - Long messages you send (a pasted log or a long prompt) are folded to 8 lines with a fade
   and a **Show more** / **Show less** toggle, so they no longer fill the chat.
+- **Processes** in the info panel can be stopped from the panel: background shells get a stop
+  button that asks Claude Code to stop that task (`stop_task`), and a running tool gets a
+  stop button that stops the current turn (same as Stop). Background shells are also tracked
+  even when Claude Code's start message uses different wording.
+- Clicking the **Peak** / **Off-peak** badge opens a small panel with the price period and
+  the time it lasts until.
+- The window keeps its size between launches (the size when you resize it is saved), and
+  the default size is larger (1440×920, capped to the screen).
+- Closing the window keeps Backroom running in the system tray: click the tray icon (or
+  **Show Backroom** in its menu) to bring the window back; **Exit** in the tray menu or
+  File → Exit quits the app.
+### Changed
+- Permission modes are now just **Auto**, **Plan** and **Bypass permissions**; Manual and
+  Accept edits are removed. A saved old mode opens as Auto.
 ### Removed
 - Check-in pause (Settings → **Pause to check in after**) is removed: long turns no longer
   stop after a number of steps, and the "Paused after N steps" card is gone.

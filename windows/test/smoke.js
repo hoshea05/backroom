@@ -96,7 +96,7 @@ const shot = process.env.SMOKE_OUT || path.join(home, 'smoke.png');
 const env = {
   ...process.env,
   BACKROOM_HOME: home,
-  BACKROOM_PREFS: JSON.stringify({ permMode: 'default', activeProvider: 'TESTPROV' }),
+  BACKROOM_PREFS: JSON.stringify({ permMode: 'plan', activeProvider: 'TESTPROV' }),
   BACKROOM_CLAUDE_PATH: path.join(__dirname, 'fixtures', 'fake-claude.js'),
   FAKE_SESSION_ID: 'aaaaaaaa-2222-3333-4444-555555555555',
   BACKROOM_CAPTURE: shot,
@@ -123,7 +123,7 @@ child.on('exit', (code) => {
       if (!result.stepTexts || !result.stepTexts.includes('run echo')) ok = false;
       if (!result.detail || !result.detail.includes('$ echo hi') || !result.detail.includes('hi')) ok = false;
       if (result.questionText !== 'Which direction?') ok = false;
-      if (result.faqRows !== 8) ok = false;
+      if (result.faqRows !== 6) ok = false;
       if (result.providerName !== 'TestProvider') ok = false;
       if (result.title !== 'Demo — Backroom') ok = false;
     } catch {

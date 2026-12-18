@@ -484,9 +484,9 @@ class ClaudeSession extends EventEmitter {
   }
 
   setMode(rawMode) {
-    this.mode = rawMode;
+    this.mode = models.getPermissionMode(rawMode).raw;
     if (this.running) {
-      const m = models.getPermissionMode(rawMode);
+      const m = models.getPermissionMode(this.mode);
       this.write({
         type: 'control_request',
         request_id: uuid(),
@@ -516,6 +516,24 @@ class ClaudeSession extends EventEmitter {
     });
   }
 
+  // Stop one entry from the Processes panel: a background shell through the CLI's
+  // stop_task control request (the CLI answers with a task-notification), or the running
+  // tool of the current turn through interrupt (same as the Stop button).
+  stopProcess(procId) {
+    const key = String(procId || '');
+    if (!key) return false;
+    if (key.startsWith('bg-')) {
+      const taskId = key.slice(3);
+      return this.write({
+        type: 'control_request',
+        request_id: uuid(),
+        request: { subtype: 'stop_task', task_id: taskId },
+      });
+    }
+    this.interrupt();
+    return true;
+  }
+
   answer(req, allow, always = false) {
     let inner;
     if (allow) {
@@ -533,15 +551,6 @@ class ClaudeSession extends EventEmitter {
     if (allow && req.toolName === 'ExitPlanMode' && this.mode === 'plan') {
       this.setMode(models.PERMISSION_MODES.auto.raw);
       if (this.onModeChange) this.onModeChange(models.PERMISSION_MODES.auto.raw);
-    }
-    if (
-      allow &&
-      always &&
-      (this.mode === models.PERMISSION_MODES.manual.raw || this.mode === models.PERMISSION_MODES.auto.raw) &&
-      models.EDIT_TOOLS.has(req.toolName)
-    ) {
-      this.mode = models.PERMISSION_MODES.acceptEdits.raw;
-      if (this.onModeChange) this.onModeChange(this.mode);
     }
     this.pending = this.pending.filter((p) => p.id !== req.id);
     this.items.push({
@@ -585,11 +594,13 @@ class ClaudeSession extends EventEmitter {
   }
 
   write(obj) {
-    if (!this.stdin) return;
+    if (!this.stdin) return false;
     try {
       this.stdin.write(JSON.stringify(obj) + '\n');
+      return true;
     } catch (err) {
       this.appendNote('Write failed: ' + (err && err.message ? err.message : String(err)));
+      return false;
     }
   }
 
@@ -701,6 +712,7 @@ class ClaudeSession extends EventEmitter {
                 result: null,
                 isError: false,
                 meta,
+                bgRequested: raw === 'Bash' && input.run_in_background === true,
                 startedAt: this.replaying ? null : now,
               });
             }
@@ -903,7 +915,24 @@ class ClaudeSession extends EventEmitter {
   trackBackgroundResult(item, text, now) {
     if (!item || !text) return;
     const idm = text.match(/(?:Command running in background with ID:|moved to the background \(ID:)\s*([A-Za-z0-9_-]+)/);
-    if (!idm) return;
+    if (!idm) {
+      // A background shell whose start text uses wording we don't know yet: keep tracking it
+      // under the tool call id so it still shows in Processes and can be stopped.
+      if (item.bgRequested && !item.isError) {
+        const label = (item.meta && item.meta.label) || item.summary || 'Bash';
+        if (!this.bgTasks.some((t) => t.id === item.id)) {
+          this.bgTasks.push({
+            id: item.id,
+            summary: label,
+            command: item.summary || '',
+            outputPath: '',
+            startedAt: item.startedAt || now,
+            status: 'running',
+          });
+        }
+      }
+      return;
+    }
     const id = idm[1];
     if (this.bgTasks.some((t) => t.id === id)) return;
     let outputPath = '';

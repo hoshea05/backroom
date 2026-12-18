@@ -220,6 +220,16 @@ process.stdin.on('data', (chunk) => {
     } else if (o.type === 'control_request') {
       if (o.request && o.request.subtype === 'interrupt') {
       }
+      if (o.request && o.request.subtype === 'stop_task') {
+        const taskId = String(o.request.task_id || '');
+        out({ type: 'control_response', response: { subtype: 'success', request_id: o.request_id, response: { task_id: taskId, stopped: true } } });
+        out({
+          type: 'user',
+          message: {
+            content: `<task-notification>\n<task-id>${taskId}</task-id>\n<status>killed</status>\n<summary>Stopped by the owner</summary>\n</task-notification>`,
+          },
+        });
+      }
       if (o.request && o.request.subtype === 'set_permission_mode' && process.env.FAKE_ARGS_FILE) {
         fs.appendFileSync(process.env.FAKE_ARGS_FILE, JSON.stringify({ set_permission_mode: o.request.mode }) + '\n');
       }

@@ -31,6 +31,7 @@
       "preload.js",
       "renderer/**/*",
       "src/**/*",
+      "assets/**/*",
       "package.json",
       "!test/**"
     ],

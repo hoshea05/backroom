@@ -77,13 +77,11 @@ function effortWorker(effort, provider) {
 
 const PERMISSION_MODES = {
   auto: { raw: 'backroom-auto', cliMode: 'default', label: 'Auto', help: 'Runs what it judges lower-risk, asks for the rest' },
-  manual: { raw: 'default', cliMode: 'default', label: 'Manual', help: 'Asks before edits and most commands' },
-  acceptEdits: { raw: 'acceptEdits', cliMode: 'acceptEdits', label: 'Accept edits', help: 'Edits project files without asking' },
   plan: { raw: 'plan', cliMode: 'plan', label: 'Plan', help: 'Explores and presents a plan before editing' },
   bypass: { raw: 'bypassPermissions', cliMode: 'bypassPermissions', label: 'Bypass permissions', help: 'Runs everything without asking' },
 };
 
-const PERMISSION_ORDER = ['auto', 'manual', 'acceptEdits', 'plan', 'bypass'];
+const PERMISSION_ORDER = ['auto', 'plan', 'bypass'];
 
 function getPermissionMode(raw) {
   for (const k of PERMISSION_ORDER) if (PERMISSION_MODES[k].raw === raw) return PERMISSION_MODES[k];

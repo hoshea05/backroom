@@ -8,6 +8,7 @@ const path = require('path');
 const { createPaths } = require('../src/paths');
 const { Prefs } = require('../src/prefs');
 const providers = require('../src/providers');
+const models = require('../src/models');
 const sessions = require('../src/sessions');
 const { UsageLog } = require('../src/usage');
 const { ClaudeSession } = require('../src/session');
@@ -110,10 +111,10 @@ test('send: replies, session id, cost and usage log', async (t) => {
   s.stop();
 });
 
-test('manual permission: approval bar and tool result', async (t) => {
+test('plan permission: approval bar and tool result', async (t) => {
   const ctx = setup(t);
   const s = makeSession(ctx);
-  s.mode = 'default';
+  s.mode = 'plan';
   s.send('please USE_TOOL now', [], 'standard', testProvider());
   await waitFor(() => s.pending.length === 1, 8000, 'pending request');
   const req = s.pending[0];
@@ -132,19 +133,19 @@ test('manual permission: approval bar and tool result', async (t) => {
   s.stop();
 });
 
-test('deny permission and allow-all-edits switches mode', async (t) => {
+test('deny permission; allowing an edit with always keeps the mode', async (t) => {
   const ctx = setup(t);
   const s = makeSession(ctx);
-  s.mode = 'default';
+  s.mode = 'plan';
   const modeChanges = [];
   s.onModeChange = (m) => modeChanges.push(m);
   s.send('USE_TOOL', [], 'quick', testProvider());
   await waitFor(() => s.pending.length === 1, 8000, 'pending');
-  const editReq = { id: 'manual-edit', toolName: 'Edit', detail: '', input: { file_path: ctx.projectDir + '/a' }, suggestions: [{ type: 'setMode', mode: 'acceptEdits' }] };
+  const editReq = { id: 'plan-edit', toolName: 'Edit', detail: '', input: { file_path: ctx.projectDir + '/a' }, suggestions: [{ type: 'setMode', mode: 'acceptEdits' }] };
   s.pending.push(editReq);
   s.answer(editReq, true, true);
-  assert.equal(s.mode, 'acceptEdits');
-  assert.deepEqual(modeChanges, ['acceptEdits']);
+  assert.equal(s.mode, 'plan');
+  assert.deepEqual(modeChanges, []);
   await waitFor(() => s.pending.length === 1 && s.pending[0].toolName === 'Bash', 8000, 'bash pending');
   s.answer(s.pending[0], false);
   await waitFor(() => !s.busy, 8000, 'end');
@@ -421,4 +422,23 @@ test('processes: live tools and background shells appear and clear', async (t) =
   );
   assert.equal(s.serialize().processes.length, 0);
   s.stop();
+});
+
+test('processes: background task can be stopped from the panel', async (t) => {
+  const ctx = setup(t);
+  const s = makeSession(ctx);
+  s.mode = 'plan';
+  s.send('BG_START', [], 'quick', testProvider());
+  await waitFor(() => !s.busy && s.bgTasks.length === 1, 8000, 'background started');
+  const procs = s.serialize().processes;
+  assert.equal(procs.length, 1);
+  assert.equal(s.stopProcess(procs[0].id), true);
+  await waitFor(() => s.serialize().processes.length === 0, 8000, 'background stopped');
+  s.stop();
+});
+
+test('permission modes: only Auto, Plan and Bypass', () => {
+  assert.deepEqual(models.PERMISSION_ORDER, ['auto', 'plan', 'bypass']);
+  assert.equal(models.getPermissionMode('default').raw, 'backroom-auto');
+  assert.equal(models.getPermissionMode('acceptEdits').raw, 'backroom-auto');
 });
