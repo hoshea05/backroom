@@ -10,10 +10,9 @@ never rewritten.
   only, no code), the old `dev` branch was deleted (its history stays in `mac/dev` and
   `win/dev`), and `feature/windows` remains a frozen archive.
 - Branch lines split: Mac work continues on `mac/dev` (`mac/<name>` feature branches), Windows
-  on `win/dev`; `main` stays the release baseline and the old `dev` / `feature/windows`
-  branches are frozen read-only. The two lines are never merged; cross-line writes need the
-  owner's explicit permission for that exact action. Each session also checks the other
-  line's `CHANGELOG.md` and reminds the owner whether to sync new fixes or changes.
+  on `win/dev`. The two lines are never merged; cross-line writes need the owner's explicit
+  permission for that exact action. Each session also checks the other line's `CHANGELOG.md`
+  and reminds the owner whether to sync new fixes or changes.
 ### Fixed
 - New sessions no longer disappear from the sidebar: transcripts are read in chunks, so a long
   paste in the first message (e.g. an image) no longer hides the session; image-only first
