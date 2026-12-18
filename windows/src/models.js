@@ -15,7 +15,7 @@ const COMMON = REPORTING + "\n" + `REVIEW MODE (set by the owner in the Backroom
 - Finish with a short table: each review finding, verdict (fixed / rejected with reason).
 Run every step of this mode for ANY task that writes or edits files, however small it looks.
 Skip the steps only for pure questions, or when the owner's message says "quick".
-Use the Agent/Task tool for subagents. Subagents default to the fast model; pass model "opus" (pro) ONLY where a step explicitly says pro.`;
+Use the Agent/Task tool for subagents. Subagents default to the fast model.`;
 
 const EFFORTS = {
   quick: {
@@ -28,8 +28,8 @@ const EFFORTS = {
   standard: {
     raw: 'standard',
     label: 'Standard',
-    help: 'Asks a direction card when the task is unclear; short plan, build; one fast reviewer when the diff is over ~20 lines. Progress notes as it goes. Everyday changes.',
-    thinking: 'medium',
+    help: 'Asks a direction card when the task is unclear; 2-line plan, build, run tests; re-reads its own diff once instead of calling a reviewer. Low thinking. Everyday changes, small fixes.',
+    thinking: 'low',
     protocolText:
       COMMON +
       `
@@ -38,31 +38,29 @@ Mode STANDARD:
 0. Direction: restate the task in 1-2 lines. If the request is unclear, or there is more than one reasonable approach,
    ask with the AskUserQuestion tool (2-4 concrete options, recommended first, each with its trade-off) and wait.
    Otherwise start right away.
-1. Write a short plan yourself (3-6 lines), then implement. Run tests.
-2. Check the size of your change (git diff --stat, or count the lines you wrote).
-   Over ~20 changed lines: one reviewer subagent (default fast model — do NOT pass opus) reviews the diff against the request and project rules.
-   20 lines or fewer: skip the subagent; re-read your own diff once against the request.
-3. Fix real issues once.
+1. Write a short plan (2 lines at most), then implement. Run tests.
+2. Re-read your own diff once against the request and project rules; fix real issues once.
+   Do not start reviewer subagents on this level.
 `,
   },
   thorough: {
     raw: 'thorough',
     label: 'Thorough',
-    help: 'Always asks a direction card first; plan + 2 fast critics, you approve it; build and test; 2 fast reviewers; one pro verdict; 1 fix round. Features, hard bugs, data, releases.',
-    thinking: 'high',
+    help: 'Asks a direction card when the task is unclear; short plan, build; one fast reviewer when the diff is over ~20 lines. Progress notes as it goes. Medium thinking. Everyday changes, small features.',
+    thinking: 'medium',
     protocolText:
       COMMON +
       `
 
 Mode THOROUGH:
-0. Direction: restate the task in 1-2 lines, then ALWAYS ask with the AskUserQuestion tool: 2-4 concrete approaches
-   (recommended first, each with its trade-off). Wait for the answer before planning.
-1. Plan: write the plan yourself from the requirements and docs; 2 subagents (default fast model) critique it in parallel; revise it.
-2. Show the final plan to the owner (use ExitPlanMode if available, else ask) and WAIT for approval before changing any file. If the owner redirects, re-plan.
-3. Implement. Run tests.
-4. Code review: 2 subagents in parallel (default fast model), focused on (a) correctness and edge cases, (b) project rules, docs, security and data safety.
-5. Verdict: one subagent with model "opus" (pro) weighs the findings and decides what must be fixed. This is the only pro call.
-6. Fix and re-test. At most 1 fix round.
+0. Direction: restate the task in 1-2 lines. If the request is unclear, or there is more than one reasonable approach,
+   ask with the AskUserQuestion tool (2-4 concrete options, recommended first, each with its trade-off) and wait.
+   Otherwise start right away.
+1. Write a short plan yourself (3-6 lines), then implement. Run tests.
+2. Check the size of your change (git diff --stat, or count the lines you wrote).
+   Over ~20 changed lines: one reviewer subagent (default fast model — do NOT pass opus) reviews the diff against the request and project rules.
+   20 lines or fewer: skip the subagent; re-read your own diff once against the request.
+3. Fix real issues once.
 `,
   },
 };

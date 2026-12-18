@@ -14,9 +14,9 @@ const EFFORT_LABEL = { quick: 'Quick', standard: 'Standard', thorough: 'Thorough
 const EFFORT_HELP = {
   quick: 'Just do it, with a one-line progress note after each step. Low thinking. Questions, one-line fixes, running a script.',
   standard:
-    'Asks a direction card when the task is unclear; short plan, build; one fast reviewer when the diff is over ~20 lines. Progress notes as it goes. Everyday changes.',
+    'Asks a direction card when the task is unclear; 2-line plan, build, run tests; re-reads its own diff once instead of calling a reviewer. Low thinking. Everyday changes, small fixes.',
   thorough:
-    'Always asks a direction card first; plan + 2 fast critics, you approve it; build and test; 2 fast reviewers; one pro verdict; 1 fix round. Features, hard bugs, data, releases.',
+    'Asks a direction card when the task is unclear; short plan, build; one fast reviewer when the diff is over ~20 lines. Progress notes as it goes. Medium thinking. Everyday changes, small features.',
 };
 const PERM_MODES = [
   { raw: 'backroom-auto', label: 'Auto', help: 'Runs what it judges lower-risk, asks for the rest' },
@@ -86,6 +86,14 @@ function esc(s) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+const SPIN_MS = 800;
+function spin(mini) {
+  // Views are rebuilt with innerHTML on updates, so a spinner is a fresh node each time.
+  // A negative delay matching the wall-clock phase keeps its rotation continuous instead of
+  // restarting from 0° on every update (which made it look frozen).
+  return `<span class="spinner${mini ? ' mini' : ''}" style="animation-delay:-${Date.now() % SPIN_MS}ms"></span>`;
 }
 
 function uid() {
@@ -331,7 +339,7 @@ function renderSidebar() {
         const dragId = isClaude ? `session:${p.id}|c|${s.file}` : `session:${p.id}|b|${s.id}`;
         const title = isClaude ? 'From Claude Code. Opens read-only until you continue it.' : '';
         html += `<div class="row session-row ${selected ? 'selected' : ''}" data-session-row="1" data-project-id="${esc(p.id)}" data-from-claude="${isClaude ? '1' : '0'}" data-id="${esc(isClaude ? s.file : s.id)}" draggable="true" data-drag="${esc(dragId)}">
-          <div class="row-line"><span class="row-title">${esc(s.title)}</span>${isClaude ? `<span class="claude-badge" title="${esc(title)}">Claude</span>` : ''}${(S.titling || []).includes(s.id) ? '<span class="spinner mini"></span>' : ''}</div>
+          <div class="row-line"><span class="row-title">${esc(s.title)}</span>${isClaude ? `<span class="claude-badge" title="${esc(title)}">Claude</span>` : ''}${(S.titling || []).includes(s.id) ? spin(true) : ''}</div>
           <div class="row-date">${esc(relativeTime(s.date))}</div>
         </div>`;
       }
@@ -733,7 +741,7 @@ function renderStepRow(row) {
   const detail = String(row.detail || '').trim();
   return `<div class="step-row">
     <button type="button" class="step-line" data-row="${esc(row.id)}" ${detail ? '' : 'disabled'}>
-      ${row.running ? '<span class="spinner mini"></span>' : ''}
+      ${row.running ? spin(true) : ''}
       <span class="step-text ${row.failed ? 'failed' : ''}">${esc(row.text)}</span>
       ${row.steps > 0 ? `<span class="step-steps">· ${row.steps} step${row.steps === 1 ? '' : 's'}</span>` : ''}
       ${diffHtml(row.added, row.removed)}
@@ -762,7 +770,7 @@ function renderToolGroup(block, live) {
   const open = ui.openGroups.has(block.id);
   let html = `<div class="tool-group">
     <button type="button" class="tool-headline" data-group="${esc(block.id)}">
-      ${current ? '<span class="spinner mini"></span>' : ''}
+      ${current ? spin(true) : ''}
       <span class="tool-headline-text">${esc(headline)}</span>
       ${diffHtml(added, removed)}
       ${failed ? `<span class="icon-red">${icon('alert', 14)}</span>` : ''}
@@ -787,7 +795,7 @@ function renderChat() {
   const isImported = sel && sel.kind === 'claude';
   if (!session || session.key !== S.selectionKey) {
     ui.keepScroll = false;
-    inner.innerHTML = `<div class="loading-row"><span class="spinner"></span><span>Loading conversation…</span></div>`;
+    inner.innerHTML = `<div class="loading-row">${spin(false)}<span>Loading conversation…</span></div>`;
     $('composer-area').classList.toggle('hidden', isImported);
     return;
   }
@@ -795,7 +803,7 @@ function renderChat() {
   const items = session.items || [];
   let html = '';
   if (session.loading) {
-    html += `<div class="loading-row"><span class="spinner"></span><span>Loading conversation…</span></div>`;
+    html += `<div class="loading-row">${spin(false)}<span>Loading conversation…</span></div>`;
   } else if (items.length === 0) {
     let text;
     if (project && project.id === GENERAL_ID) {
@@ -820,7 +828,7 @@ function renderChat() {
     }
   }
   if (session.busy && !isImported) {
-    html += `<div class="working-row"><span class="spinner"></span><span>Working…</span></div>`;
+    html += `<div class="working-row">${spin(false)}<span>Working…</span></div>`;
   }
   // Replacing innerHTML collapses #chat-inner and makes the scroller clamp to the top, so
   // remember the position and put it back: follow the newest message only when the owner is
@@ -991,7 +999,7 @@ function renderApprovalCard(req) {
   const body = plan
     ? `<div class="md approval-plan">${renderMarkdown(req.detail || '')}</div>`
     : `<pre class="approval-detail mono">${esc(req.detail || '')}</pre>`;
-  return `<div class="approval-card">
+  return `<div class="approval-card" data-req-id="${esc(req.id)}">
     <div class="approval-head">
       <span class="accent">${icon(plan ? 'clipboard' : 'shield', 16)}</span>
       <span class="bold">${plan ? 'Approve this plan?' : `Allow ${esc(req.toolName)}?`}</span>
@@ -1132,7 +1140,22 @@ function renderCards() {
     if (req.toolName === 'AskUserQuestion') html += renderQuestionCard(req);
     else html += renderApprovalCard(req);
   }
+  // Replacing innerHTML resets the scroll of the question list and approval detail; keep it
+  // for the same card, but start a different request's card at the top.
+  const prevCard = cards.querySelector('.approval-card');
+  const prevReq = prevCard ? prevCard.getAttribute('data-req-id') : null;
+  const prevQ = cards.querySelector('.question-list');
+  const prevQTop = prevQ ? prevQ.scrollTop : 0;
+  const prevBody = cards.querySelector('.approval-body');
+  const prevBodyTop = prevBody ? prevBody.scrollTop : 0;
   cards.innerHTML = html;
+  const nextCard = cards.querySelector('.approval-card');
+  if (prevReq && nextCard && nextCard.getAttribute('data-req-id') === prevReq) {
+    const nextQ = cards.querySelector('.question-list');
+    if (nextQ) nextQ.scrollTop = prevQTop;
+    const nextBody = cards.querySelector('.approval-body');
+    if (nextBody) nextBody.scrollTop = prevBodyTop;
+  }
   updateQuestionSubmitState();
 }
 
@@ -1663,7 +1686,7 @@ function renderInspector() {
   if (String(provider.baseURL || '').includes('api.deepseek.com')) {
     const bal = S.balances ? S.balances[provider.id] : null;
     usage += `<div class="insp-row"><span class="k">Balance</span><span class="v"><span class="v-inline">${
-      S.balanceLoading ? '<span class="spinner mini"></span>' : ''
+      S.balanceLoading ? spin(true) : ''
     }<span class="mono-num">${esc(bal ? bal.text : '–')}</span><button type="button" class="icon-btn tiny" data-insp="refresh-balance" title="Refresh balance">${icon('refresh', 13)}</button></span></span></div>`;
     if (bal && bal.cny != null) {
       const eta = s ? pure.usageEta(bal.cny, s.costCNY, s.activeSeconds, S.pace) : null;
@@ -1840,7 +1863,6 @@ function renderModal() {
 
 function faqText(p) {
   const mainClean = String(p.mainModel || '').replace(/\[1m\]/g, '');
-  const pro = p.proModel ? p.proModel : mainClean;
   const fast = p.fastModel ? p.fastModel : mainClean;
   return `# Backroom FAQ
 
@@ -1850,13 +1872,11 @@ Active provider: **${p.name}**
 | Effort | What happens | Use it for |
 |---|---|---|
 | Quick | \`${mainClean}\` just does it, one-line progress notes | questions, explanations, one-line fixes, running a script |
-| Standard (default) | a **direction card** if the task is unclear; \`${mainClean}\` writes a short plan and builds; if the change is over ~20 lines, 1 × \`${fast}\` reviews the diff | everyday changes, small features, UI tweaks |
-| Thorough | always a **direction card** first; \`${mainClean}\` plans, 2 × \`${fast}\` critique, **you approve the plan**, \`${mainClean}\` builds and tests, 2 × \`${fast}\` review in parallel, **1 × \`${pro}\`** decides what to fix (the only pro call), 1 fix round | new features, hard bugs, anything touching data or a release |
+| Standard (default) | a **direction card** if the task is unclear; \`${mainClean}\` writes a 2-line plan, builds and runs tests, then re-reads its own diff once (no reviewer subagent) | everyday changes, small fixes, UI tweaks |
+| Thorough | a **direction card** if the task is unclear; \`${mainClean}\` writes a short plan and builds; if the change is over ~20 lines, 1 × \`${fast}\` reviews the diff | everyday changes, small features, multi-file edits |
 
-Thinking depth: low on Quick, medium on Standard, high on Thorough. Only Thorough uses the
-pro model, once (the final verdict). Thorough stops for your approval of the plan, so it
-cannot run far in the wrong direction. Writing "quick" in a message skips the review steps
-for that message. Change the models in **Settings → Providers**.
+Thinking depth: low on Quick and Standard, medium on Thorough. Writing "quick" in a
+message skips the review steps for that message. Change the models in **Settings → Providers**.
 
 ## Permission modes
 Click the mode chip next to **Send**. It can change at any
@@ -2178,7 +2198,7 @@ function providerEditorHtml(p) {
       <div class="form-section">
         <div class="form-section-title">Models</div>
         <label class="form-row"><span class="form-label">Main</span><input type="text" class="text-input" ${settingsProviderField('mainModel')} value="${esc(p.mainModel || '')}" /></label>
-        <label class="form-row"><span class="form-label">Pro (plans, verdicts)</span><input type="text" class="text-input" ${settingsProviderField('proModel')} value="${esc(p.proModel || '')}" /></label>
+        <label class="form-row"><span class="form-label">Pro (optional)</span><input type="text" class="text-input" ${settingsProviderField('proModel')} value="${esc(p.proModel || '')}" /></label>
         <label class="form-row"><span class="form-label">Fast (subagents)</span><input type="text" class="text-input" ${settingsProviderField('fastModel')} value="${esc(p.fastModel || '')}" /></label>
       </div>
       <div class="form-section">
