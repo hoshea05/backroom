@@ -47,6 +47,7 @@ const ui = {
   openRows: new Set(),
   openThinking: new Set(),
   expandedTools: new Set(),
+  expandedInputs: new Set(),
   showAllOutputs: new Set(),
   dismissedGuard: new Map(),
   modeMenuOpen: false,
@@ -684,6 +685,16 @@ function userImageUrl(img) {
   return `data:${img.mediaType || 'image/png'};base64,${img.data}`;
 }
 
+// A pasted log or a long prompt takes over the whole chat if shown in full; fold it to a few
+// lines with a Show more / Show less toggle.
+const LONG_INPUT_LINES = 12;
+const LONG_INPUT_CHARS = 1000;
+function isLongInput(text) {
+  const s = String(text || '');
+  if (s.length > LONG_INPUT_CHARS) return true;
+  return s.split('\n').length > LONG_INPUT_LINES;
+}
+
 function renderItem(item) {
   if (!item) return '';
   if (item.type === 'user') {
@@ -701,7 +712,15 @@ function renderItem(item) {
         .map((f) => `<span class="file-chip" title="${esc(f)}">${icon('doc', 12)}<span>${esc(basenameAny(f))}</span></span>`)
         .join('')}</div>`;
     }
-    if (item.text) html += `<div class="user-text">${esc(item.text)}</div>`;
+    if (item.text) {
+      const long = isLongInput(item.text);
+      const open = ui.expandedInputs.has(item.id);
+      const folded = long && !open;
+      html += `<div class="user-text-wrap${folded ? ' folded' : ''}"><div class="user-text">${esc(item.text)}</div>${folded ? '<div class="user-fade"></div>' : ''}</div>`;
+      if (long) {
+        html += `<button type="button" class="user-toggle" data-input-toggle="${esc(item.id)}" title="${open ? 'Fold this message' : 'Show the whole message'}">${icon(open ? 'chevronDown' : 'chevronRight', 11)}<span>${open ? 'Show less' : 'Show more'}</span></button>`;
+      }
+    }
     html += `</div>`;
     return html;
   }
@@ -895,6 +914,15 @@ function wireChat() {
       const id = think.getAttribute('data-thinking-id');
       if (ui.openThinking.has(id)) ui.openThinking.delete(id);
       else ui.openThinking.add(id);
+      ui.keepScroll = true;
+      renderChat();
+      return;
+    }
+    const inputTgl = e.target.closest('.user-toggle');
+    if (inputTgl) {
+      const id = inputTgl.getAttribute('data-input-toggle');
+      if (ui.expandedInputs.has(id)) ui.expandedInputs.delete(id);
+      else ui.expandedInputs.add(id);
       ui.keepScroll = true;
       renderChat();
       return;

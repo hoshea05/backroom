@@ -485,11 +485,43 @@ button {
   flex-direction: column;
   gap: 8px;
 }
+.user-text-wrap {
+  position: relative;
+}
 .user-text {
   font-size: calc(14px * var(--z));
+  line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
   user-select: text;
+}
+.user-text-wrap.folded .user-text {
+  max-height: 11.6em;
+  overflow: hidden;
+}
+.user-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(34px * var(--z));
+  background: linear-gradient(to bottom, rgba(237, 242, 249, 0), var(--user-bubble));
+  pointer-events: none;
+}
+.user-toggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: none;
+  border: none;
+  color: var(--secondary);
+  font-size: calc(12px * var(--z));
+  cursor: pointer;
+  padding: 2px 0;
+}
+.user-toggle:hover {
+  color: var(--text);
 }
 .user-images {
   display: flex;

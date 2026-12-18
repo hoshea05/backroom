@@ -5,6 +5,9 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Added
+- Long messages you send (a pasted log or a long prompt) are folded to 8 lines with a fade
+  and a **Show more** / **Show less** toggle, so they no longer fill the chat.
 ### Removed
 - Check-in pause (Settings → **Pause to check in after**) is removed: long turns no longer
   stop after a number of steps, and the "Paused after N steps" card is gone.
