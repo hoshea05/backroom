@@ -62,6 +62,107 @@ function excerptText(o) {
   return text;
 }
 
+// Reads a file line by line in chunks and passes each complete line to `onLine`; stops at the
+// first line where `onLine` returns a truthy value and returns it. A line longer than `maxLine`
+// (e.g. a pasted image in the first message) is skipped as a whole instead of breaking parsing
+// of that line or the ones after it.
+function scanLines(file, onLine, { maxLine = 32 * 1024 * 1024, maxBytes = 64 * 1024 * 1024 } = {}) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+  } catch {
+    return undefined;
+  }
+  const chunkSize = 64 * 1024;
+  const buf = Buffer.alloc(chunkSize);
+  let parts = [];
+  let lineLen = 0;
+  let tooLong = false;
+  let offset = 0;
+  let eof = false;
+  try {
+    while (offset < maxBytes) {
+      let n;
+      try {
+        n = fs.readSync(fd, buf, 0, Math.min(chunkSize, maxBytes - offset), offset);
+      } catch {
+        eof = true;
+        break;
+      }
+      if (n <= 0) {
+        eof = true;
+        break;
+      }
+      offset += n;
+      let start = 0;
+      for (let i = 0; i < n; i++) {
+        if (buf[i] !== 0x0a) continue;
+        let line = null;
+        if (!tooLong) {
+          const last = buf.subarray(start, i);
+          line = (parts.length ? Buffer.concat([...parts, last]) : last).toString('utf8');
+        }
+        start = i + 1;
+        parts = [];
+        lineLen = 0;
+        tooLong = false;
+        if (line !== null) {
+          const r = onLine(line);
+          if (r) return r;
+        }
+      }
+      if (start < n && !tooLong) {
+        const piece = Buffer.from(buf.subarray(start, n));
+        lineLen += piece.length;
+        if (lineLen > maxLine) {
+          parts = [];
+          tooLong = true;
+        } else {
+          parts.push(piece);
+        }
+      }
+    }
+    // Only a line that ended with the file (not one cut off by maxBytes) is complete.
+    if (eof && parts.length && !tooLong) {
+      const r = onLine(Buffer.concat(parts).toString('utf8'));
+      if (r) return r;
+    }
+  } finally {
+    try {
+      fs.closeSync(fd);
+    } catch {}
+  }
+  return undefined;
+}
+
+function titleFromLine(line) {
+  let o;
+  try {
+    o = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (!o || o.type !== 'user' || o.isSidechain === true || o.isMeta === true) return null;
+  const msg = o.message;
+  if (!msg || typeof msg !== 'object') return null;
+  let text = '';
+  let hasImage = false;
+  if (typeof msg.content === 'string') text = msg.content;
+  else if (Array.isArray(msg.content)) {
+    text = msg.content
+      .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
+      .map((b) => b.text)
+      .filter((t) => !t.startsWith('<backroom-hint>'))
+      .join(' ');
+    hasImage = msg.content.some((b) => b && b.type === 'image');
+  }
+  text = text.trim();
+  if (!text || text.startsWith('<')) return hasImage ? 'Image' : null;
+  const one = text.replace(/\n/g, ' ');
+  const c = chars(one);
+  return c.length > 24 ? c.slice(0, 24).join('') + '…' : one;
+}
+
 function tail(file, limit = 14000) {
   const parts = [];
   let size = 0;
@@ -129,47 +230,7 @@ function createSessionIndex(paths) {
   }
 
   function firstPrompt(file) {
-    let fd;
-    try {
-      fd = fs.openSync(file, 'r');
-    } catch {
-      return null;
-    }
-    try {
-      const buf = Buffer.alloc(256 * 1024);
-      const n = fs.readSync(fd, buf, 0, buf.length, 0);
-      const data = buf.subarray(0, n).toString('utf8');
-      for (const line of data.split('\n')) {
-        let o;
-        try {
-          o = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        if (!o || o.type !== 'user' || o.isSidechain === true || o.isMeta === true) continue;
-        const msg = o.message;
-        if (!msg || typeof msg !== 'object') continue;
-        let text = '';
-        if (typeof msg.content === 'string') text = msg.content;
-        else if (Array.isArray(msg.content)) {
-          text = msg.content
-            .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
-            .map((b) => b.text)
-            .filter((t) => !t.startsWith('<backroom-hint>'))
-            .join(' ');
-        }
-        text = text.trim();
-        if (!text || text.startsWith('<')) continue;
-        const one = text.replace(/\n/g, ' ');
-        const c = chars(one);
-        return c.length > 24 ? c.slice(0, 24).join('') + '…' : one;
-      }
-    } finally {
-      try {
-        fs.closeSync(fd);
-      } catch {}
-    }
-    return null;
+    return scanLines(file, titleFromLine) || null;
   }
 
   // Transcript events for showing an old conversation.
@@ -227,4 +288,4 @@ function createSessionIndex(paths) {
 
 const tailFn = tail;
 const excerptFn = excerpt;
-module.exports = { slug, createSessionIndex, prefixChars, chars, history: readHistory, tail, excerpt };
+module.exports = { slug, createSessionIndex, prefixChars, chars, history: readHistory, tail, excerpt, scanLines };

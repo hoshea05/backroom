@@ -66,6 +66,7 @@ const ui = {
   dragId: null,
   followBottom: true,
   scrollToBottomPending: false,
+  keepScroll: false,
   saveDraftTimer: null,
   activeQuestionReqId: null,
 };
@@ -785,13 +786,13 @@ function renderChat() {
   const sel = S.selection;
   const isImported = sel && sel.kind === 'claude';
   if (!session || session.key !== S.selectionKey) {
+    ui.keepScroll = false;
     inner.innerHTML = `<div class="loading-row"><span class="spinner"></span><span>Loading conversation…</span></div>`;
     $('composer-area').classList.toggle('hidden', isImported);
     return;
   }
   const project = activeProject();
   const items = session.items || [];
-  const forceBottom = !!session.busy;
   let html = '';
   if (session.loading) {
     html += `<div class="loading-row"><span class="spinner"></span><span>Loading conversation…</span></div>`;
@@ -821,11 +822,21 @@ function renderChat() {
   if (session.busy && !isImported) {
     html += `<div class="working-row"><span class="spinner"></span><span>Working…</span></div>`;
   }
-  inner.innerHTML = html;
+  // Replacing innerHTML collapses #chat-inner and makes the scroller clamp to the top, so
+  // remember the position and put it back: follow the newest message only when the owner is
+  // at the bottom, and keep the reading spot when a fold is opened or closed.
   const sc = $('chat-scroll');
-  if (forceBottom || ui.scrollToBottomPending || ui.followBottom) {
+  const keepTop = sc.scrollTop;
+  const keepSpot = ui.keepScroll;
+  ui.keepScroll = false;
+  inner.innerHTML = html;
+  if (!keepSpot && (ui.scrollToBottomPending || ui.followBottom)) {
     sc.scrollTop = sc.scrollHeight;
     ui.scrollToBottomPending = false;
+    ui.followBottom = true;
+  } else {
+    sc.scrollTop = keepTop;
+    ui.followBottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80;
   }
   updateJumpButton();
   $('composer-area').classList.toggle('hidden', !!isImported);
@@ -855,6 +866,7 @@ function wireChat() {
       const id = group.getAttribute('data-group');
       if (ui.openGroups.has(id)) ui.openGroups.delete(id);
       else ui.openGroups.add(id);
+      ui.keepScroll = true;
       renderChat();
       return;
     }
@@ -864,6 +876,7 @@ function wireChat() {
       const id = row.getAttribute('data-row');
       if (ui.openRows.has(id)) ui.openRows.delete(id);
       else ui.openRows.add(id);
+      ui.keepScroll = true;
       renderChat();
       return;
     }
@@ -872,6 +885,7 @@ function wireChat() {
       const id = think.getAttribute('data-thinking-id');
       if (ui.openThinking.has(id)) ui.openThinking.delete(id);
       else ui.openThinking.add(id);
+      ui.keepScroll = true;
       renderChat();
       return;
     }
@@ -880,6 +894,7 @@ function wireChat() {
       const id = tgl.getAttribute('data-tool-toggle');
       if (ui.expandedTools.has(id)) ui.expandedTools.delete(id);
       else ui.expandedTools.add(id);
+      ui.keepScroll = true;
       renderChat();
       return;
     }
@@ -1601,6 +1616,8 @@ async function sendMessage() {
   resizeTextarea();
   renderComposerState();
   ta.focus();
+  ui.scrollToBottomPending = true;
+  ui.followBottom = true;
   try {
     await action('send', { text, attachments: atts });
   } catch (err) {

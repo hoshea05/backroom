@@ -176,35 +176,15 @@ function createClaudeImport(paths, sessionIndex) {
   }
 
   function header(file) {
-    let fd;
-    try {
-      fd = fs.openSync(file, 'r');
-    } catch {
-      return null;
-    }
-    let data = '';
-    try {
-      const buf = Buffer.alloc(128 * 1024);
-      const n = fs.readSync(fd, buf, 0, buf.length, 0);
-      data = buf.subarray(0, n).toString('utf8');
-    } finally {
-      try {
-        fs.closeSync(fd);
-      } catch {}
-    }
-    let cwd = null;
-    for (const line of data.split('\n')) {
+    const cwd = sessions.scanLines(file, (line) => {
       let o;
       try {
         o = JSON.parse(line);
       } catch {
-        continue;
+        return null;
       }
-      if (o && typeof o.cwd === 'string') {
-        cwd = o.cwd;
-        break;
-      }
-    }
+      return o && typeof o.cwd === 'string' ? o.cwd : null;
+    });
     if (!cwd) return null;
     const title = sessionIndex.firstPrompt(file);
     if (!title) return null;

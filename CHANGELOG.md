@@ -32,6 +32,17 @@ never rewritten.
   (time in its tooltip); the info panel drops rows already shown elsewhere (provider, effort,
   mode), hides session stats until there are any, and lists the 5 latest output files with
   **Show all**.
+### Fixed
+- New sessions no longer disappear from the sidebar: a pasted image in the first message
+  (a transcript line over 256 KB, or an image with no text) gave the session no title, so it
+  was hidden. The transcript reader and the Claude Code importer now read long lines, and a
+  new session is listed as soon as its transcript is written instead of only when the turn
+  ends.
+- **Est. runs out in** no longer looks too optimistic: today counts only for the part of the
+  day that has passed, and the first day of use no longer counts as a whole day of spending.
+- Opening a thinking step or a folded tool card no longer jumps the chat to the top: the
+  chat keeps its scroll position, and while a reply streams it only follows the newest
+  message when you are at the bottom.
 
 ## [0.2.1] - 2026-12-17
 ### Added

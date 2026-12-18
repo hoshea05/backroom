@@ -138,9 +138,60 @@ test('usage log and balance ETA', () => {
   const log = new UsageLog(dir);
   const now = new Date(2026, 11, 17, 12, 0, 0);
   log.add(3, now);
-  assert.deepEqual(log.dailyPace(now), { perDay: 3, days: 1 });
+  // Noon: half of the day has passed, so today's ¥3 is ¥6/day.
+  assert.deepEqual(log.dailyPace(now), { perDay: 6, days: 1 });
   log.add(1, new Date(2026, 11, 16, 12, 0, 0));
-  assert.deepEqual(log.dailyPace(now), { perDay: 2, days: 2 });
+  // Yesterday (¥1) + today (¥3) over 1.5 elapsed days.
+  const pace = log.dailyPace(now);
+  assert.equal(pace.days, 2);
+  assert.ok(Math.abs(pace.perDay - 4 / 1.5) < 1e-9);
+  // Only today, in its first hour: too little to extrapolate, fall back to session pace.
+  const early = new Date(2026, 11, 17, 0, 5, 0);
+  const log2 = new UsageLog(tmpDir());
+  log2.add(3, early);
+  assert.equal(log2.dailyPace(early), null);
+});
+
+test('session titles survive a pasted image in the first message', () => {
+  const dir = tmpDir();
+  // A first user message whose line is far larger than the old 256 KB read window.
+  const image = 'A'.repeat(600 * 1024);
+  const big = JSON.stringify({
+    type: 'user',
+    message: {
+      role: 'user',
+      content: [
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: image } },
+        { type: 'text', text: 'what is this window?' },
+      ],
+    },
+  });
+  fs.writeFileSync(path.join(dir, 'big.jsonl'), '{"type":"queue-operation"}\n' + big + '\n');
+  const paths = createPaths({ home: dir });
+  const idx = sessions.createSessionIndex(paths);
+  assert.equal(idx.firstPrompt(path.join(dir, 'big.jsonl')), 'what is this window?');
+  // An image with no text still gets a title, so the session is listed.
+  const imgOnly = JSON.stringify({
+    type: 'user',
+    message: { role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }] },
+  });
+  fs.writeFileSync(path.join(dir, 'img.jsonl'), imgOnly + '\n');
+  assert.equal(idx.firstPrompt(path.join(dir, 'img.jsonl')), 'Image');
+  // A line over the skip limit is ignored without hiding the next user message.
+  const huge = '{"type":"user","message":{"content":"' + 'x'.repeat(200 * 1024) + '"}}\n';
+  fs.writeFileSync(path.join(dir, 'skip.jsonl'), huge + JSON.stringify({ type: 'user', message: { content: 'second try' } }) + '\n');
+  const lines = [];
+  sessions.scanLines(path.join(dir, 'skip.jsonl'), (l) => { lines.push(l); return null; }, { maxLine: 64 * 1024 });
+  assert.equal(lines.length, 1);
+  assert.ok(lines[0].includes('second try'));
+  // The Claude Code importer finds cwd on a line past a huge pasted image too.
+  const imp = createClaudeImport(paths, idx);
+  fs.mkdirSync(path.join(dir, '.claude', 'projects', 'p'), { recursive: true });
+  const claudeFile = path.join(dir, '.claude', 'projects', 'p', 'c1.jsonl');
+  const withCwd = JSON.stringify({ type: 'user', cwd: path.join(dir, 'proj'), message: { content: 'hello' } });
+  fs.writeFileSync(claudeFile, big + '\n' + withCwd + '\n');
+  const assigned = imp.assign([{ id: 'P1', name: 'proj', path: path.join(dir, 'proj') }]);
+  assert.equal(assigned.P1.some((x) => x.id === 'c1'), true);
 });
 
 test('provider settings, pricing, title parsing', async () => {
@@ -203,7 +254,7 @@ test('auto judge rules and provider fallback', async () => {
   fs.mkdirSync(path.join(home, 'outside'), { recursive: true });
   fs.mkdirSync(path.join(project, 'sub'), { recursive: true });
   try {
-    fs.symlinkSync(path.join(home, 'outside'), path.join(project, 'link'), 'dir');
+    fs.symlinkSync(path.join(home, 'outside'), path.join(project, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
   } catch {}
   const ds = providers.deepSeek();
   const base = { project, provider: ds, home };

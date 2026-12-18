@@ -65,7 +65,15 @@ class UsageLog {
       day.setDate(day.getDate() - i);
       sum += d[dayKey(day)] || 0;
     }
-    const perDay = sum / (oldest + 1);
+    // Count today by the part that has passed, not as a whole day: at the start of a day
+    // (or on the first day of use) averaging a nearly empty day with full ones would halve
+    // the pace and make the ETA look longer than it is.
+    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const elapsedToday = Math.max((now.getTime() - startOfDay.getTime()) / 86400000, 1 / 1440);
+    // First day only: in the first hour there is too little of the day to extrapolate from,
+    // so return null and let the session's own burn rate answer instead.
+    if (oldest === 0 && elapsedToday < 1 / 24) return null;
+    const perDay = sum / (oldest + elapsedToday);
     return perDay > 0 ? { perDay, days: oldest + 1 } : null;
   }
 }

@@ -283,6 +283,16 @@ class AppStore extends EventEmitter {
     s.mode = this.modeRaw;
     s.on('change', () => {
       if (this.selection && this.sessions.get(selKey(this.selection)) === s) this.emitActiveSession();
+      // A new session's transcript is written a moment after it starts; list it in the
+      // sidebar as soon as it exists instead of waiting for the turn to end.
+      if (s.sessionID && s.busy) {
+        const listed = (this.sessionLists[project.id] || []).some((x) => x.id === s.sessionID);
+        if (!listed && Date.now() - (s._lastListCheck || 0) > 400) {
+          s._lastListCheck = Date.now();
+          this.refresh(project.id);
+          if ((this.sessionLists[project.id] || []).some((x) => x.id === s.sessionID)) this.emitState();
+        }
+      }
     });
     this.sessions.set(key, s);
     return s;
