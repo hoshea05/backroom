@@ -2,11 +2,19 @@ import Foundation
 import AppKit
 
 /// A message typed while a reply is running; it waits above the composer and sends next.
+/// The id is a string so a remote terminal's queue ids round-trip unchanged (case-sensitive).
 struct QueuedMessage: Identifiable {
-    let id = UUID()
+    let id: String
     let text: String
     let attachments: [Attachment]
     let queuedAt: Date
+
+    init(id: String = UUID().uuidString, text: String, attachments: [Attachment], queuedAt: Date) {
+        self.id = id
+        self.text = text
+        self.attachments = attachments
+        self.queuedAt = queuedAt
+    }
 }
 
 /// Something running right now in a conversation, shown in the info panel's Processes section.
@@ -58,6 +66,11 @@ final class ClaudeSession: ObservableObject {
     var sendConfig: (() -> (effort: Effort, provider: Provider)?)?
     private var interrupted = false
     /// When each running tool started (only for live turns, not replayed history).
+    /// Non-nil when this object mirrors a session on another terminal (see RemoteProtocol.swift):
+    /// its published fields are filled from the remote snapshot and its actions go over RPC.
+    var remoteBridge: RemoteSessionBridge?
+    /// Running processes reported by the remote host (nil = compute locally).
+    @Published var remoteProcesses: [RunningProcess]?
     private var toolStart: [String: Date] = [:]
     /// Live Bash calls that asked to run in the background (run_in_background).
     private var backgroundRequested: Set<String> = []
@@ -66,7 +79,7 @@ final class ClaudeSession: ObservableObject {
     private var turnStart: Date?
     /// Model steps (main-thread calls) in this turn, and a running average for Auto compact.
     private var stepIDs: Set<String> = []
-    private(set) var stepsPerTurn = 15.0
+    var stepsPerTurn = 15.0
     /// The running turn is a /compact (the compacting flag clears before its result arrives).
     private var compactTurn = false
     /// Context size right after the last compaction; auto-compact waits for real growth past it.
@@ -244,6 +257,7 @@ final class ClaudeSession: ObservableObject {
     }
 
     func stop() {
+        if remoteBridge != nil { return }
         process?.terminate()
     }
 
@@ -262,6 +276,10 @@ final class ClaudeSession: ObservableObject {
     // MARK: Send
 
     func send(_ text: String, images: [Attachment] = [], effort: Effort, provider: Provider) {
+        if let rb = remoteBridge {
+            rb.send(text: text, attachments: images)
+            return
+        }
         if busy {
             enqueue(text, images: images)
             return
@@ -303,11 +321,19 @@ final class ClaudeSession: ObservableObject {
         queue.append(QueuedMessage(text: trimmed, attachments: images, queuedAt: Date()))
     }
 
-    func removeQueued(_ id: UUID) {
+    func removeQueued(_ id: String) {
+        if let rb = remoteBridge {
+            rb.fire("removeQueued", ["id": id])
+            return
+        }
         queue.removeAll { $0.id == id }
     }
 
     func clearQueue() {
+        if let rb = remoteBridge {
+            rb.fire("clearQueue", NSNull())
+            return
+        }
         guard !queue.isEmpty else { return }
         queue = []
     }
@@ -315,7 +341,11 @@ final class ClaudeSession: ObservableObject {
     /// Send the next queued message now (after Stop or an error paused the queue).
     @discardableResult
     func resumeQueue() -> Bool {
-        drainQueue()
+        if let rb = remoteBridge {
+            rb.fire("resumeQueue", NSNull())
+            return true
+        }
+        return drainQueue()
     }
 
     @discardableResult
@@ -334,6 +364,11 @@ final class ClaudeSession: ObservableObject {
 
     /// Change how much runs without asking; applies immediately to a running session.
     func setMode(_ m: PermissionMode) {
+        if let rb = remoteBridge {
+            mode = m
+            rb.fire("setMode", m.rawValue)
+            return
+        }
         mode = m
         if running {
             write(["type": "control_request", "request_id": UUID().uuidString,
@@ -348,6 +383,10 @@ final class ClaudeSession: ObservableObject {
     }
 
     func compact(effort: Effort, provider: Provider) {
+        if let rb = remoteBridge {
+            rb.fire("compact", NSNull())
+            return
+        }
         guard !busy else { return }
         send("/compact", effort: effort, provider: provider)
     }
@@ -364,6 +403,10 @@ final class ClaudeSession: ObservableObject {
     }
 
     func interrupt() {
+        if let rb = remoteBridge {
+            rb.fire("interrupt", NSNull())
+            return
+        }
         interrupted = true
         write(["type": "control_request", "request_id": UUID().uuidString,
                "request": ["subtype": "interrupt"]])
@@ -373,6 +416,10 @@ final class ClaudeSession: ObservableObject {
     /// control request, or the running tool of the current turn through interrupt (Stop).
     func stopProcess(_ procId: String) -> Bool {
         guard !procId.isEmpty else { return false }
+        if let rb = remoteBridge {
+            rb.fire("stopProcess", procId)
+            return true
+        }
         if procId.hasPrefix("bg-") {
             let taskId = String(procId.dropFirst(3))
             return write(["type": "control_request", "request_id": UUID().uuidString,
@@ -383,6 +430,10 @@ final class ClaudeSession: ObservableObject {
     }
 
     func answer(_ req: PermissionRequest, allow: Bool, always: Bool = false) {
+        if let rb = remoteBridge {
+            rb.fire("answer", ["reqId": req.id, "allow": allow, "always": always])
+            return
+        }
         var inner: [String: Any]
         if allow {
             inner = ["behavior": "allow", "updatedInput": req.input]
@@ -403,6 +454,10 @@ final class ClaudeSession: ObservableObject {
 
     /// Answers an AskUserQuestion request: allows the tool with `answers` merged into its input.
     func answerQuestion(_ req: PermissionRequest, answers: [String: String]) {
+        if let rb = remoteBridge {
+            rb.fire("answerQuestion", ["reqId": req.id, "answers": answers])
+            return
+        }
         let updated = AskUserQuestion.updatedInput(req.input, answers: answers)
         write(["type": "control_response",
                "response": ["subtype": "success", "request_id": req.id,
@@ -414,6 +469,10 @@ final class ClaudeSession: ObservableObject {
 
     /// Skips an AskUserQuestion request (the model is told the owner skipped it).
     func skipQuestion(_ req: PermissionRequest) {
+        if let rb = remoteBridge {
+            rb.fire("skipQuestion", ["reqId": req.id])
+            return
+        }
         write(["type": "control_response",
                "response": ["subtype": "success", "request_id": req.id,
                             "response": ["behavior": "deny", "message": "The owner skipped the question."]]])
@@ -626,6 +685,7 @@ final class ClaudeSession: ObservableObject {
 
     /// What is running right now in this conversation: live tools/subagents and background shells.
     var processes: [RunningProcess] {
+        if let remoteProcesses { return remoteProcesses }
         var out: [RunningProcess] = []
         for item in items {
             if case .tool(let id, let name, let summary, let result, _) = item,

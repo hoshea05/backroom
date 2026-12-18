@@ -28,7 +28,16 @@ Backroom.app (SwiftUI)
   `backroom-claude-assign.json`); `copyForResume` keeps only user/assistant/system/summary lines,
   re-joins `parentUuid` links over dropped lines, and replaces block types the DeepSeek
   endpoint rejects (e.g. `tool_reference`) with a text note.
-- `SettingsView.swift`: General and Providers tabs.
+- `SettingsView.swift`: General (incl. Remote access) and Providers tabs.
+- `Tailscale.swift`: lists the machines on the tailnet (`tailscale status --json`) and this
+  Mac's Tailscale address.
+- `RemoteHost.swift`: embedded host for other Backrooms — HTTP + SSE (`/ping`, `/events`,
+  `/rpc`), bound to the Tailscale IP only, wire-compatible with `windows/src/host.js`.
+- `RemoteClient.swift`: client for another machine's host (SSE stream + RPC).
+- `RemoteProtocol.swift`: the state/session JSON shared with the Windows line, the remote
+  session proxy (ClaudeSession forwarding actions over RPC) and the host RPC handlers.
+  AppStore keeps this Mac's local data separate from the remote mirror, so switching back to
+  this Mac restores everything immediately and the host keeps serving local state.
 - `SelfTest.swift`: headless pipeline check used during development
   (`BACKROOM_SELFTEST_DIR=<empty dir> .build/debug/Backroom`).
 

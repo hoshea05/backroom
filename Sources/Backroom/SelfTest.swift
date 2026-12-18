@@ -5,12 +5,40 @@ import AppKit
 /// Headless check of the session pipeline (used during development):
 /// BACKROOM_SELFTEST_DIR=<empty dir> BACKROOM_SELFTEST_PROMPT="..." Backroom
 /// Auto-allows the first permission request, denies the rest, prints items, exits.
+/// Mutable boxes for the headless remote tests.
+@MainActor private final class TestBox {
+    var states: [[String: Any]] = []
+    var sessions: [[String: Any]] = []
+    var calls: [String] = []
+    var host: RemoteHost?
+}
+
 @MainActor
 enum SelfTest {
     static var timer: Timer?
 
     static func run(dir: String) {
         let env = ProcessInfo.processInfo.environment
+        if env["BACKROOM_SELFTEST_PROTOCOL"] != nil {
+            runProtocolTest()
+            return
+        }
+        if env["BACKROOM_SELFTEST_APPLY_STATE"] != nil {
+            runApplyStateTest()
+            return
+        }
+        if env["BACKROOM_SELFTEST_HOST_STORE"] != nil {
+            runHostStoreTest(env)
+            return
+        }
+        if env["BACKROOM_SELFTEST_REMOTE_HOST"] != nil {
+            runRemoteHostTest(env)
+            return
+        }
+        if env["BACKROOM_SELFTEST_REMOTE_CLIENT"] != nil {
+            runRemoteClientTest(env)
+            return
+        }
         if let out = env["BACKROOM_SELFTEST_RENDERCHAT"], let file = env["BACKROOM_SELFTEST_FILE"] {
             let info = SessionInfo(id: "x", title: "x", date: Date(), file: file)
             let s = ClaudeSession(project: Project(name: "x", path: dir), resume: info)
@@ -154,6 +182,262 @@ enum SelfTest {
                     exit(0)
                 }
             }
+        }
+    }
+
+    // MARK: Tailscale / remote protocol checks
+
+    /// Decode a Windows-shaped state and session into AppStore and check the remote-aware views,
+    /// then switch back and check the local data is untouched.
+    private static func runApplyStateTest() {
+        let store = AppStore()
+        let localProjects = store.localProjects.count
+        let localSel = store.localSelection
+        let pid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
+        let general = "00000000-0000-0000-0000-000000000001"
+        let prov = UUID().uuidString
+        let dateMs = Date().timeIntervalSince1970 * 1000
+        let state: [String: Any] = [
+            "home": "/Users/remote",
+            "configDir": "/Users/remote/.claude-ds",
+            "blockedCount": 3,
+            "projects": [
+                ["id": general, "name": "General", "path": "/Users/remote"],
+                ["id": pid, "name": "RemoteProj", "path": "/Users/remote/Proj"],
+            ],
+            "providers": [[
+                "id": prov, "name": "RemoteProvider", "baseURL": "https://api.deepseek.com/anthropic",
+                "keychainService": "k", "mainModel": "deepseek-flash[1m]", "proModel": "p", "fastModel": "f",
+                "mainPrice": ["cacheHit": 0.04, "input": 2.0, "output": 8.0],
+                "proPrice": ["cacheHit": 0.3, "input": 9.0, "output": 27.0],
+                "offPeakHalfPrice": true,
+            ]],
+            "activeProviderId": prov,
+            "activeProviderHasKey": true,
+            "prefs": ["effort": "quick", "permMode": "plan", "activeProvider": prov, "allowBypass": true,
+                      "autoCompact": "250000", "textZoom": 1.0, "showInspector": true],
+            "selection": ["kind": "newTask", "projectId": pid, "token": "11111111-2222-3333-4444-555555555555"],
+            "selectionKey": "new:\(pid):11111111-2222-3333-4444-555555555555",
+            "expanded": [general, pid],
+            "sessionLists": [pid: [["id": "s1", "title": "Remote chat", "date": dateMs, "file": "/f/s1.jsonl", "size": 10, "fromClaude": false]]],
+            "claudeLists": [:],
+            "titling": ["s1"],
+            "balances": [prov: ["text": "¥9.99", "cny": 9.99]],
+            "balanceLoading": false,
+            "pace": ["perDay": 1.5, "days": 4],
+        ]
+        store.applyRemoteState(state)
+        let projectNames = store.allProjects.map(\.name).joined(separator: ",")
+        let convs = store.project(UUID(uuidString: pid) ?? AppStore.general.id).map { store.conversations(in: $0.id).map(\.title) } ?? []
+        print("APPLY remote:", store.isRemote, "projects:", projectNames, "effort:", store.effort.rawValue,
+              "mode:", store.mode.rawValue, "bypass:", store.allowBypass, "provider:", store.activeProvider.name,
+              "hasKey:", store.activeProviderHasKey, "expanded:", store.expanded.count, "convs:", convs,
+              "titling:", store.titling.contains("s1"), "balance:", store.balanceInfo(for: store.activeProvider)?.text ?? "nil",
+              "pace:", store.pace?.perDay ?? 0, "blocked:", store.blockedFolderCount, "autoCompact:", store.autoCompactSetting)
+        let sel = store.selection
+        if case .newTask(let p, _) = sel, p.uuidString == pid { print("APPLY selection: newTask ok") } else { print("APPLY selection: FAIL") }
+        let proxy = store.session(for: sel ?? .newTask(project: AppStore.general.id, token: UUID()))
+        store.applyRemoteSession([
+            "key": "new:\(pid):11111111-2222-3333-4444-555555555555",
+            "state": ["items": [["type": "user", "id": UUID().uuidString, "text": "hello", "images": [], "files": []],
+                                ["type": "assistant", "id": "m1", "text": "hi"]],
+                      "pending": [], "queue": [], "busy": true, "mode": "plan", "draft": "d"],
+        ])
+        print("APPLY session: proxy items:", proxy?.items.count ?? -1, "busy:", proxy?.busy ?? false, "draft:", proxy?.draft ?? "nil")
+        // The host side still serializes THIS Mac's local state while a remote terminal is shown.
+        let hostState = store.encodeStateForHost()
+        let hostSession = store.hostActiveSessionPayload()
+        let valid = JSONSerialization.isValidJSONObject(hostState) && JSONSerialization.isValidJSONObject(hostSession)
+        print("APPLY host encode valid:", valid, "localProjects still:", store.localProjects.count)
+        store.remoteMirror = nil
+        store.objectWillChange.send()
+        print("APPLY back local: isRemote:", store.isRemote, "projects:", store.localProjects.count, "selection back:", store.selection == localSel)
+        let ok = valid && localProjects == store.localProjects.count && store.selection == localSel
+        print("APPLY:", ok ? "PASS" : "FAIL")
+        exit(0)
+    }
+
+    /// Hosts the real AppStore over HTTP on 127.0.0.1 (read-only checks only) for a client test.
+    private static func runHostStoreTest(_ env: [String: String]) {
+        let store = AppStore()
+        let port = Int(env["BACKROOM_SELFTEST_PORT"] ?? "0") ?? 0
+        Task { @MainActor in
+            let host = RemoteHost(
+                bindAddress: "127.0.0.1", port: port,
+                info: RemoteHost.Info(name: store.hostName(), os: "darwin", version: store.appVersion(),
+                                      running: { store.localRunningCount() }),
+                state: { [weak store] in await Task { @MainActor in store?.encodeStateForHost() ?? [:] }.value },
+                session: { [weak store] in await Task { @MainActor in store?.hostActiveSessionPayload() ?? [:] }.value },
+                dispatch: { [weak store] name, payload in
+                    try await Task { @MainActor in try await store?.hostDispatch(name, payload) ?? NSNull() }.value
+                })
+            do {
+                let bound = try host.start()
+                store.attachHost(host)
+                print("HOST_READY", bound.port)
+                fflush(stdout)
+                let runFor = Double(env["BACKROOM_SELFTEST_SECONDS"] ?? "30") ?? 30
+                try? await Task.sleep(nanoseconds: UInt64(runFor * 1_000_000_000))
+                host.close()
+                exit(0)
+            } catch {
+                print("HOST_ERROR", error.localizedDescription)
+                exit(1)
+            }
+        }
+    }
+
+    /// Tailscale status parsing and the session snapshot encode/decode round trip.
+    private static func runProtocolTest() {
+        let sample: [String: Any] = [
+            "Self": ["HostName": "mac", "DNSName": "mac.tail.ts.net.", "OS": "macOS", "TailscaleIPs": ["fd7a::1", "100.105.193.107"]],
+            "Peer": [
+                "nodekey:a": ["HostName": "R7", "DNSName": "r7.tail.ts.net.", "OS": "windows", "TailscaleIPs": ["100.100.18.38", "fd7a::2"], "Online": true],
+                "nodekey:b": ["HostName": "off", "OS": "linux", "TailscaleIPs": ["100.90.0.1"], "Online": false],
+                "nodekey:c": ["HostName": "bad", "OS": "linux", "TailscaleIPs": [], "Online": true],
+            ],
+        ]
+        if let st = Tailscale.parseStatus(sample) {
+            print("TS self:", st.selfNode.name, st.selfNode.ip)
+            print("TS peers:", st.peers.count, st.peers.map { "\($0.name):\($0.ip):\($0.online)" }.joined(separator: ","))
+        } else {
+            print("TS parse FAILED")
+        }
+        print("TS null:", Tailscale.parseStatus(nil) == nil ? "nil" : "unexpected")
+
+        // Session snapshot round trip.
+        let a = ClaudeSession(project: Project(name: "a", path: "/tmp"))
+        let uid = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
+        a.items = [
+            .user(id: uid, text: "hello", images: [Data([1, 2, 3])], files: ["/tmp/x.txt"]),
+            .assistant(id: "m1", text: "hi there"),
+            .tool(id: "tool1", name: "Bash", summary: "ls", result: "ok", isError: false),
+            .thinking(id: "m1", text: "hmm", seconds: 2),
+            .note(id: uid, text: "note"),
+        ]
+        ToolMeta.store["t-tool1"] = ToolMeta(kind: .run, label: "List files", detail: "$ ls")
+        a.pending = [PermissionRequest(id: "req1", toolName: "Bash", detail: "$ ls", input: ["command": "ls"], suggestions: [["type": "addRules"]], reason: "why")]
+        a.queue = [QueuedMessage(id: "q1", text: "later", attachments: [], queuedAt: Date(timeIntervalSince1970: 1_700_000_000))]
+        a.busy = true
+        a.sessionID = "sid-1"
+        a.contextUsed = 12_345
+        a.costCNY = 0.42
+        a.mode = .plan
+        a.draft = "draft text"
+        let snap = a.hostSnapshot()
+        let b = ClaudeSession(project: Project(name: "b", path: "/tmp"))
+        b.applyRemoteSnapshot(snap)
+        print("SNAP items:", b.items.count, "pending:", b.pending.count, "queue:", b.queue.count,
+              "busy:", b.busy, "sid:", b.sessionID ?? "nil", "ctx:", b.contextUsed,
+              "mode:", b.mode.rawValue, "draft:", b.draft)
+        var ok = b.items.count == 5 && b.pending.count == 1 && b.queue.count == 1 && b.busy
+            && b.sessionID == "sid-1" && b.contextUsed == 12_345 && b.mode == .plan && b.draft == "draft text"
+            && b.queue.first?.id == "q1" && b.pending.first?.id == "req1"
+            && ToolMeta.store["t-tool1"]?.kind == .run && ToolMeta.store["t-tool1"]?.label == "List files"
+        if case .user(let id, let text, let imgs, let files) = b.items[0] {
+            ok = ok && id == uid && text == "hello" && imgs.count == 1 && imgs[0] == Data([1, 2, 3]) && files == ["/tmp/x.txt"]
+        } else { ok = false }
+        if case .tool(_, let name, _, let result, _) = b.items[2] { ok = ok && name == "Bash" && result == "ok" } else { ok = false }
+        print("PROTOCOL:", ok ? "PASS" : "FAIL")
+        exit(0)
+    }
+
+    /// Embedded host on 127.0.0.1 with a fake store; prints HOST_READY <port> and stays up.
+    private static func runRemoteHostTest(_ env: [String: String]) {
+        let box = TestBox()
+        var state: [String: Any] = ["machine": "mac-host", "hello": 1, "projects": [], "providers": [], "prefs": [:]]
+        var session: [String: Any] = [
+            "key": "new:p:t",
+            "state": ["items": [["type": "note", "id": UUID().uuidString, "text": "mac"]], "busy": false, "pending": []],
+        ]
+        Task { @MainActor in
+            let port = Int(env["BACKROOM_SELFTEST_PORT"] ?? "0") ?? 0
+            let host = RemoteHost(
+                bindAddress: env["BACKROOM_SELFTEST_BIND"] ?? "127.0.0.1",
+                port: port,
+                info: RemoteHost.Info(name: "mac-host", os: "darwin", version: "0.2.3", running: { 1 }),
+                state: { state },
+                session: { session },
+                dispatch: { name, payload in
+                    try await MainActor.run {
+                        box.calls.append(name)
+                        switch name {
+                        case "setEffort":
+                            state["effort"] = payload ?? NSNull()
+                            box.host?.broadcast(event: "state", json: state)
+                            return "ok:\(payload ?? "")"
+                        case "select":
+                            session["key"] = "s:p:\(JSONHelp.dict(payload)?["id"] as? String ?? "x")"
+                            box.host?.broadcast(event: "session", json: session)
+                            return NSNull()
+                        case "send":
+                            return NSNull()
+                        case "echo":
+                            return payload
+                        case "fail":
+                            throw BridgeError("nope")
+                        default:
+                            throw BridgeError("Unknown action: \(name)")
+                        }
+                    }
+                })
+            box.host = host
+            do {
+                let bound = try host.start()
+                print("HOST_READY", bound.port)
+                fflush(stdout)
+                let runFor = Double(env["BACKROOM_SELFTEST_SECONDS"] ?? "30") ?? 30
+                try? await Task.sleep(nanoseconds: UInt64(runFor * 1_000_000_000))
+                host.close()
+                exit(0)
+            } catch {
+                print("HOST_ERROR", error.localizedDescription)
+                exit(1)
+            }
+        }
+    }
+
+    /// Connects to a running host (Mac or Windows line) and prints the results of a few checks.
+    private static func runRemoteClientTest(_ env: [String: String]) {
+        let target = env["BACKROOM_SELFTEST_REMOTE_CLIENT"] ?? ""
+        let parts = target.split(separator: ":").map(String.init)
+        Task { @MainActor in
+            guard parts.count == 2, let port = Int(parts[1]) else { print("BAD_TARGET"); exit(2) }
+            let ip = parts[0]
+            let ping = await RemoteClient.ping(ip: ip, port: port)
+            print("PING:", ping?["app"] ?? "nil", "running:", ping?["running"] ?? "nil")
+            let client = RemoteClient(id: ip, ip: ip, port: port, name: "test-host")
+            let box = TestBox()
+            client.onState = { s in box.states.append(s) }
+            client.onSession = { s in box.sessions.append(s) }
+            client.start()
+            do {
+                try await client.waitOnline(timeout: 6)
+                print("ONLINE state_keys:", (client.lastState?.keys.sorted() ?? []).joined(separator: ","))
+                print("FIRST_SESSION key:", client.lastSession?["key"] ?? "nil")
+                let r = try await client.rpc("setEffort", "quick")
+                print("RPC setEffort:", r ?? "nil")
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                print("STATE effort:", client.lastState?["effort"] ?? "nil", "states:", box.states.count)
+                _ = try await client.rpc("select", ["id": "two"])
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                print("SESSION key:", client.lastSession?["key"] ?? "nil")
+                if env["BACKROOM_SELFTEST_CLIENT_UPLOAD"] != nil {
+                    let b64 = Data("attachment body".utf8).base64EncodedString()
+                    let res = try await client.rpc("send", ["text": "hi", "attachments": [["name": "notes.txt", "isImage": false, "upload": b64]]])
+                    print("RPC send:", res ?? "nil")
+                }
+                do {
+                    _ = try await client.rpc("fail", nil)
+                    print("RPC fail: unexpected ok")
+                } catch {
+                    print("RPC fail:", error.localizedDescription)
+                }
+            } catch {
+                print("CONNECT_ERROR:", error.localizedDescription)
+            }
+            client.stop()
+            exit(0)
         }
     }
 }

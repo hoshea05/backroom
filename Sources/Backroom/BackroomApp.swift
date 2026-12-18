@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 
 @main
 struct BackroomApp: App {
@@ -83,7 +84,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     /// Stop Claude Code when the app quits, so nothing keeps working (or spending) unseen.
     func applicationWillTerminate(_ notification: Notification) {
-        MainActor.assumeIsolated { for s in ClaudeSession.live.allObjects { s.stop() } }
+        MainActor.assumeIsolated {
+            for s in ClaudeSession.live.allObjects { s.stop() }
+            AppStore.current?.shutdown()
+        }
     }
     /// Closing the window keeps Backroom running in the menu bar (like the Windows tray).
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -104,56 +108,189 @@ enum Selection: Hashable {
 
 @MainActor
 final class AppStore: ObservableObject {
+    static weak var current: AppStore?
     /// Conversations not tied to a project. They run in the home folder and can be moved later.
     static let general = Project(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
                                  name: "General", path: Paths.home)
 
-    @Published var projects: [Project] = ProjectStore.load()
-    @Published var providers: [Provider] = ProviderStore.load()
-    @Published var sessionLists: [UUID: [SessionInfo]] = [:]
-    @Published var claudeLists: [UUID: [SessionInfo]] = [:]
-    @Published var selection: Selection? {
-        didSet { if let p = selection?.projectID, !expanded.contains(p) { expanded.insert(p) } }
+    // Local (this Mac) data. Views read the remote-aware computed properties further down.
+    @Published var localProjects: [Project] = ProjectStore.load()
+    @Published var localProviders: [Provider] = ProviderStore.load()
+    @Published var localSessionLists: [UUID: [SessionInfo]] = [:]
+    @Published var localClaudeLists: [UUID: [SessionInfo]] = [:]
+    @Published var localSelection: Selection? {
+        didSet { if let p = localSelection?.projectID, !localExpanded.contains(p) { localExpanded.insert(p) } }
     }
-    @Published var expanded: Set<UUID> = []
+    @Published var localExpanded: Set<UUID> = []
     /// Session ids whose title is being summarized right now.
-    @Published var titling: Set<String> = []
+    @Published var localTitling: Set<String> = []
     @AppStorage("effort") var effortRaw = Effort.standard.rawValue
     @AppStorage("permMode") var modeRaw = PermissionMode.auto.rawValue
     @AppStorage("activeProvider") var activeProviderRaw = ""
-    private var sessions: [Selection: ClaudeSession] = [:]
+    var sessions: [Selection: ClaudeSession] = [:]
     /// Sidebar-listing watchers for freshly started sessions (keyed by session object).
     private var listingWatch: [ObjectIdentifier: Task<Void, Never>] = [:]
+    var localBalances: [UUID: BalanceInfo] = [:]
+    var balanceLoadingLocal = false
+
+    // Terminal switcher (Tailscale): this Mac, or another Backroom on the tailnet.
+    @Published var remoteMirror: RemoteMirror?
+    @Published var terminalList: [TerminalInfo] = []
+    @Published var activeTerminalID = "local"
+    @Published var localHostStatus = LocalHostStatus()
+    @Published var remoteConnStatus: RemoteClient.ConnStatus = .offline
+    @Published var switchingTerminal = false
+    @Published var remoteAlert: String?
+    @Published var pendingSwitch: PendingSwitch?
+    @Published var tailscaleError: String?
+    private var terminalClient: RemoteClient?
+    private var terminalHost: RemoteHost?
+    private var proxySession: ClaudeSession?
+    private var pollTask: Task<Void, Never>?
+    private var hostStateSink: AnyCancellable?
+    private var hostStateWork: DispatchWorkItem?
+    private var hostSessionWork: DispatchWorkItem?
+    private var sessionSinks: [ObjectIdentifier: AnyCancellable] = [:]
+    private var runningCounter: RunningCounter?
+    private var terminalsStarted = false
+    private var tailscaleSelfIP = ""
+    private var tailscaleSelfName = ""
+    private var lastHostSessionKey = ""
+    private var hostGeneration = 0
+
+    // MARK: Local helpers
+
+    var localActiveProvider: Provider {
+        localProviders.first { $0.id.uuidString == activeProviderRaw } ?? localProviders.first ?? .deepSeek
+    }
+    var localEffort: Effort { Effort(rawValue: effortRaw) ?? .standard }
+    var localMode: PermissionMode { PermissionMode(rawValue: modeRaw) ?? .auto }
+    var localAllProjects: [Project] { [Self.general] + localProjects }
+    func localProject(_ id: UUID) -> Project? { localAllProjects.first { $0.id == id } }
+
+    // MARK: Remote-aware view properties
+
+    var isRemote: Bool { remoteMirror != nil }
+
+    var projects: [Project] {
+        get { remoteMirror?.projects ?? localProjects }
+        set { if remoteMirror == nil { localProjects = newValue } }
+    }
+    var providers: [Provider] {
+        get { remoteMirror?.providers ?? localProviders }
+        set { if remoteMirror == nil { localProviders = newValue } }
+    }
+    /// General first, then the user's projects.
+    var allProjects: [Project] { remoteMirror?.allProjects ?? ([Self.general] + localProjects) }
+    func project(_ id: UUID) -> Project? { allProjects.first { $0.id == id } }
+
+    var selection: Selection? {
+        get { remoteMirror?.selection ?? localSelection }
+        set {
+            guard let newValue else { return }
+            if remoteMirror != nil {
+                if remoteMirror?.selection != newValue { rpcFire("select", SelectionJSON.encode(newValue)) }
+            } else {
+                localSelection = newValue
+            }
+        }
+    }
+    var expanded: Set<UUID> { remoteMirror?.expanded ?? localExpanded }
+    var sessionLists: [UUID: [SessionInfo]] { remoteMirror?.sessionLists ?? localSessionLists }
+    var claudeLists: [UUID: [SessionInfo]] { remoteMirror?.claudeLists ?? localClaudeLists }
+    var titling: Set<String> { remoteMirror?.titling ?? localTitling }
 
     var mode: PermissionMode {
-        get { PermissionMode(rawValue: modeRaw) ?? .auto }
-        set { modeRaw = newValue.rawValue; objectWillChange.send() }
+        get { PermissionMode(rawValue: remoteMirror?.modeRaw ?? modeRaw) ?? .auto }
+        set {
+            if remoteMirror != nil { rpcFire("setMode", newValue.rawValue); return }
+            modeRaw = newValue.rawValue; objectWillChange.send()
+        }
     }
     var effort: Effort {
-        get { Effort(rawValue: effortRaw) ?? .standard }
-        set { effortRaw = newValue.rawValue; objectWillChange.send() }
+        get { Effort(rawValue: remoteMirror?.effortRaw ?? effortRaw) ?? .standard }
+        set {
+            if remoteMirror != nil { rpcFire("setEffort", newValue.rawValue); return }
+            effortRaw = newValue.rawValue; objectWillChange.send()
+        }
     }
     var activeProvider: Provider {
-        get { providers.first { $0.id.uuidString == activeProviderRaw } ?? providers.first ?? .deepSeek }
-        set { activeProviderRaw = newValue.id.uuidString; objectWillChange.send() }
+        get {
+            if let m = remoteMirror { return m.activeProvider ?? .deepSeek }
+            return localActiveProvider
+        }
+        set {
+            if remoteMirror != nil { rpcFire("useProvider", newValue.id.uuidString); return }
+            activeProviderRaw = newValue.id.uuidString; objectWillChange.send()
+        }
     }
+    var allowBypass: Bool {
+        get { remoteMirror?.allowBypass ?? UserDefaults.standard.bool(forKey: "allowBypass") }
+        set {
+            if remoteMirror != nil { rpcFire("setPref", ["key": "allowBypass", "value": newValue]); return }
+            UserDefaults.standard.set(newValue, forKey: "allowBypass"); objectWillChange.send()
+        }
+    }
+    var autoCompactSetting: String {
+        get { remoteMirror?.autoCompact ?? (UserDefaults.standard.string(forKey: AutoCompact.key) ?? "auto") }
+        set {
+            if remoteMirror != nil { rpcFire("setPref", ["key": "autoCompact", "value": newValue]); return }
+            UserDefaults.standard.set(newValue, forKey: AutoCompact.key); objectWillChange.send()
+        }
+    }
+    var activeProviderHasKey: Bool {
+        if let m = remoteMirror { return m.activeProviderHasKey }
+        let p = localActiveProvider
+        return !p.needsKey || KeyStore.hasKey(p.keychainService)
+    }
+    var configDirPath: String { remoteMirror?.configDir ?? Paths.configDir }
+    var blockedFolderCount: Int { remoteMirror?.blockedCount ?? Paths.blockedRoots().count }
+    var homePath: String { remoteMirror?.home ?? Paths.home }
+    var pace: (perDay: Double, days: Int)? { remoteMirror?.pace ?? UsageLog.dailyPace() }
+    var remoteBalanceLoading: Bool { remoteMirror?.balanceLoading ?? false }
+    var localBalanceLoading: Bool { balanceLoadingLocal }
+    func balanceInfo(for p: Provider) -> BalanceInfo? { remoteMirror?.balances[p.id] }
 
-    /// General first, then the user's projects.
-    var allProjects: [Project] { [Self.general] + projects }
+    /// Name of the terminal the window currently shows ("This Mac" style label).
+    var activeTerminal: TerminalInfo? {
+        terminalList.first { $0.id == activeTerminalID }
+    }
+    var activeTerminalName: String {
+        if activeTerminalID == "local" { return (activeTerminal?.name ?? hostName()) + " (This Mac)" }
+        let t = activeTerminal
+        let name = t?.name ?? terminalClient?.name ?? activeTerminalID
+        let os = t?.os ?? ""
+        return name + (os.isEmpty ? "" : " · " + os)
+    }
 
     init() {
         if PermissionMode(rawValue: modeRaw) == nil { modeRaw = PermissionMode.auto.rawValue }
-        for p in allProjects {
+        for p in [Self.general] + localProjects {
             ClaudeImport.linkMemory(projectPath: p.path)
-            sessionLists[p.id] = SessionIndex.list(projectPath: p.path)
+            localSessionLists[p.id] = SessionIndex.list(projectPath: p.path)
         }
-        expanded.insert(Self.general.id)
-        if let first = projects.first { expanded.insert(first.id) }
-        selection = .newTask(project: projects.first?.id ?? Self.general.id, token: UUID())
-        reloadClaude()
+        localExpanded.insert(Self.general.id)
+        if let first = localProjects.first { localExpanded.insert(first.id) }
+        localSelection = .newTask(project: localProjects.first?.id ?? Self.general.id, token: UUID())
+        reloadClaudeLocal()
+        AppStore.current = self
+        hostStateSink = objectWillChange.sink { [weak self] _ in
+            Task { @MainActor in self?.scheduleHostState() }
+        }
+        startTerminals()
     }
 
-    func project(_ id: UUID) -> Project? { allProjects.first { $0.id == id } }
+    func shutdown() {
+        pollTask?.cancel()
+        pollTask = nil
+        terminalClient?.onState = nil
+        terminalClient?.onSession = nil
+        terminalClient?.onStatus = nil
+        terminalClient?.stop()
+        terminalClient = nil
+        terminalHost?.close()
+        terminalHost = nil
+    }
 
     /// Backroom conversations plus matching Claude Code ones, newest first, no duplicates.
     func conversations(in projectID: UUID) -> [SessionInfo] {
@@ -164,26 +301,36 @@ final class AppStore: ObservableObject {
     }
 
     func reloadClaude() {
-        let list = projects
+        guard remoteMirror == nil else { return }
+        reloadClaudeLocal()
+    }
+
+    func reloadClaudeLocal() {
+        let list = localProjects
         Task.detached(priority: .utility) {
             let result = ClaudeImport.assign(projects: list)
-            await MainActor.run { self.claudeLists = result }
+            await MainActor.run { self.localClaudeLists = result }
         }
     }
 
     // MARK: Sessions
 
     func session(for sel: Selection) -> ClaudeSession? {
+        if remoteMirror != nil { return remoteProxySession() }
+        return localSessionFor(sel)
+    }
+
+    func localSessionFor(_ sel: Selection) -> ClaudeSession? {
         if let s = sessions[sel] { return s }
-        guard let project = project(sel.projectID) else { return nil }
+        guard let project = localProject(sel.projectID) else { return nil }
         let s: ClaudeSession
         switch sel {
         case .newTask:
             s = ClaudeSession(project: project)
         case .session(_, let id):
-            s = ClaudeSession(project: project, resume: sessionLists[project.id]?.first { $0.id == id }, background: true)
+            s = ClaudeSession(project: project, resume: localSessionLists[project.id]?.first { $0.id == id }, background: true)
         case .claude(_, let file):
-            guard let info = claudeLists[project.id]?.first(where: { $0.file == file }) else { return nil }
+            guard let info = localClaudeLists[project.id]?.first(where: { $0.file == file }) else { return nil }
             s = ClaudeSession(project: project, resume: info, background: true)   // read-only until continued
         }
         s.onSessionID = { [weak self, weak s] sid in
@@ -193,7 +340,7 @@ final class AppStore: ObservableObject {
                 self.sessions[key] = s
                 self.refresh(project.id)
                 self.watchListing(s, in: project)
-                if let cur = self.selection, case .newTask = cur, self.sessions[cur] === s { self.selection = key }
+                if let cur = self.localSelection, case .newTask = cur, self.sessions[cur] === s { self.localSelection = key }
             }
         }
         s.onTurnEnd = { [weak self, weak s] in
@@ -201,20 +348,49 @@ final class AppStore: ObservableObject {
             self.refresh(project.id)
             // Give new conversations a short AI title after their first answer.
             if let id = s?.sessionID, SessionIndex.names()[id] == nil,
-               let info = self.sessionLists[project.id]?.first(where: { $0.id == id }) {
-                self.summarizeTitle(info, in: project.id)
+               let info = self.localSessionLists[project.id]?.first(where: { $0.id == id }) {
+                self.summarizeTitleLocal(info, in: project.id)
             }
         }
-        s.mode = mode
-        s.onModeChange = { [weak self] m in self?.mode = m }
+        s.mode = localMode
+        s.onModeChange = { [weak self] m in
+            guard let self else { return }
+            self.modeRaw = m.rawValue
+            self.objectWillChange.send()
+        }
         s.sendConfig = { [weak self] in
             guard let self else { return nil }
-            let provider = self.activeProvider
+            let provider = self.localActiveProvider
             if provider.needsKey && !KeyStore.hasKey(provider.keychainService) { return nil }
-            return (effort: self.effort, provider: provider)
+            return (effort: self.localEffort, provider: provider)
         }
         sessions[sel] = s
+        sessionSinks[ObjectIdentifier(s)] = s.objectWillChange.sink { [weak self, weak s] _ in
+            guard let s else { return }
+            Task { @MainActor in self?.scheduleHostSession(s) }
+        }
         return s
+    }
+
+    func remoteProxySession() -> ClaudeSession {
+        if let p = proxySession { return p }
+        let p = ClaudeSession(project: Project(name: "Remote", path: ""))
+        let client = terminalClient
+        let name = remoteMirror?.remoteName ?? "the other terminal"
+        p.remoteBridge = RemoteSessionBridge(
+            targetName: name,
+            rpc: { [weak client] act, payload in
+                guard let client else { throw BridgeError("Not connected to \(name)") }
+                return try await client.rpc(act, payload)
+            },
+            onError: { [weak self] msg in self?.remoteAlert = msg })
+        proxySession = p
+        return p
+    }
+
+    func localActiveSessionForDispatch() -> ClaudeSession? {
+        guard let sel = localSelection else { return nil }
+        return localSessionFor(sel)
     }
 
     func info(for sel: Selection) -> SessionInfo? {
@@ -227,37 +403,63 @@ final class AppStore: ObservableObject {
 
     /// Copy a Claude Code conversation into this project and open it for continuing.
     func continueClaude(_ info: SessionInfo, in projectID: UUID) -> String? {
-        guard let project = project(projectID) else { return nil }
+        if remoteMirror != nil {
+            rpcFireResult("continueClaude", ["info": info.json, "projectId": projectID.uuidString], nil)
+            return nil
+        }
+        return continueClaudeLocal(info, in: projectID)
+    }
+
+    func continueClaudeLocal(_ info: SessionInfo, in projectID: UUID) -> String? {
+        guard let project = localProject(projectID) else { return nil }
         if Paths.isBlocked(project.path) { return "That folder is blocked." }
         guard ClaudeImport.copyForResume(info, into: project.path) else { return "Could not copy the conversation." }
         sessions[.claude(project: projectID, file: info.file)] = nil
         refresh(projectID)
-        selection = .session(project: projectID, id: info.id)
+        localSelection = .session(project: projectID, id: info.id)
         return nil
     }
 
     func newTask(in projectID: UUID) {
-        expanded.insert(projectID)
-        selection = .newTask(project: projectID, token: UUID())
+        if remoteMirror != nil { rpcFire("newTask", projectID.uuidString); return }
+        newTaskLocal(in: projectID)
+    }
+
+    func newTaskLocal(in projectID: UUID) {
+        localExpanded.insert(projectID)
+        localSelection = .newTask(project: projectID, token: UUID())
+    }
+
+    func selectLocal(_ sel: Selection) {
+        if !localExpanded.contains(sel.projectID) { localExpanded.insert(sel.projectID) }
+        localSelection = sel
     }
 
     /// Start a fresh session in the same project with a hand-off note in the input (not sent),
     /// so a long conversation stops resending its whole history. Returns false if it failed.
     func continueFresh(from s: ClaudeSession, project: Project) async -> Bool {
+        if remoteMirror != nil {
+            let r = try? await rpc("continueFresh", nil)
+            return (r as? Bool) ?? false
+        }
+        return await continueFreshLocal(from: s, project: project)
+    }
+
+    func continueFreshLocal(from s: ClaudeSession, project: Project) async -> Bool {
         guard let id = s.sessionID else { return false }
         let file = SessionIndex.folder(for: project.path) + "/" + id + ".jsonl"
-        let title = SessionIndex.names()[id] ?? sessionLists[project.id]?.first { $0.id == id }?.title ?? "the previous session"
-        guard let note = await HandOff.make(for: file, provider: activeProvider) else { return false }
-        newTask(in: project.id)
-        if let sel = selection, let fresh = session(for: sel) {
+        let title = SessionIndex.names()[id] ?? localSessionLists[project.id]?.first { $0.id == id }?.title ?? "the previous session"
+        guard let note = await HandOff.make(for: file, provider: localActiveProvider) else { return false }
+        newTaskLocal(in: project.id)
+        if let sel = localSelection, let fresh = localSessionFor(sel) {
             fresh.draft = "Continuing from \u{201C}\(title)\u{201D}:\n\(note)\n\n"
         }
         return true
     }
 
     func refresh(_ projectID: UUID) {
-        guard let p = project(projectID) else { return }
-        sessionLists[projectID] = SessionIndex.list(projectPath: p.path)
+        guard let p = localProject(projectID) else { return }
+        localSessionLists[projectID] = SessionIndex.list(projectPath: p.path)
     }
 
     /// A new session's transcript is written a moment after it starts; list it in the
@@ -268,65 +470,102 @@ final class AppStore: ObservableObject {
         listingWatch[key] = Task { @MainActor [weak self, weak s] in
             while !Task.isCancelled {
                 guard let self, let s, s.sessionID == id, s.busy else { break }
-                if (self.sessionLists[project.id] ?? []).contains(where: { $0.id == id }) { break }
+                if (self.localSessionLists[project.id] ?? []).contains(where: { $0.id == id }) { break }
                 try? await Task.sleep(nanoseconds: 400_000_000)
                 guard !Task.isCancelled else { break }
                 self.refresh(project.id)
-                if (self.sessionLists[project.id] ?? []).contains(where: { $0.id == id }) { break }
+                if (self.localSessionLists[project.id] ?? []).contains(where: { $0.id == id }) { break }
             }
             self?.listingWatch[key] = nil
         }
     }
 
     func rename(_ s: SessionInfo, in projectID: UUID, to title: String) {
+        if remoteMirror != nil {
+            rpcFire("renameSession", ["session": s.json, "projectId": projectID.uuidString, "title": title])
+            return
+        }
+        renameLocal(s, in: projectID, to: title)
+    }
+
+    func renameLocal(_ s: SessionInfo, in projectID: UUID, to title: String) {
         SessionIndex.rename(s.id, to: title)
         refresh(projectID)
-        reloadClaude()
+        reloadClaudeLocal()
     }
 
     /// Ask the provider's fast model for a short title (a few tenths of a cent) and save it.
     func summarizeTitle(_ s: SessionInfo, in projectID: UUID) {
-        guard !titling.contains(s.id) else { return }
-        titling.insert(s.id)
-        let provider = activeProvider
+        if remoteMirror != nil {
+            rpcFire("summarizeTitle", ["session": s.json, "projectId": projectID.uuidString])
+            return
+        }
+        summarizeTitleLocal(s, in: projectID)
+    }
+
+    func summarizeTitleLocal(_ s: SessionInfo, in projectID: UUID) {
+        guard !localTitling.contains(s.id) else { return }
+        localTitling.insert(s.id)
+        let provider = localActiveProvider
         Task {
             let title = await TitleMaker.make(for: s.file, provider: provider)
-            titling.remove(s.id)
-            if let title { rename(s, in: projectID, to: title) }
+            localTitling.remove(s.id)
+            if let title { renameLocal(s, in: projectID, to: title) }
         }
     }
 
     /// Titles every conversation in the project that has no name of its own yet.
     func summarizeAll(in projectID: UUID) {
+        if remoteMirror != nil { rpcFire("summarizeAll", projectID.uuidString); return }
+        summarizeAllLocal(in: projectID)
+    }
+
+    func summarizeAllLocal(in projectID: UUID) {
         let custom = SessionIndex.names()
-        for s in conversations(in: projectID) where custom[s.id] == nil { summarizeTitle(s, in: projectID) }
+        for s in conversations(in: projectID) where custom[s.id] == nil { summarizeTitleLocal(s, in: projectID) }
     }
 
     /// Backroom conversations go to the Trash; Claude Code ones are only hidden (never deleted).
     func delete(_ s: SessionInfo, in projectID: UUID) {
+        if remoteMirror != nil {
+            rpcFire("deleteSession", ["session": s.json, "projectId": projectID.uuidString])
+            return
+        }
+        deleteLocal(s, in: projectID)
+    }
+
+    func deleteLocal(_ s: SessionInfo, in projectID: UUID) {
         if s.fromClaude {
             ClaudeImport.setOverride(file: s.file, project: nil)
-            if selection == .claude(project: projectID, file: s.file) { newTask(in: projectID) }
-            reloadClaude()
+            if localSelection == .claude(project: projectID, file: s.file) { newTaskLocal(in: projectID) }
+            reloadClaudeLocal()
             return
         }
         let key = Selection.session(project: projectID, id: s.id)
         sessions[key]?.stop()
         sessions[key] = nil
         SessionIndex.trash(s)
-        if selection == key { newTask(in: projectID) }
+        if localSelection == key { newTaskLocal(in: projectID) }
         refresh(projectID)
     }
 
     /// Move a conversation to another project (General included).
     func move(_ s: SessionInfo, from: UUID, to: UUID) -> String? {
-        guard from != to, let dest = project(to) else { return nil }
+        if remoteMirror != nil {
+            rpcFireResult("moveSession", ["session": s.json, "from": from.uuidString, "to": to.uuidString], nil)
+            return nil
+        }
+        return moveLocal(s, from: from, to: to)
+    }
+
+    func moveLocal(_ s: SessionInfo, from: UUID, to: UUID) -> String? {
+        guard from != to, let dest = localProject(to) else { return nil }
         if Paths.isBlocked(dest.path) { return "That folder is blocked." }
         if s.fromClaude {
             ClaudeImport.setOverride(file: s.file, project: to)
-            reloadClaude()
-            expanded.insert(to)
-            selection = .claude(project: to, file: s.file)
+            reloadClaudeLocal()
+            localExpanded.insert(to)
+            localSelection = .claude(project: to, file: s.file)
             return nil
         }
         let key = Selection.session(project: from, id: s.id)
@@ -342,9 +581,24 @@ final class AppStore: ObservableObject {
         ClaudeImport.linkMemory(projectPath: dest.path)
         refresh(from)
         refresh(to)
-        expanded.insert(to)
-        selection = .session(project: to, id: s.id)
+        localExpanded.insert(to)
+        localSelection = .session(project: to, id: s.id)
         return nil
+    }
+
+    /// Expand or fold a project row in the sidebar.
+    func toggleProject(_ id: UUID) {
+        if remoteMirror != nil { rpcFire("toggleProject", id.uuidString); return }
+        toggleProjectLocal(id)
+    }
+
+    func toggleProjectLocal(_ id: UUID) {
+        if localExpanded.contains(id) {
+            localExpanded.remove(id)
+        } else {
+            refresh(id)
+            localExpanded.insert(id)
+        }
     }
 
     // MARK: Drag and drop
@@ -356,23 +610,31 @@ final class AppStore: ObservableObject {
 
     /// Finder-like drop onto a project row: a project is placed before it, a conversation moves into it.
     func drop(_ items: [String], onto target: UUID) -> Bool {
+        if remoteMirror != nil {
+            rpcFire("drop", ["items": items, "targetId": target.uuidString])
+            return true
+        }
+        return dropLocal(items, onto: target)
+    }
+
+    func dropLocal(_ items: [String], onto target: UUID) -> Bool {
         guard let item = items.first else { return false }
         if item.hasPrefix("project:"), let id = UUID(uuidString: String(item.dropFirst(8))) {
-            guard id != target, let from = projects.firstIndex(where: { $0.id == id }) else { return false }
-            let p = projects.remove(at: from)
-            let to = projects.firstIndex(where: { $0.id == target }) ?? 0   // General → top
-            projects.insert(p, at: target == Self.general.id ? 0 : to)
-            ProjectStore.save(projects)
+            guard id != target, let from = localProjects.firstIndex(where: { $0.id == id }) else { return false }
+            let p = localProjects.remove(at: from)
+            let to = localProjects.firstIndex(where: { $0.id == target }) ?? 0   // General → top
+            localProjects.insert(p, at: target == Self.general.id ? 0 : to)
+            ProjectStore.save(localProjects)
             return true
         }
         if item.hasPrefix("session:") {
             let parts = item.dropFirst(8).split(separator: "|", maxSplits: 2).map(String.init)
             guard parts.count == 3, let from = UUID(uuidString: parts[0]) else { return false }
             let s = parts[1] == "c"
-                ? claudeLists[from]?.first { $0.file == parts[2] }
-                : sessionLists[from]?.first { $0.id == parts[2] }
+                ? localClaudeLists[from]?.first { $0.file == parts[2] }
+                : localSessionLists[from]?.first { $0.id == parts[2] }
             guard let s else { return false }
-            return move(s, from: from, to: target) == nil
+            return moveLocal(s, from: from, to: target) == nil
         }
         return false
     }
@@ -381,52 +643,532 @@ final class AppStore: ObservableObject {
 
     @discardableResult
     func addProject() -> String? {
+        if let m = remoteMirror {
+            let machine = m.remoteName.isEmpty ? "the other terminal" : m.remoteName
+            let isMac = (activeTerminal?.os ?? "").lowercased().contains("mac") || (activeTerminal?.os ?? "").lowercased().contains("darwin")
+            let alert = NSAlert()
+            alert.messageText = "Add Project on \(machine)"
+            alert.informativeText = "Folder path on \(machine)"
+            alert.addButton(withTitle: "Add")
+            alert.addButton(withTitle: "Cancel")
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 380, height: 24))
+            field.placeholderString = isMac ? "/Users/you/Projects/app" : "C:\\Users\\you\\Projects\\app"
+            alert.accessoryView = field
+            alert.window.initialFirstResponder = field
+            guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+            let path = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !path.isEmpty { rpcFireResult("addProjectPath", ["path": path], nil) }
+            return nil
+        }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.prompt = "Add Project"
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
-        if Paths.isBlocked(url.path) { return "That folder is blocked (see blocked-paths.txt)." }
-        if url.path == Paths.home { return "The home folder is already General." }
-        if projects.contains(where: { $0.path == url.path }) { return nil }
-        let p = Project(name: url.lastPathComponent, path: url.path)
-        projects.append(p)
-        ProjectStore.save(projects)
+        return addProjectPathLocal(url.path)
+    }
+
+    func addProjectPathLocal(_ rawPath: String) -> String? {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "Enter a folder path." }
+        let dirPath = (trimmed as NSString).expandingTildeInPath
+        if Paths.isBlocked(dirPath) { return "That folder is blocked (see blocked-paths.txt)." }
+        if dirPath == Paths.home { return "The home folder is already General." }
+        let std = URL(fileURLWithPath: dirPath).standardizedFileURL.path
+        if localProjects.contains(where: { URL(fileURLWithPath: $0.path).standardizedFileURL.path == std }) { return nil }
+        let p = Project(name: URL(fileURLWithPath: std).lastPathComponent, path: std)
+        localProjects.append(p)
+        ProjectStore.save(localProjects)
         ClaudeImport.linkMemory(projectPath: p.path)
-        sessionLists[p.id] = SessionIndex.list(projectPath: p.path)
-        newTask(in: p.id)
-        reloadClaude()
+        localSessionLists[p.id] = SessionIndex.list(projectPath: p.path)
+        newTaskLocal(in: p.id)
+        reloadClaudeLocal()
         return nil
     }
 
     func renameProject(_ id: UUID, to name: String) {
-        guard let i = projects.firstIndex(where: { $0.id == id }),
+        if remoteMirror != nil {
+            rpcFire("renameProject", ["id": id.uuidString, "name": name])
+            return
+        }
+        renameProjectLocal(id, to: name)
+    }
+
+    func renameProjectLocal(_ id: UUID, to name: String) {
+        guard let i = localProjects.firstIndex(where: { $0.id == id }),
               !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        projects[i].name = name
-        ProjectStore.save(projects)
+        localProjects[i].name = name
+        ProjectStore.save(localProjects)
     }
 
     func moveProject(_ id: UUID, by offset: Int) {
-        guard let i = projects.firstIndex(where: { $0.id == id }) else { return }
+        guard remoteMirror == nil, let i = localProjects.firstIndex(where: { $0.id == id }) else { return }
         let j = i + offset
-        guard projects.indices.contains(j) else { return }
-        projects.swapAt(i, j)
-        ProjectStore.save(projects)
+        guard localProjects.indices.contains(j) else { return }
+        localProjects.swapAt(i, j)
+        ProjectStore.save(localProjects)
     }
 
     /// Removes from the list only; the folder and its transcripts stay on disk.
     func removeProject(_ id: UUID) {
+        if remoteMirror != nil { rpcFire("removeProject", id.uuidString); return }
+        removeProjectLocal(id)
+    }
+
+    func removeProjectLocal(_ id: UUID) {
         for (key, s) in sessions where key.projectID == id { s.stop(); sessions[key] = nil }
-        projects.removeAll { $0.id == id }
-        sessionLists[id] = nil
-        ProjectStore.save(projects)
-        if selection?.projectID == id { newTask(in: Self.general.id) }
-        reloadClaude()
+        localProjects.removeAll { $0.id == id }
+        localSessionLists[id] = nil
+        ProjectStore.save(localProjects)
+        if localSelection?.projectID == id { newTaskLocal(in: Self.general.id) }
+        reloadClaudeLocal()
     }
 
     // MARK: Providers
 
-    func saveProviders() { ProviderStore.save(providers) }
+    func saveProviders() {
+        guard remoteMirror == nil else { return }   // remote edits go through saveProvider RPCs
+        saveProvidersLocal()
+    }
+
+    func saveProvidersLocal() { ProviderStore.save(localProviders) }
+
+    func setProvider(_ updated: Provider) {
+        if remoteMirror != nil {
+            if var m = remoteMirror, let i = m.providers.firstIndex(where: { $0.id == updated.id }) {
+                m.providers[i] = updated
+                remoteMirror = m
+            }
+            rpcFire("saveProvider", updated.json)
+            return
+        }
+        if let i = localProviders.firstIndex(where: { $0.id == updated.id }) {
+            localProviders[i] = updated
+            ProviderStore.save(localProviders)
+            objectWillChange.send()
+        }
+    }
+
+    func addProvider(_ kind: String) async -> UUID? {
+        if remoteMirror != nil {
+            let res = try? await rpc("addProvider", kind)
+            return (res as? String).flatMap(UUID.init(uuidString:))
+        }
+        var p: Provider
+        switch kind {
+        case "deepseek": p = .deepSeek
+        case "ollama": p = .ollama
+        default: p = .custom()
+        }
+        p.id = UUID()
+        localProviders.append(p)
+        ProviderStore.save(localProviders)
+        objectWillChange.send()
+        return p.id
+    }
+
+    func removeProvider(_ id: UUID) async -> Bool {
+        if remoteMirror != nil {
+            let res = try? await rpc("removeProvider", id.uuidString)
+            return (res as? Bool) ?? false
+        }
+        guard localProviders.count > 1 else { return false }
+        localProviders.removeAll { $0.id == id }
+        if activeProviderRaw == id.uuidString || !localProviders.contains(where: { $0.id.uuidString == activeProviderRaw }) {
+            activeProviderRaw = localProviders.first?.id.uuidString ?? ""
+        }
+        ProviderStore.save(localProviders)
+        objectWillChange.send()
+        return true
+    }
+
+    func providerHasKey(_ provider: Provider) async -> Bool {
+        if remoteMirror != nil {
+            let res = try? await rpc("hasKey", provider.id.uuidString)
+            return (res as? Bool) ?? false
+        }
+        return !provider.needsKey || KeyStore.hasKey(provider.keychainService)
+    }
+
+    func saveKey(_ provider: Provider, _ key: String) async -> String {
+        if remoteMirror != nil {
+            do {
+                let res = try await rpc("saveKey", ["providerId": provider.id.uuidString, "key": key])
+                let d = JSONHelp.dict(res)
+                if JSONHelp.bool(d?["ok"]) {
+                    let length = JSONHelp.int(d?["length"]) ?? key.count
+                    if provider.id == activeProvider.id, var m = remoteMirror {
+                        m.activeProviderHasKey = true
+                        remoteMirror = m
+                    }
+                    return "Saved (\(length) characters)"
+                }
+                return "Could not save the key"
+            } catch {
+                return error.localizedDescription
+            }
+        }
+        return KeyStore.save(key, service: provider.keychainService)
+            ? "Saved (\(key.count) characters)" : "Could not save the key"
+    }
+
+    // MARK: Opening things (local, or on the remote terminal)
+
+    func openPath(_ path: String) {
+        if remoteMirror != nil { rpcFire("openPath", path); return }
+        NSWorkspace.shared.open(URL(fileURLWithPath: path))
+    }
+
+    func showInFolder(_ path: String) {
+        if remoteMirror != nil { rpcFire("showInFolder", path); return }
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    }
+
+    func openConfigFolder() {
+        if remoteMirror != nil { rpcFire("openConfigFolder", nil); return }
+        NSWorkspace.shared.open(URL(fileURLWithPath: Paths.configDir))
+    }
+
+    func editBlocked() {
+        if remoteMirror != nil { rpcFire("editBlocked", nil); return }
+        if !FileManager.default.fileExists(atPath: Paths.blockedFile) {
+            FileManager.default.createFile(atPath: Paths.blockedFile,
+                                           contents: Data("# One folder per line. Backroom never runs inside these.\n".utf8))
+        }
+        NSWorkspace.shared.open(URL(fileURLWithPath: Paths.blockedFile))
+    }
+
+    func importClaudeConfig() async -> [String] {
+        if remoteMirror != nil {
+            let res = try? await rpc("importClaudeConfig", nil)
+            return (res as? [Any])?.compactMap { $0 as? String } ?? []
+        }
+        return ClaudeImport.importConfig()
+    }
+
+    func refreshBalance() {
+        guard remoteMirror != nil, let client = terminalClient else { return }
+        Task { [weak self] in
+            do { _ = try await client.rpc("refreshBalance", nil) }
+            catch { self?.remoteAlert = error.localizedDescription }
+        }
+    }
+
+    /// Apply a state snapshot pushed by the remote host.
+    func applyRemoteState(_ json: [String: Any]) {
+        let name = terminalClient?.name ?? ""
+        guard let mirror = RemoteProtocol.decodeState(json, remoteName: name, status: remoteConnStatus) else { return }
+        let prevKey = remoteMirror?.selectionKey
+        remoteMirror = mirror
+        // A different conversation: drop the shared proxy's draft until its own snapshot lands.
+        if prevKey != mirror.selectionKey, let proxy = proxySession {
+            proxy.draft = ""
+            proxy.draftAttachments = []
+        }
+    }
+
+    /// Keep an unsent draft on the remote terminal (it lives with that conversation's session).
+    func saveDraft(_ text: String, key: String?) {
+        guard let key else { return }
+        rpcFire("setDraft", ["key": key, "text": text])
+    }
+
+    /// Apply a session snapshot pushed by the remote host (only for the shown selection).
+    func applyRemoteSession(_ json: [String: Any]) {
+        if let expected = remoteMirror?.selectionKey, let key = json["key"] as? String, key != expected { return }
+        guard let state = json["state"] as? [String: Any] else { return }
+        let proxy = remoteProxySession()
+        proxy.applyRemoteSnapshot(state)
+    }
+
+    // MARK: Terminal management
+
+    func startTerminals() {
+        guard !terminalsStarted else { return }
+        terminalsStarted = true
+        let local = TerminalInfo(id: "local", name: hostName(), os: "macOS", ip: "", isSelf: true, online: true, available: true, running: 0)
+        if terminalList.isEmpty { terminalList = [local] }
+        if UserDefaults.standard.bool(forKey: "allowRemote") {
+            localHostStatus.enabled = true
+            Task { await startHost() }
+        }
+        Task { await refreshTerminalList() }
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                if Task.isCancelled { break }
+                await self?.refreshTerminalList()
+            }
+        }
+    }
+
+    func refreshTerminalList() async {
+        let res = await Tailscale.runStatus()
+        tailscaleError = res.error
+        let ip = res.selfNode?.ip ?? ""
+        tailscaleSelfIP = ip
+        if let name = res.selfNode?.name, !name.isEmpty { tailscaleSelfName = name }
+        let selfName = tailscaleSelfName.isEmpty ? hostName() : tailscaleSelfName
+        let peers = res.peers.filter { $0.online && !$0.ip.isEmpty && $0.ip != ip }
+        let port = Tailscale.defaultPort
+        let probed: [TerminalInfo] = await withTaskGroup(of: TerminalInfo.self, returning: [TerminalInfo].self) { group in
+            for peer in peers {
+                group.addTask {
+                    let ping = await RemoteClient.ping(ip: peer.ip, port: port)
+                    return TerminalInfo(id: peer.ip, name: peer.name.isEmpty ? peer.ip : peer.name, os: peer.os,
+                                        ip: peer.ip, isSelf: false, online: true, available: ping != nil,
+                                        running: JSONHelp.int(ping?["running"]) ?? 0)
+                }
+            }
+            var out: [TerminalInfo] = []
+            for await t in group { out.append(t) }
+            return out
+        }
+        var list: [TerminalInfo] = [
+            TerminalInfo(id: "local", name: selfName, os: "macOS", ip: ip, isSelf: true, online: true,
+                         available: true, running: localRunningCount()),
+        ]
+        list += probed.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        // A selected peer that goes offline disappears from the polled list; keep an entry so the
+        // selector still shows the real terminal and "This Mac" can be picked again.
+        if activeTerminalID != "local" && !list.contains(where: { $0.id == activeTerminalID }) {
+            list.append(TerminalInfo(id: activeTerminalID, name: terminalClient?.name ?? activeTerminalID, os: "",
+                                     ip: activeTerminalID, isSelf: false, online: false, available: false, running: 0))
+        }
+        terminalList = list
+    }
+
+    func localRunningCount() -> Int {
+        sessions.values.filter { $0.busy || $0.running }.count
+    }
+
+    /// Toolbar selector action: refresh the list, then switch (asking first if a local task runs).
+    func requestSwitchTerminal(_ id: String) async {
+        await switchTerminal(id: id, force: false)
+    }
+
+    func switchTerminal(id: String, force: Bool) async {
+        if id == activeTerminalID { return }
+        guard !switchingTerminal else { return }
+        switchingTerminal = true
+        defer { switchingTerminal = false }
+        await refreshTerminalList()
+        guard let target = terminalList.first(where: { $0.id == id }) else {
+            remoteAlert = "That machine is not on Tailscale now"
+            return
+        }
+        if target.isSelf {
+            let prev = terminalClient
+            prev?.onState = nil
+            prev?.onSession = nil
+            prev?.onStatus = nil
+            prev?.stop()
+            terminalClient = nil
+            proxySession = nil
+            remoteConnStatus = .offline
+            activeTerminalID = "local"
+            remoteMirror = nil
+            objectWillChange.send()
+            return
+        }
+        if activeTerminalID == "local" && !force {
+            let running = localRunningCount()
+            if running > 0 {
+                pendingSwitch = PendingSwitch(id: target.id, name: target.name, running: running)
+                return
+            }
+        }
+        guard target.available else {
+            remoteAlert = "\(target.name): open Backroom there and turn on Settings → Remote access (Tailscale)"
+            return
+        }
+        let client = RemoteClient(id: target.id, ip: target.ip, port: Tailscale.defaultPort, name: target.name)
+        client.onState = { [weak self, weak client] state in
+            guard let self, let c = client, self.terminalClient === c else { return }
+            self.applyRemoteState(state)
+        }
+        client.onSession = { [weak self, weak client] json in
+            guard let self, let c = client, self.terminalClient === c else { return }
+            self.applyRemoteSession(json)
+        }
+        client.onStatus = { [weak self, weak client] st, _ in
+            guard let self, let c = client, self.terminalClient === c else { return }
+            self.remoteConnStatus = st
+            if var m = self.remoteMirror {
+                m.remoteStatus = st
+                self.remoteMirror = m
+            }
+        }
+        client.start()
+        do {
+            try await client.waitOnline(timeout: 6)
+        } catch {
+            client.stop()
+            remoteAlert = "Could not connect to \(target.name)"
+            return
+        }
+        let prev = terminalClient
+        prev?.onState = nil
+        prev?.onSession = nil
+        prev?.onStatus = nil
+        prev?.stop()
+        // The proxy session's bridge points at the previous client; a fresh one is made lazily.
+        proxySession = nil
+        terminalClient = client
+        activeTerminalID = client.id
+        remoteConnStatus = client.status
+        if let st = client.lastState { applyRemoteState(st) }
+        if let se = client.lastSession { applyRemoteSession(se) }
+    }
+
+    func confirmPendingSwitch() {
+        guard let p = pendingSwitch else { return }
+        pendingSwitch = nil
+        Task { await switchTerminal(id: p.id, force: true) }
+    }
+
+    /// Settings → Remote access: always belongs to this Mac, even while another terminal is shown.
+    func setLocalHost(_ enabled: Bool) async {
+        UserDefaults.standard.set(enabled, forKey: "allowRemote")
+        hostGeneration += 1
+        localHostStatus.enabled = enabled
+        if enabled {
+            await startHost()
+        } else {
+            stopHost()
+        }
+    }
+
+    func startHost() async {
+        guard UserDefaults.standard.bool(forKey: "allowRemote") else {
+            localHostStatus = LocalHostStatus(enabled: false)
+            return
+        }
+        if let h = terminalHost, h.isRunning { return }
+        hostGeneration += 1
+        let generation = hostGeneration
+        var status = LocalHostStatus()
+        status.enabled = true
+        do {
+            let st = await Tailscale.runStatus()
+            guard generation == hostGeneration, UserDefaults.standard.bool(forKey: "allowRemote") else { return }
+            guard let ip = st.selfNode?.ip, !ip.isEmpty else {
+                status.running = false
+                status.error = st.error ?? "Tailscale is not connected"
+                localHostStatus = status
+                return
+            }
+            let counter = RunningCounter()
+            counter.set(localRunningCount())
+            runningCounter = counter
+            let host = RemoteHost(
+                bindAddress: ip,
+                port: Tailscale.defaultPort,
+                info: RemoteHost.Info(name: hostName(), os: "darwin", version: appVersion(), running: { counter.get() }),
+                state: { [weak self] in
+                    await Task { @MainActor in self?.encodeStateForHost() ?? [:] }.value
+                },
+                session: { [weak self] in
+                    await Task { @MainActor in self?.hostActiveSessionPayload() ?? ["key": NSNull(), "state": NSNull()] }.value
+                },
+                dispatch: { [weak self] name, payload in
+                    try await Task { @MainActor in
+                        guard let self else { return NSNull() as Any }
+                        return try await self.hostDispatch(name, payload) ?? NSNull()
+                    }.value
+                })
+            let bound = try host.start()
+            guard generation == hostGeneration, UserDefaults.standard.bool(forKey: "allowRemote") else {
+                host.close()
+                return
+            }
+            terminalHost = host
+            lastHostSessionKey = ""
+            status.running = true
+            status.address = bound.address
+            status.port = bound.port
+        } catch {
+            status.running = false
+            status.error = error.localizedDescription
+        }
+        guard generation == hostGeneration else { return }
+        localHostStatus = status
+        if status.running { scheduleHostState() }
+    }
+
+    /// Used by the headless self-test to host a real AppStore without Tailscale.
+    func attachHost(_ host: RemoteHost) {
+        terminalHost = host
+        lastHostSessionKey = ""
+    }
+
+    func stopHost() {
+        hostGeneration += 1
+        terminalHost?.close()
+        terminalHost = nil
+        localHostStatus = LocalHostStatus(enabled: false)
+    }
+
+    var localHostStatusText: String {
+        let lh = localHostStatus
+        if !lh.enabled { return "Off. This Mac can still control other machines." }
+        if lh.running { return "Listening on \(lh.address):\(lh.port) (Tailscale only)." }
+        return "Not listening: \(lh.error.isEmpty ? "Tailscale is not connected" : lh.error)."
+    }
+
+    func scheduleHostState() {
+        guard let host = terminalHost, host.isRunning else { return }
+        hostStateWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let host = self.terminalHost, host.isRunning else { return }
+            self.runningCounter?.set(self.localRunningCount())
+            host.broadcast(event: "state", json: self.encodeStateForHost())
+            // A new selection gets its session snapshot right away (like the Windows host).
+            let payload = self.hostActiveSessionPayload()
+            let key = payload["key"] as? String ?? ""
+            if key != self.lastHostSessionKey {
+                self.lastHostSessionKey = key
+                host.broadcast(event: "session", json: payload)
+            }
+        }
+        hostStateWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03, execute: work)
+    }
+
+    func scheduleHostSession(_ s: ClaudeSession) {
+        guard let host = terminalHost, host.isRunning else { return }
+        guard let sel = localSelection, sessions[sel] === s else { return }
+        hostSessionWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let host = self.terminalHost, host.isRunning else { return }
+            host.broadcast(event: "session", json: self.hostActiveSessionPayload())
+        }
+        hostSessionWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03, execute: work)
+    }
+
+    func rpcFire(_ name: String, _ payload: Any? = nil) {
+        rpcFireResult(name, payload, nil)
+    }
+
+    /// Fire an RPC whose host handler may return an error message string (or null on success).
+    func rpcFireResult(_ name: String, _ payload: Any?, _ onResult: ((Any?) -> Void)?) {
+        guard let client = terminalClient else { return }
+        Task { [weak self] in
+            do {
+                let res = try await client.rpc(name, payload)
+                if let msg = res as? String, !msg.isEmpty { self?.remoteAlert = msg }
+                onResult?(res)
+            } catch {
+                self?.remoteAlert = error.localizedDescription
+            }
+        }
+    }
+
+    func rpc(_ name: String, _ payload: Any? = nil) async throws -> Any? {
+        guard let client = terminalClient else { throw BridgeError("Not connected to another terminal") }
+        return try await client.rpc(name, payload)
+    }
 }
 
 struct OpenFAQButton: View {

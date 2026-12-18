@@ -86,7 +86,7 @@ struct SidebarView: View {
                     if p.id != AppStore.general.id {
                         Button("Rename…") { renameText = p.name; renaming = .project(p.id) }
                         Button("Show in Finder") {
-                            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: p.path)
+                            store.showInFolder(p.path)
                         }
                         Divider()
                         Button("Remove from list", role: .destructive) { store.removeProject(p.id) }
@@ -147,12 +147,7 @@ struct SidebarView: View {
         var t = Transaction()
         t.disablesAnimations = true
         withTransaction(t) {
-            if store.expanded.contains(p.id) {
-                store.expanded.remove(p.id)
-            } else {
-                store.refresh(p.id)
-                store.expanded.insert(p.id)
-            }
+            store.toggleProject(p.id)
         }
     }
 

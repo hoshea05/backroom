@@ -13,7 +13,8 @@ struct ContextGuard: View {
 
     var body: some View {
         // Dismissing hides it until the conversation grows another 100k.
-        if AutoCompact.setting == "off", session.contextUsed > max(Self.threshold, dismissedAt + 100_000) {
+        let autoCompactOff = (store.isRemote ? store.autoCompactSetting : AutoCompact.setting) == "off"
+        if autoCompactOff, session.contextUsed > max(Self.threshold, dismissedAt + 100_000) {
             HStack(spacing: 10) {
                 Image(systemName: "gauge.with.dots.needle.67percent").foregroundStyle(.orange)
                 VStack(alignment: .leading, spacing: 1) {

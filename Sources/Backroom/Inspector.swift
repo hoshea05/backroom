@@ -2,7 +2,6 @@ import SwiftUI
 
 /// Right-hand info panel, like Claude's: where it runs, balance, session usage, context, outputs.
 struct InspectorView: View {
-    @AppStorage(AutoCompact.key) private var autoCompact = "auto"
     @EnvironmentObject var store: AppStore
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var session: ClaudeSession
@@ -12,15 +11,18 @@ struct InspectorView: View {
     @State private var showAllOutputs = false
 
     private var theme: AppTheme { .of(colorScheme) }
+    private var shownBalance: BalanceInfo? { store.isRemote ? store.balanceInfo(for: store.activeProvider) : balance }
+    private var shownLoading: Bool { store.isRemote ? store.remoteBalanceLoading : loadingBalance }
 
     var body: some View {
         let provider = store.activeProvider
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 section("Environment") {
-                    // Provider, Effort and Mode already show in the toolbar and the input bar.
+                    // Effort and Mode show in the toolbar and the input bar.
                     row("Folder", URL(fileURLWithPath: project.path).lastPathComponent)
-                        .help(project.path.replacingOccurrences(of: Paths.home, with: "~"))
+                        .help(project.path.replacingOccurrences(of: store.homePath, with: "~"))
+                    row("Provider", provider.name)
                     row("Model", store.effort.worker(provider).replacingOccurrences(of: "[1m]", with: ""))
                 }
 
@@ -29,15 +31,15 @@ struct InspectorView: View {
                         HStack {
                             Text("Balance").foregroundStyle(.secondary)
                             Spacer()
-                            if loadingBalance { ProgressView().controlSize(.mini) }
-                            Text(balance?.text ?? "–").monospacedDigit()
-                            Button { Task { await refreshBalance() } } label: { Image(systemName: "arrow.clockwise") }
+                            if shownLoading { ProgressView().controlSize(.mini) }
+                            Text(shownBalance?.text ?? "–").monospacedDigit()
+                            Button { Task { await refreshBalance(force: true) } } label: { Image(systemName: "arrow.clockwise") }
                                 .buttonStyle(.borderless).help("Refresh balance")
                         }
-                        if let cny = balance?.cny {
+                        if let cny = shownBalance?.cny {
                             let eta = UsageLog.eta(balance: cny, sessionCost: session.costCNY,
                                                    activeSeconds: session.activeSeconds,
-                                                   pace: UsageLog.dailyPace())
+                                                   pace: store.pace)
                             HStack(alignment: .firstTextBaseline) {
                                 Text("Est. runs out in").foregroundStyle(.secondary)
                                 Spacer()
@@ -79,7 +81,8 @@ struct InspectorView: View {
                     }
                     .disabled(session.busy || session.sessionID == nil)
                     .help("Summarize the conversation so far to free context (same as /compact)")
-                    Picker("Auto-compact at", selection: $autoCompact) {
+                    Picker("Auto-compact at", selection: Binding(get: { store.autoCompactSetting },
+                                                                 set: { store.autoCompactSetting = $0 })) {
                         ForEach(AutoCompact.choices, id: \.value) { c in
                             if c.value == "auto" {
                                 let l = AutoCompact.autoLimit(window: session.contextWindow, stepsPerTurn: session.stepsPerTurn,
@@ -130,7 +133,7 @@ struct InspectorView: View {
                         let all = Array(session.outputs.reversed())
                         ForEach(showAllOutputs ? all : Array(all.prefix(5)), id: \.self) { f in
                             Button {
-                                NSWorkspace.shared.open(URL(fileURLWithPath: f))
+                                store.openPath(f)
                             } label: {
                                 Label(URL(fileURLWithPath: f).lastPathComponent, systemImage: "doc.text")
                                     .lineLimit(1)
@@ -139,7 +142,7 @@ struct InspectorView: View {
                             .help(f)
                             .contextMenu {
                                 Button("Show in Finder") {
-                                    NSWorkspace.shared.selectFile(f, inFileViewerRootedAtPath: "")
+                                    store.showInFolder(f)
                                 }
                             }
                         }
@@ -170,7 +173,11 @@ struct InspectorView: View {
         return total > 0 ? String(format: "%.0f%%", session.tokensCached / total * 100) : "–"
     }
 
-    private func refreshBalance() async {
+    private func refreshBalance(force: Bool = false) async {
+        if store.isRemote {
+            if force || store.balanceInfo(for: store.activeProvider) == nil { store.refreshBalance() }
+            return
+        }
         loadingBalance = true
         balance = await Balance.fetch(store.activeProvider)
         loadingBalance = false

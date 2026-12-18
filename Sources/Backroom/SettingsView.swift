@@ -14,7 +14,6 @@ struct SettingsView: View {
 
 struct GeneralSettings: View {
     @EnvironmentObject var store: AppStore
-    @AppStorage("allowBypass") private var allowBypass = false
     @AppStorage(TextZoom.key) private var textZoom = 1.0
     @State private var importReport = ""
 
@@ -28,27 +27,31 @@ struct GeneralSettings: View {
                 ForEach(TextZoom.steps, id: \.self) { Text("\(Int(($0 * 100).rounded()))%").tag($0) }
             }
             .help("Same as View → Zoom In (⌘+), Zoom Out (⌘−) and Actual Size (⌘0)")
-            Toggle("Allow bypass permissions", isOn: $allowBypass)
-            Text("Adds “Bypass permissions” to the mode menu: everything runs without asking. Blocked folders and deny rules still apply.")
+            Toggle("Allow bypass permissions", isOn: Binding(get: { store.allowBypass }, set: { store.allowBypass = $0 }))
+                .disabled(store.isRemote)
+            Text("Adds “Bypass permissions” to the mode menu: everything runs without asking. Blocked folders and deny rules still apply."
+                 + (store.isRemote ? " Bypass can only be turned on at the terminal itself." : ""))
                 .font(.caption).foregroundStyle(.secondary)
-            LabeledContent("Config folder", value: Paths.configDir.replacingOccurrences(of: Paths.home, with: "~"))
-            LabeledContent("Blocked folders", value: "\(Paths.blockedRoots().count) in blocked-paths.txt")
+            Section("Remote access (Tailscale)") {
+                Toggle("Let other machines on Tailscale control this Backroom",
+                       isOn: Binding(get: { store.localHostStatus.enabled },
+                                     set: { v in Task { await store.setLocalHost(v) } }))
+                Text(store.localHostStatusText).font(.caption).foregroundStyle(.secondary)
+            }
+            LabeledContent("Config folder", value: store.configDirPath.replacingOccurrences(of: store.homePath, with: "~"))
+            LabeledContent("Blocked folders", value: "\(store.blockedFolderCount) in blocked-paths.txt")
             Section("Claude Code") {
-                Button("Import from Claude Code") { importReport = ClaudeImport.importConfig().joined(separator: "\n") }
-                    .help("Links ~/.claude instructions, subagents, skills and memory. ~/.claude is not changed.")
+                Button("Import from Claude Code") {
+                    Task { importReport = (await store.importClaudeConfig()).joined(separator: "\n") }
+                }
+                .help("Links ~/.claude instructions, subagents, skills and memory. ~/.claude is not changed.")
                 if !importReport.isEmpty {
                     Text(importReport).font(.caption).foregroundStyle(.secondary)
                 }
             }
             HStack {
-                Button("Open config folder") { NSWorkspace.shared.open(URL(fileURLWithPath: Paths.configDir)) }
-                Button("Edit blocked folders") {
-                    if !FileManager.default.fileExists(atPath: Paths.blockedFile) {
-                        FileManager.default.createFile(atPath: Paths.blockedFile,
-                                                       contents: Data("# One folder per line. Backroom never runs inside these.\n".utf8))
-                    }
-                    NSWorkspace.shared.open(URL(fileURLWithPath: Paths.blockedFile))
-                }
+                Button("Open config folder") { store.openConfigFolder() }
+                Button("Edit blocked folders") { store.editBlocked() }
             }
         }
         .padding(20)
@@ -76,17 +79,16 @@ struct ProviderSettings: View {
                 }
                 HStack {
                     Menu {
-                        Button("DeepSeek") { add(.deepSeek) }
-                        Button("Ollama (local)") { add(.ollama) }
-                        Button("Custom (Anthropic-compatible)") { add(.custom()) }
+                        Button("DeepSeek") { add("deepseek") }
+                        Button("Ollama (local)") { add("ollama") }
+                        Button("Custom (Anthropic-compatible)") { add("custom") }
                     } label: { Image(systemName: "plus") }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
                     Button {
-                        if let id = selected, store.providers.count > 1 {
-                            store.providers.removeAll { $0.id == id }
-                            store.saveProviders()
-                            selected = store.providers.first?.id
+                        guard let id = selected, store.providers.count > 1 else { return }
+                        Task {
+                            if await store.removeProvider(id) { selected = store.providers.first(where: { $0.id != id })?.id }
                         }
                     } label: { Image(systemName: "minus") }
                     .buttonStyle(.borderless)
@@ -97,9 +99,11 @@ struct ProviderSettings: View {
             }
             .frame(minWidth: 170, maxWidth: 200)
 
-            if let i = store.providers.firstIndex(where: { $0.id == selected }) {
-                ProviderEditor(provider: $store.providers[i])
-                    .id(store.providers[i].id)
+            if let p = store.providers.first(where: { $0.id == selected }) {
+                ProviderEditor(provider: Binding(
+                    get: { store.providers.first { $0.id == p.id } ?? p },
+                    set: { store.setProvider($0) }))
+                    .id(p.id)
             } else {
                 Text("Select a provider").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -107,12 +111,10 @@ struct ProviderSettings: View {
         .onAppear { selected = selected ?? store.activeProvider.id }
     }
 
-    private func add(_ template: Provider) {
-        var p = template
-        p.id = UUID()
-        store.providers.append(p)
-        store.saveProviders()
-        selected = p.id
+    private func add(_ kind: String) {
+        Task {
+            if let id = await store.addProvider(kind) { selected = id }
+        }
     }
 }
 
@@ -120,6 +122,7 @@ struct ProviderEditor: View {
     @EnvironmentObject var store: AppStore
     @Binding var provider: Provider
     @State private var keyStatus = ""
+    @State private var keySaved = false
 
     var body: some View {
         Form {
@@ -140,13 +143,16 @@ struct ProviderEditor: View {
                 if provider.needsKey {
                     LabeledContent("Keychain item", value: provider.keychainService)
                     HStack {
-                        Text(KeyStore.hasKey(provider.keychainService) ? "Key saved" : "No key yet")
+                        Text(keySaved ? "Key saved" : "No key yet")
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button(KeyStore.hasKey(provider.keychainService) ? "Replace Key…" : "Add Key…") {
+                        Button(keySaved ? "Replace Key…" : "Add Key…") {
                             if let key = KeyPrompt.ask(provider: provider.name) {
-                                keyStatus = KeyStore.save(key, service: provider.keychainService)
-                                    ? "Saved (\(key.count) characters)" : "Could not save the key"
+                                let prov = provider
+                                Task {
+                                    keyStatus = await store.saveKey(prov, key)
+                                    keySaved = await store.providerHasKey(prov)
+                                }
                             }
                         }
                     }
@@ -166,6 +172,8 @@ struct ProviderEditor: View {
         }
         .formStyle(.grouped)
         .onChange(of: provider) { store.saveProviders() }
+        .task(id: provider.id) { keySaved = await store.providerHasKey(provider) }
+        .onChange(of: provider.keychainService) { _, _ in Task { keySaved = await store.providerHasKey(provider) } }
     }
 
     private func priceRow(_ label: String, _ price: Binding<Provider.Price>) -> some View {

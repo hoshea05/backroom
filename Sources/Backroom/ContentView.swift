@@ -58,6 +58,15 @@ struct ContentView: View {
             }
             Button("Cancel", role: .cancel) { renaming = nil }
         }
+        .alert(store.remoteAlert ?? "", isPresented: Binding(get: { store.remoteAlert != nil }, set: { if !$0 { store.remoteAlert = nil } })) {
+            Button("OK") { store.remoteAlert = nil }
+        }
+        .alert("Switch terminal", isPresented: Binding(get: { store.pendingSwitch != nil }, set: { if !$0 { store.pendingSwitch = nil } }), presenting: store.pendingSwitch) { p in
+            Button("Cancel", role: .cancel) { store.pendingSwitch = nil }
+            Button("Switch") { store.confirmPendingSwitch() }
+        } message: { p in
+            Text("\(p.running) task\(p.running == 1 ? " is" : "s are") still running on this Mac. \(p.running == 1 ? "It keeps" : "They keep") running in the background while you look at \(p.name); switch back anytime to see \(p.running == 1 ? "it" : "them").")
+        }
     }
 }
 
@@ -75,6 +84,7 @@ struct ChatView: View {
     @State private var slashIndex = 0
     @State private var metrics = ScrollMetricsBox()
     @State private var showJumpToBottom = false
+    @State private var remoteDraftKey: String?
     @AppStorage("showInspector") private var showInspector = true
 
     private var theme: AppTheme { .of(colorScheme) }
@@ -207,19 +217,25 @@ struct ChatView: View {
         .onAppear {
             draft = session.draft
             attachments = session.draftAttachments
+            remoteDraftKey = store.isRemote ? store.remoteMirror?.selectionKey : nil
             // Focus the input for a new task; leave keyboard focus in the sidebar when browsing.
             if session.sessionID == nil { focusToken = UUID() }
         }
         .onDisappear {
-            session.draft = draft
-            session.draftAttachments = attachments
+            if store.isRemote {
+                // The remote side owns the draft (the proxy is shared between conversations).
+                store.saveDraft(draft, key: remoteDraftKey)
+            } else {
+                session.draft = draft
+                session.draftAttachments = attachments
+            }
         }
         .onDrop(of: [.fileURL, .image], isTargeted: nil, perform: handleDrop)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             NSApp.dockTile.badgeLabel = nil
         }
         .navigationTitle(project.name)
-        .navigationSubtitle(project.path.replacingOccurrences(of: Paths.home, with: "~"))
+        .navigationSubtitle(project.path.replacingOccurrences(of: store.homePath, with: "~"))
         .toolbar {
             ToolbarItemGroup {
                 Picker("Effort", selection: Binding(get: { store.effort }, set: { store.effort = $0 })) {
@@ -227,11 +243,7 @@ struct ChatView: View {
                 }
                 .pickerStyle(.segmented)
                 .help(store.effort.help)
-                Picker("Provider", selection: Binding(get: { store.activeProvider.id },
-                                                      set: { id in if let p = store.providers.first(where: { $0.id == id }) { store.activeProvider = p } })) {
-                    ForEach(store.providers) { Text($0.name).tag($0.id) }
-                }
-                .help("Model provider (edit in Settings)")
+                TerminalPicker()
                 if store.activeProvider.offPeakHalfPrice { RateBadge() }
                 FAQToolbarButton()
                 Button {
@@ -457,7 +469,8 @@ struct ChatView: View {
         if text == "/clear" { draft = ""; store.newTask(in: project.id); return }
         guard !text.isEmpty || !attachments.isEmpty, !session.loading else { return }
         let provider = store.activeProvider
-        if provider.needsKey && !KeyStore.hasKey(provider.keychainService) {
+        // Local key check only; on a remote terminal the host checks and notes a missing key.
+        if !store.isRemote && provider.needsKey && !KeyStore.hasKey(provider.keychainService) {
             session.items.append(.note(text: "No API key for \(provider.name). Add it in Settings → Providers."))
             return
         }
@@ -805,8 +818,50 @@ struct ProjectDrag: ViewModifier {
     }
 }
 
-struct FAQToolbarButton: View {
-    @Environment(\.openWindow) private var openWindow
+/// Toolbar terminal selector (replaces the old provider dropdown): this Mac or another
+/// Backroom on the Tailscale network. Providers stay in Settings → Providers and the info panel.
+struct TerminalPicker: View {
+    @EnvironmentObject var store: AppStore
+
+    var body: some View {
+        Menu {
+            ForEach(store.terminalList) { t in
+                Button {
+                    Task { await store.requestSwitchTerminal(t.id) }
+                } label: {
+                    let label = optionLabel(t)
+                    if t.id == store.activeTerminalID {
+                        Label(label, systemImage: "checkmark")
+                    } else {
+                        Text(label)
+                    }
+                }
+                .disabled(!t.isSelf && !t.available && t.id != store.activeTerminalID)
+            }
+        } label: {
+            Label(selectorLabel, systemImage: "desktopcomputer")
+        }
+        .help("Terminal: the machine whose sessions, chat and info panel this window shows. Turn on Settings → Remote access on a machine to let other machines connect to it.")
+        .disabled(store.switchingTerminal)
+    }
+
+    private var selectorLabel: String {
+        if store.switchingTerminal { return "Switching…" }
+        var label = store.activeTerminalName
+        if store.activeTerminalID != "local" && store.remoteConnStatus != .online { label += " — offline" }
+        return label
+    }
+
+    private func optionLabel(_ t: TerminalInfo) -> String {
+        if t.isSelf { return "\(t.name) (This Mac)" }
+        let base = "\(t.name)\(t.os.isEmpty ? "" : " · " + t.os)"
+        if !t.available { return base + " — not sharing" }
+        if t.id == store.activeTerminalID && store.remoteConnStatus != .online { return base + " — offline" }
+        return base
+    }
+}
+
+struct FAQToolbarButton: View {    @Environment(\.openWindow) private var openWindow
     var body: some View {
         Button { openWindow(id: "faq") } label: { Label("FAQ", systemImage: "questionmark.circle") }
             .help("What each Effort does and which models it uses")
@@ -830,12 +885,11 @@ struct ModeChip: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var session: ClaudeSession
-    @AppStorage("allowBypass") private var allowBypass = false
     @State private var open = false
 
     private var theme: AppTheme { .of(colorScheme) }
     private var modes: [PermissionMode] {
-        [.auto, .plan] + (allowBypass ? [.bypass] : [])
+        [.auto, .plan] + (store.allowBypass ? [.bypass] : [])
     }
 
     var body: some View {
@@ -872,7 +926,7 @@ struct ModeChip: View {
                     }
                     .buttonStyle(.plain)
                 }
-                if !allowBypass {
+                if !store.allowBypass {
                     Divider().padding(.vertical, 4)
                     SettingsLink {
                         Text("Allow bypass permissions in Settings").padding(.horizontal, 10).padding(.vertical, 4)
@@ -886,7 +940,7 @@ struct ModeChip: View {
     }
 
     private func pick(_ m: PermissionMode) {
-        store.mode = m
+        if !store.isRemote { store.mode = m }
         session.setMode(m)
         open = false
     }

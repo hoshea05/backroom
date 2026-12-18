@@ -6,6 +6,17 @@ never rewritten.
 
 ## [Unreleased]
 ### Added
+- **Terminal switcher (Tailscale):** the toolbar's provider dropdown is now a terminal selector
+  listing this Mac and the other machines on your Tailscale network. Pick another machine whose
+  Backroom has remote access turned on and the whole window (sidebar, conversations, chat,
+  info panel, settings) shows and controls that machine; switch back anytime. While the other
+  terminal is selected, this Mac's tasks keep running in the background, and switching away
+  from this Mac while it has running tasks asks first. Settings → **Remote access
+  (Tailscale)** lets other machines connect here (off by default; listens only on the
+  Tailscale address, no other network can reach it); that toggle always belongs to this Mac,
+  even while another terminal is selected. Model providers stay in Settings → Providers and
+  are shown in the info panel. The protocol matches the Windows line (`/ping`, `/events`,
+  `/rpc` on port 47810), so Mac and Windows Backrooms can control each other.
 - Long messages you send (a pasted log or a long prompt) are folded to 8 lines with a fade
   and a **Show more** / **Show less** toggle, so they no longer fill the chat.
 - **Processes** in the info panel can be stopped from the panel: background shells get a stop
