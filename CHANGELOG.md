@@ -4,7 +4,7 @@ Changes collect under **Unreleased** and ship together as a patch release by def
 Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released headings are
 never rewritten.
 
-## [Unreleased]
+## [0.2.3] - 2026-12-18
 ### Added
 - Long messages you send (a pasted log or a long prompt) are folded to 8 lines with a fade
   and a **Show more** / **Show less** toggle, so they no longer fill the chat.
@@ -22,6 +22,14 @@ never rewritten.
 ### Changed
 - Permission modes are now just **Auto**, **Plan** and **Bypass permissions**; Manual and
   Accept edits are removed. A saved old mode opens as Auto.
+- Releases now live on `main` with one shared version number for both platforms: a `vX.Y.Z`
+  tag on `main` runs the shared `Release` workflow, which builds Windows from `win/dev` and
+  macOS from `mac/dev` and publishes one GitHub Release with both platforms' installers
+  (one installer per platform; GitHub also lists automatic Source code zip/tar.gz links,
+  which are not installers). `windows.yml` on `win/dev` now only builds and tests.
+- Windows releases ship only the Setup installer: the portable exe is no longer built.
+- Removed the old `feature/windows` branch (its two commits are already in `win/dev`) and
+  the branch rules no longer mention it.
 ### Fixed
 - The Effort buttons and the permission-mode chip respond reliably while a reply streams:
   the toolbar is no longer rebuilt on every streamed chunk, the chat redraws at most about
@@ -33,17 +41,6 @@ never rewritten.
 ### Removed
 - Check-in pause (Settings → **Pause to check in after**) is removed: long turns no longer
   stop after a number of steps, and the "Paused after N steps" card is gone.
-
-## [0.2.3] - 2026-12-18
-### Changed
-- Releases now live on `main` with one shared version number for both platforms: a `vX.Y.Z`
-  tag on `main` runs the shared `Release` workflow, which builds Windows from `win/dev` and
-  macOS from `mac/dev` and publishes one GitHub Release with both platforms' installers
-  (one installer per platform; GitHub also lists automatic Source code zip/tar.gz links,
-  which are not installers). `windows.yml` on `win/dev` now only builds and tests.
-- Windows releases ship only the Setup installer: the portable exe is no longer built.
-- Removed the old `feature/windows` branch (its two commits are already in `win/dev`) and
-  the branch rules no longer mention it.
 
 ## [0.2.2] - 2026-12-18
 ### Added
