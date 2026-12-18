@@ -6,6 +6,18 @@ never rewritten.
 
 ## [Unreleased]
 ### Added
+- Long messages you send (a pasted log or a long prompt) are folded to 8 lines with a fade
+  and a **Show more** / **Show less** toggle, so they no longer fill the chat.
+- **Processes** in the info panel can be stopped from the panel: background shells get a stop
+  button that asks Claude Code to stop that task (`stop_task`), and a running tool gets a
+  stop button that stops the current turn (same as Stop). Background shells are also tracked
+  even when Claude Code's start message uses different wording.
+- Clicking the **Peak** / **Off-peak** badge opens a small panel with the price period and
+  the time it lasts until.
+- The default window is larger (1440×920); the size you resize it to is kept between
+  launches.
+- Closing the window keeps Backroom running in the menu bar: click the menu bar icon (or
+  **Show Backroom** in its menu) to bring the window back; **Exit** in the menu or ⌘Q quits.
 - Queued messages: while a reply is running, Return (or the send button) lines the message up
   instead of dropping it. Queued messages sit above the input (**×** removes one) and send one
   after another when the turn ends; after **Stop** or an error the queue waits with **Resume** /
@@ -13,6 +25,9 @@ never rewritten.
 - **Processes** in the info panel: what is running right now in the conversation — tools and
   subagents still working, and background commands started with `run_in_background` — with a
   live elapsed time; the section is hidden when nothing runs.
+### Changed
+- Permission modes are now just **Auto**, **Plan** and **Bypass permissions**; Manual and
+  Accept edits are removed. A saved old mode opens as Auto.
 ### Fixed
 - The chat no longer clears or stays blank after sending a message or reopening a
   conversation: message rows are laid out eagerly instead of in a lazy stack that could stay
@@ -20,6 +35,10 @@ never rewritten.
 - Resizing the window keeps the chat's scroll position: when you were following the newest
   message it stays pinned to the bottom, and when you had scrolled up it stays put instead of
   jumping back to the top.
+- The sidebar no longer stalls re-reading every conversation's first prompt on each refresh:
+  titles are cached until the transcript file changes.
+- While typing with an IME (e.g. pinyin), the "Message…" placeholder stays hidden until the
+  composition is committed or cancelled.
 ### Removed
 - Check-in pause (Settings → **Pause to check in after**) is removed: long turns no longer
   stop after a number of steps, and the "Paused after N steps" card is gone.

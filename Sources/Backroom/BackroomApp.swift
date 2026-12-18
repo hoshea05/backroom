@@ -9,13 +9,14 @@ struct BackroomApp: App {
     @AppStorage(TextZoom.key) private var textZoom = 1.0
 
     var body: some Scene {
-        WindowGroup("Backroom") {
+        WindowGroup("Backroom", id: "main") {
             ContentView()
                 .environmentObject(store)
                 .environment(\.textZoom, textZoom)
                 .ui(13)   // base size; chat text and notes set their own
                 .frame(minWidth: 900, minHeight: 580)
         }
+        .defaultSize(width: 1440, height: 920)
         .commands {
             CommandGroup(after: .toolbar) {
                 Button("Zoom In") { textZoom = TextZoom.bigger(textZoom) }
@@ -42,7 +43,32 @@ struct BackroomApp: App {
             FAQView()
                 .environmentObject(store)
         }
+        MenuBarExtra("Backroom", systemImage: "square.stack.3d.up.fill") {
+            MenuBarMenu()
+        }
+        .menuBarExtraStyle(.menu)
+    }
+}
 
+/// Menu bar icon (the Mac counterpart of the system tray): closing the window keeps Backroom
+/// running; Show Backroom brings it back, Exit really quits.
+struct MenuBarMenu: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Show Backroom") {
+            if let win = NSApp.windows.first(where: {
+                $0.styleMask.contains(.titled) && $0.canBecomeMain
+                    && $0.title != "Backroom FAQ" && !$0.title.contains("Settings")
+            }) {
+                win.makeKeyAndOrderFront(nil)
+            } else {
+                openWindow(id: "main")
+            }
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        Divider()
+        Button("Exit") { NSApp.terminate(nil) }
     }
 }
 
@@ -59,7 +85,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated { for s in ClaudeSession.live.allObjects { s.stop() } }
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// Closing the window keeps Backroom running in the menu bar (like the Windows tray).
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
 
 /// Sidebar row identity: a fresh task, a saved Backroom conversation, or a Claude Code one.
@@ -115,6 +142,7 @@ final class AppStore: ObservableObject {
     var allProjects: [Project] { [Self.general] + projects }
 
     init() {
+        if PermissionMode(rawValue: modeRaw) == nil { modeRaw = PermissionMode.auto.rawValue }
         for p in allProjects {
             ClaudeImport.linkMemory(projectPath: p.path)
             sessionLists[p.id] = SessionIndex.list(projectPath: p.path)

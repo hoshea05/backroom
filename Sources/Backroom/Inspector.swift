@@ -107,6 +107,15 @@ struct InspectorView: View {
                                         Spacer(minLength: 4)
                                         Text(Self.duration(max(0, context.date.timeIntervalSince(p.startedAt))))
                                             .ui(12).foregroundStyle(.secondary).monospacedDigit()
+                                        Button { _ = session.stopProcess(p.id) } label: {
+                                            Image(systemName: "stop.fill").font(.system(size: 9, weight: .bold))
+                                                .frame(width: 20, height: 20)
+                                                .background(Circle().fill(.quaternary.opacity(0.5)))
+                                                .overlay(Circle().stroke(.quaternary))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help(p.kind == .background ? "Stop this background task"
+                                              : "Stop the running tool (stops this turn)")
                                     }
                                     .ui(13)
                                     .help(processHelp(p))

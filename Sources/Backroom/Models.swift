@@ -145,8 +145,6 @@ enum Effort: String, CaseIterable, Identifiable {
 enum PermissionMode: String, CaseIterable, Identifiable {
     /// Backroom's own auto mode: Claude Code runs in "default" and the app judges each request.
     case auto = "backroom-auto"
-    case manual = "default"
-    case acceptEdits
     case plan
     case bypass = "bypassPermissions"
     var id: String { rawValue }
@@ -157,8 +155,6 @@ enum PermissionMode: String, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .auto: return "Auto"
-        case .manual: return "Manual"
-        case .acceptEdits: return "Accept edits"
         case .plan: return "Plan"
         case .bypass: return "Bypass permissions"
         }
@@ -167,8 +163,6 @@ enum PermissionMode: String, CaseIterable, Identifiable {
     var help: String {
         switch self {
         case .auto: return "Runs what it judges lower-risk, asks for the rest"
-        case .manual: return "Asks before edits and most commands"
-        case .acceptEdits: return "Edits project files without asking"
         case .plan: return "Explores and presents a plan before editing"
         case .bypass: return "Runs everything without asking"
         }

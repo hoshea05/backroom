@@ -39,6 +39,7 @@ struct ComposerField: NSViewRepresentable {
     var onSend: () -> Void
     var onAttach: (Attachment) -> Void
     var onEscape: () -> Void
+    var onComposing: (Bool) -> Void = { _ in }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
@@ -101,6 +102,13 @@ struct ComposerField: NSViewRepresentable {
         weak var textView: ComposerTextView?
         var lastFocus: UUID?
         var lastText = ""
+        private var lastComposing = false
+
+        func updateComposing(_ flag: Bool) {
+            guard flag != lastComposing else { return }
+            lastComposing = flag
+            DispatchQueue.main.async { self.parent.onComposing(flag) }
+        }
 
         init(_ parent: ComposerField) { self.parent = parent; self.lastFocus = parent.focusToken }
 
@@ -108,6 +116,7 @@ struct ComposerField: NSViewRepresentable {
             guard let tv = textView else { return }
             lastText = tv.string
             parent.text = tv.string
+            updateComposing(tv.hasMarkedText())
             recalc()
         }
 
@@ -192,6 +201,17 @@ struct ComposerField: NSViewRepresentable {
 final class ComposerTextView: NSTextView {
     weak var owner: ComposerField.Coordinator?
     private var laidOutWidth: CGFloat = -1
+
+    // Chinese/Japanese IME: keep the placeholder hidden while composed text is on screen.
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        owner?.updateComposing(true)
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        owner?.updateComposing(false)
+    }
 
     /// Wrapping changes with the width (window resize, inspector toggle), so the height has to
     /// be measured again — otherwise the composer stays one line tall and clips the text.

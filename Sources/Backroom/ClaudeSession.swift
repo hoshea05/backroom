@@ -59,6 +59,8 @@ final class ClaudeSession: ObservableObject {
     private var interrupted = false
     /// When each running tool started (only for live turns, not replayed history).
     private var toolStart: [String: Date] = [:]
+    /// Live Bash calls that asked to run in the background (run_in_background).
+    private var backgroundRequested: Set<String> = []
     /// Background Bash commands started with run_in_background, until their task notification.
     @Published private var bgTasks: [BackgroundTask] = []
     private var turnStart: Date?
@@ -222,6 +224,7 @@ final class ClaudeSession: ObservableObject {
                 self.pending.removeAll()
                 self.finishRunningTools()
                 self.bgTasks = []
+                self.backgroundRequested = []
                 if proc.terminationStatus != 0 && proc.terminationReason != .uncaughtSignal {
                     self.items.append(.note(text: "Session ended (exit \(proc.terminationStatus))."))
                 }
@@ -366,6 +369,19 @@ final class ClaudeSession: ObservableObject {
                "request": ["subtype": "interrupt"]])
     }
 
+    /// Stop one entry from the Processes panel: a background shell through the CLI's stop_task
+    /// control request, or the running tool of the current turn through interrupt (Stop).
+    func stopProcess(_ procId: String) -> Bool {
+        guard !procId.isEmpty else { return false }
+        if procId.hasPrefix("bg-") {
+            let taskId = String(procId.dropFirst(3))
+            return write(["type": "control_request", "request_id": UUID().uuidString,
+                          "request": ["subtype": "stop_task", "task_id": taskId]])
+        }
+        interrupt()
+        return true
+    }
+
     func answer(_ req: PermissionRequest, allow: Bool, always: Bool = false) {
         var inner: [String: Any]
         if allow {
@@ -380,10 +396,6 @@ final class ClaudeSession: ObservableObject {
         if allow && req.toolName == "ExitPlanMode" && mode == .plan {
             setMode(.auto)
             onModeChange?(.auto)
-        }
-        if allow && always && (mode == .manual || mode == .auto) && ["Edit", "Write", "MultiEdit", "NotebookEdit"].contains(req.toolName) {
-            mode = .acceptEdits
-            onModeChange?(.acceptEdits)
         }
         pending.removeAll { $0.id == req.id }
         items.append(.note(text: (allow ? "Allowed: " : "Denied: ") + req.toolName))
@@ -409,11 +421,16 @@ final class ClaudeSession: ObservableObject {
         items.append(.note(text: "Skipped: AskUserQuestion"))
     }
 
-    private func write(_ obj: [String: Any]) {
-        guard let stdin, var data = try? JSONSerialization.data(withJSONObject: obj) else { return }
+    @discardableResult
+    private func write(_ obj: [String: Any]) -> Bool {
+        guard let stdin, var data = try? JSONSerialization.data(withJSONObject: obj) else { return false }
         data.append(0x0A)
-        do { try stdin.write(contentsOf: data) } catch {
+        do {
+            try stdin.write(contentsOf: data)
+            return true
+        } catch {
             items.append(.note(text: "Write failed: \(error.localizedDescription)"))
+            return false
         }
     }
 
@@ -493,7 +510,12 @@ final class ClaudeSession: ObservableObject {
                     ToolMeta.store["t-" + tid] = ToolMeta.make(raw, input, detail: Self.detail(raw, input))
                     items.append(.tool(id: tid, name: name, summary: Self.summary(name, input),
                                        result: nil, isError: false))
-                    if !replaying { toolStart[tid] = Date() }
+                    if !replaying {
+                        toolStart[tid] = Date()
+                        if raw == "Bash", (input["run_in_background"] as? Bool) == true {
+                            backgroundRequested.insert(tid)
+                        }
+                    }
                 default: break
                 }
             }
@@ -520,8 +542,10 @@ final class ClaudeSession: ObservableObject {
                     items[i] = .tool(id: id, name: name, summary: summary,
                                      result: String(text.prefix(4000)), isError: isErr)
                     if !replaying {
-                        trackBackgroundResult(toolID: tid, name: name, summary: summary, text: text, now: now)
+                        trackBackgroundResult(toolID: tid, name: name, summary: summary, text: text,
+                                              isError: isErr, now: now)
                         toolStart.removeValue(forKey: tid)
+                        backgroundRequested.remove(tid)
                     }
                 }
             }
@@ -627,25 +651,34 @@ final class ClaudeSession: ObservableObject {
             }
         }
         toolStart.removeAll()
+        backgroundRequested.removeAll()
     }
 
-    private func trackBackgroundResult(toolID: String, name: String, summary: String, text: String, now: Date) {
-        guard !text.isEmpty,
-              let id = Self.firstMatch(#"(?:Command running in background with ID:|moved to the background \(ID:)\s*([A-Za-z0-9_-]+)"#, text)
-        else { return }
-        if bgTasks.contains(where: { $0.id == id }) { return }
-        var outputPath = ""
-        if let p = Self.firstMatch(#"Output is (?:being )?written to:\s*([^\n]+?)(?:\.\s*(?:You will be notified|$))"#, text) {
-            outputPath = p.trimmingCharacters(in: .whitespaces)
-        }
-        if outputPath.isEmpty,
-           let p = Self.firstMatch(#"Output is (?:being )?written to:\s*([^\n]+)"#, text) {
-            outputPath = p.trimmingCharacters(in: .whitespaces)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        }
+    private func trackBackgroundResult(toolID: String, name: String, summary: String, text: String,
+                                       isError: Bool, now: Date) {
         let label = ToolMeta.store["t-" + toolID]?.label ?? (summary.isEmpty ? name : summary)
-        bgTasks.append(BackgroundTask(id: id, summary: label, outputPath: outputPath,
-                                      startedAt: toolStart[toolID] ?? now, status: "running"))
+        if let id = text.isEmpty ? nil : Self.firstMatch(#"(?:Command running in background with ID:|moved to the background \(ID:)\s*([A-Za-z0-9_-]+)"#, text) {
+            if bgTasks.contains(where: { $0.id == id }) { return }
+            var outputPath = ""
+            if let p = Self.firstMatch(#"Output is (?:being )?written to:\s*([^\n]+?)(?:\.\s*(?:You will be notified|$))"#, text) {
+                outputPath = p.trimmingCharacters(in: .whitespaces)
+            }
+            if outputPath.isEmpty,
+               let p = Self.firstMatch(#"Output is (?:being )?written to:\s*([^\n]+)"#, text) {
+                outputPath = p.trimmingCharacters(in: .whitespaces)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            }
+            bgTasks.append(BackgroundTask(id: id, summary: label, outputPath: outputPath,
+                                          startedAt: toolStart[toolID] ?? now, status: "running"))
+            return
+        }
+        // A background shell whose start text uses other wording: keep tracking it under the
+        // tool call id so it still shows in Processes and can be stopped.
+        if backgroundRequested.contains(toolID), !isError,
+           !bgTasks.contains(where: { $0.id == toolID }) {
+            bgTasks.append(BackgroundTask(id: toolID, summary: label, outputPath: "",
+                                          startedAt: toolStart[toolID] ?? now, status: "running"))
+        }
     }
 
     private func handleTaskNotification(_ text: String) {

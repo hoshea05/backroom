@@ -37,8 +37,6 @@ struct FAQView: View {
         | Mode | What runs without asking |
         |---|---|
         | Auto (default) | reading, edits inside the project, and commands the fast model judges low-risk. Pushes, uploads, deletes outside the project, sudo, keys and release scripts are asked. If the check fails, it asks. |
-        | Manual | nothing: asks before edits and most commands |
-        | Accept edits | file edits; commands are still asked |
         | Plan | read-only; ends with a plan for you to approve |
         | Bypass permissions | everything (enable it in Settings first) |
 

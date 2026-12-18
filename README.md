@@ -29,7 +29,7 @@ Backroom reuses it instead of reinventing it.
 - **Permission modes** (chip next to Send, menu like Claude Code's, changeable
   mid-task): **Auto** (the app asks the provider's fast model whether each command is low-risk;
   pushes, uploads, deletes outside the project, sudo, keys and release scripts are asked;
-  failures ask), Manual, Accept edits, Plan, and Bypass (enable in Settings). Claude Code's own
+  failures ask), Plan, and Bypass (enable in Settings). Claude Code's own
   auto mode needs Anthropic's safety check, which does not run on other providers.
 - **Attachments:** 📎 button, paste, or drop anywhere: images go inline (shown as thumbnails),
   other files and folders are passed by path for the model to read.

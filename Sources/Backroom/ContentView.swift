@@ -71,6 +71,7 @@ struct ChatView: View {
     @State private var inputHeight: CGFloat = 30
     @State private var attachments: [Attachment] = []
     @State private var focusToken = UUID()
+    @State private var composing = false
     @State private var slashIndex = 0
     @State private var metrics = ScrollMetricsBox()
     @State private var showJumpToBottom = false
@@ -328,9 +329,10 @@ struct ChatView: View {
                                   textColor: NSColor(theme.composerText), fontSize: 14 * textZoom,
                                   onSend: send,
                                   onAttach: { attachments.append($0) },
-                                  onEscape: { if session.busy && session.pending.isEmpty { session.interrupt() } })
+                                  onEscape: { if session.busy && session.pending.isEmpty { session.interrupt() } },
+                                  onComposing: { composing = $0 })
                         .frame(height: inputHeight)
-                    if draft.isEmpty {
+                    if draft.isEmpty && !composing {
                         Text("Message…   ⇧↩ new line · / commands")
                             .foregroundStyle(theme.placeholder)
                             .padding(.leading, 9).padding(.top, 6)
@@ -469,8 +471,15 @@ struct ItemView: View {
     @Environment(\.colorScheme) private var colorScheme
     let item: ChatItem
     @State private var expanded = false
+    @State private var expandedInput = false
 
     private var theme: AppTheme { .of(colorScheme) }
+
+    /// A pasted log or long prompt takes over the chat if shown in full; fold it to 8 lines.
+    static func isLongInput(_ text: String) -> Bool {
+        if text.count > 1000 { return true }
+        return text.split(separator: "\n", omittingEmptySubsequences: false).count > 12
+    }
 
     var body: some View {
         switch item {
@@ -500,7 +509,33 @@ struct ItemView: View {
                         }
                     }
                 }
-                if !text.isEmpty { Text(text).ui(14).textSelection(.enabled) }
+                if !text.isEmpty {
+                    let long = Self.isLongInput(text)
+                    let folded = long && !expandedInput
+                    ZStack(alignment: .bottom) {
+                        Text(text).ui(14).textSelection(.enabled)
+                            .lineLimit(folded ? 8 : nil)
+                        if folded {
+                            LinearGradient(colors: [theme.userBubble.opacity(0), theme.userBubble],
+                                           startPoint: .top, endPoint: .bottom)
+                                .frame(height: 34)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    if long {
+                        Button { expandedInput.toggle() } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: expandedInput ? "chevron.down" : "chevron.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(expandedInput ? "Show less" : "Show more")
+                            }
+                            .ui(12)
+                            .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(expandedInput ? "Fold this message" : "Show the whole message")
+                    }
+                }
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -800,7 +835,7 @@ struct ModeChip: View {
 
     private var theme: AppTheme { .of(colorScheme) }
     private var modes: [PermissionMode] {
-        [.auto, .manual, .acceptEdits, .plan] + (allowBypass ? [.bypass] : [])
+        [.auto, .plan] + (allowBypass ? [.bypass] : [])
     }
 
     var body: some View {

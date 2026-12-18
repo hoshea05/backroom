@@ -15,6 +15,9 @@ struct SessionInfo: Identifiable, Hashable {
 
 enum SessionIndex {
     static var namesFile: String { Paths.configDir + "/backroom-session-names.json" }
+    /// First-prompt titles by transcript path, kept until the file's mtime or size changes.
+    private static var titleCache: [String: (mtime: Date, size: Int, title: String?)] = [:]
+    private static let cacheLock = NSLock()
 
     /// Claude Code's folder name for a project path: every non-alphanumeric char becomes '-'.
     static func slug(_ path: String) -> String {
@@ -48,7 +51,23 @@ enum SessionIndex {
             let id = String(f.dropLast(6))
             guard let attrs = try? fm.attributesOfItem(atPath: path),
                   let date = attrs[.modificationDate] as? Date else { continue }
-            guard let title = custom[id] ?? firstPrompt(path) else { continue }  // skip empty sessions
+            let size = (attrs[.size] as? NSNumber)?.intValue ?? 0
+            let title: String?
+            if let name = custom[id] {
+                title = name
+            } else {
+                cacheLock.lock()
+                let cached = titleCache[path]
+                if let cached, cached.mtime == date, cached.size == size {
+                    title = cached.title
+                } else {
+                    let t = firstPrompt(path)
+                    titleCache[path] = (date, size, t)
+                    title = t
+                }
+                cacheLock.unlock()
+            }
+            guard let title else { continue }  // skip empty sessions
             out.append(SessionInfo(id: id, title: title, date: date, file: path))
         }
         return out.sorted { $0.date > $1.date }
