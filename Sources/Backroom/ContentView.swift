@@ -116,9 +116,9 @@ struct ChatView: View {
                             }
                         }
                         if session.busy {
-                            HStack(spacing: 6) {
-                                ProgressView().controlSize(.small)
-                                Text("Working…").foregroundStyle(.secondary)
+                            HStack(spacing: 8) {
+                                ChatSpinner()
+                                Text("Working…").ui(13).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -885,12 +885,20 @@ struct FAQToolbarButton: View {    @Environment(\.openWindow) private var openWi
     }
 }
 
+/// One consistent pending spinner for chat rows ("Thinking…", "Working…", running steps).
+struct ChatSpinner: View {
+    var body: some View {
+        ProgressView().controlSize(.small)
+            .frame(width: 16, height: 16)
+    }
+}
+
 /// Shown while a long conversation is read from disk.
 struct LoadingConversation: View {
     var body: some View {
         HStack(spacing: 8) {
-            ProgressView().controlSize(.small)
-            Text("Loading conversation…").foregroundStyle(.secondary)
+            ChatSpinner()
+            Text("Loading conversation…").ui(13).foregroundStyle(.secondary)
         }
         .padding(.top, 40)
         .frame(maxWidth: .infinity)

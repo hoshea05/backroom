@@ -54,6 +54,8 @@ never rewritten.
 - Permission modes are now just **Auto**, **Plan** and **Bypass permissions**; Manual and
   Accept edits are removed. A saved old mode opens as Auto.
 ### Fixed
+- Chat status spinners ("Thinking…", "Working…" and running steps) now share one size and
+  spacing, so the rows line up instead of one spinner being smaller and the text cramped.
 - The chat no longer clears or stays blank after sending a message or reopening a
   conversation: message rows are laid out eagerly instead of in a lazy stack that could stay
   empty until scrolled; history appears at the newest message as soon as loading finishes.

@@ -244,8 +244,8 @@ struct ToolGroupView: View {
         let current = live ? StepBuilder.liveLine(items) : nil
         VStack(alignment: .leading, spacing: 6) {
             Button { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } } label: {
-                HStack(spacing: 6) {
-                    if current != nil { ProgressView().controlSize(.mini) }
+                HStack(spacing: 8) {
+                    if current != nil { ChatSpinner() }
                     Text(current ?? StepBuilder.headline(items)).lineLimit(1).truncationMode(.tail)
                     DiffCount(added: added, removed: removed)
                     if failed { Image(systemName: "exclamationmark.circle").foregroundStyle(.red) }
@@ -289,8 +289,8 @@ struct StepRowView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button { if !row.detail.isEmpty { open.toggle() } } label: {
-                HStack(spacing: 6) {
-                    if row.running { ProgressView().controlSize(.mini) }
+                HStack(spacing: 8) {
+                    if row.running { ChatSpinner() }
                     Text(row.text).lineLimit(1).truncationMode(.middle)
                         .foregroundStyle(row.failed ? Color.red : Color.secondary)
                     if row.steps > 0 {
