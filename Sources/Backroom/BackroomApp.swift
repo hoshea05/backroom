@@ -1186,9 +1186,14 @@ final class AppStore: ObservableObject {
 
     func scheduleHostState() {
         guard let host = terminalHost, host.isRunning else { return }
-        hostStateWork?.cancel()
+        // A plain throttle (not a debounce): while updates keep arriving faster than the
+        // window, a pending item still fires on time with the latest state instead of being
+        // cancelled and rescheduled forever.
+        guard hostStateWork == nil else { return }
         let work = DispatchWorkItem { [weak self] in
-            guard let self, let host = self.terminalHost, host.isRunning else { return }
+            guard let self else { return }
+            self.hostStateWork = nil
+            guard let host = self.terminalHost, host.isRunning else { return }
             self.runningCounter?.set(self.localRunningCount())
             host.broadcast(event: "state", json: self.encodeStateForHost())
             // A new selection gets its session snapshot right away (like the Windows host).
@@ -1200,19 +1205,22 @@ final class AppStore: ObservableObject {
             }
         }
         hostStateWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03, execute: work)
+        // Same cadence as the Windows host: at most ~16 pushes/s while a reply streams.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
     }
 
     func scheduleHostSession(_ s: ClaudeSession) {
         guard let host = terminalHost, host.isRunning else { return }
         guard let sel = localSelection, sessions[sel] === s else { return }
-        hostSessionWork?.cancel()
+        guard hostSessionWork == nil else { return }
         let work = DispatchWorkItem { [weak self] in
-            guard let self, let host = self.terminalHost, host.isRunning else { return }
+            guard let self else { return }
+            self.hostSessionWork = nil
+            guard let host = self.terminalHost, host.isRunning else { return }
             host.broadcast(event: "session", json: self.hostActiveSessionPayload())
         }
         hostSessionWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
     }
 
     func rpcFire(_ name: String, _ payload: Any? = nil) {

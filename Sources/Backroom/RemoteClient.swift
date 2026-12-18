@@ -142,6 +142,11 @@ final class RemoteClient {
     private var sse: SSEConnection?
     private let retryMs: UInt64 = 1500
     private let urlSession: URLSession
+    /// Session snapshots arrive many times per second while a reply streams; keep only the
+    /// newest and apply it at most every 50 ms so rebuilding all items stays cheap.
+    private let sessionCoalesceNs: UInt64 = 50_000_000
+    private var pendingSession: [String: Any]?
+    private var sessionApplyTask: Task<Void, Never>?
 
     init(id: String, ip: String, port: Int, name: String) {
         self.id = id
@@ -189,7 +194,11 @@ final class RemoteClient {
                         return
                     }
                     let conn = SSEConnection(url: url, onEvent: { [weak self] event, data in
-                        Task { @MainActor in self?.handle(event: event, data: data) }
+                        // Parse on the SSE delegate queue (off the main thread): session
+                        // snapshots carry the whole conversation and can be large.
+                        guard let d = data.data(using: .utf8),
+                              let obj = try? JSONSerialization.jsonObject(with: d) else { return }
+                        Task { @MainActor in self?.handle(event: event, obj: obj) }
                     }, onFinish: { _ in
                         cont.resume()
                     })
@@ -204,8 +213,7 @@ final class RemoteClient {
         }
     }
 
-    private func handle(event: String, data: String) {
-        guard let d = data.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d) else { return }
+    private func handle(event: String, obj: Any) {
         switch event {
         case "state":
             guard let dict = obj as? [String: Any] else { return }
@@ -215,7 +223,17 @@ final class RemoteClient {
         case "session":
             guard let dict = obj as? [String: Any] else { return }
             lastSession = dict
-            onSession?(dict)
+            pendingSession = dict
+            guard sessionApplyTask == nil else { return }
+            let delay = sessionCoalesceNs
+            sessionApplyTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: delay)
+                guard let self else { return }
+                self.sessionApplyTask = nil
+                guard !Task.isCancelled, let latest = self.pendingSession else { return }
+                self.pendingSession = nil
+                self.onSession?(latest)
+            }
         default:
             break
         }
@@ -256,6 +274,9 @@ final class RemoteClient {
     func stop() {
         loopTask?.cancel()
         loopTask = nil
+        sessionApplyTask?.cancel()
+        sessionApplyTask = nil
+        pendingSession = nil
         sse?.stop()
         sse = nil
         urlSession.invalidateAndCancel()
