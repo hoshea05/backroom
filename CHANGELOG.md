@@ -6,9 +6,14 @@ never rewritten.
 
 ## [Unreleased]
 ### Changed
-- Repository branch cleanup: `main` is now the repository guide (README, docs and LICENSE
-  only, no code), the old `dev` branch was deleted (its history stays in `mac/dev` and
-  `win/dev`), and `feature/windows` remains a frozen archive.
+- Releases now live on `main` with one shared version number for both platforms: a `vX.Y.Z`
+  tag on `main` runs the new `Release` workflow, which builds macOS from `mac/dev` and
+  Windows from `win/dev` and publishes one GitHub Release with both platforms' installers
+  (choose the version and platform on the Releases page). `./scripts/build-app.sh --dmg`
+  packages the macOS installer.
+- Repository branch cleanup: `main` is now the repository guide (`README.md`, `docs/`,
+  `LICENSE`) plus the release workflow, with no app code; the old `dev` and `feature/windows`
+  branches were deleted (their history stays in `mac/dev` and `win/dev`).
 - Branch lines split: Mac work continues on `mac/dev` (`mac/<name>` feature branches), Windows
   on `win/dev`. The two lines are never merged; cross-line writes need the owner's explicit
   permission for that exact action. Each session also checks the other line's `CHANGELOG.md`

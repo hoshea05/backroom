@@ -1,5 +1,6 @@
 #!/bin/zsh
-# Build Backroom.app (release) into dist/. Optional: --install copies it to /Applications.
+# Build Backroom.app (release) into dist/.
+# Optional: --dmg packages dist/Backroom-<VERSION>-mac.dmg; --install copies it to /Applications.
 set -euo pipefail
 cd "${0:A:h}/.."
 VERSION="${VERSION:-0.2.2}"
@@ -34,8 +35,22 @@ else
   codesign --force --sign - "$APP" && echo "Signed ad-hoc (folder approvals may be asked again after rebuilds)"
 fi
 echo "Built $APP ($VERSION)"
-if [[ "${1:-}" == "--install" ]]; then
-  rm -rf /Applications/Backroom.app
-  ditto "$APP" /Applications/Backroom.app
-  echo "Installed /Applications/Backroom.app"
-fi
+for arg in "$@"; do
+  case "$arg" in
+    --install)
+      rm -rf /Applications/Backroom.app
+      ditto "$APP" /Applications/Backroom.app
+      echo "Installed /Applications/Backroom.app"
+      ;;
+    --dmg)
+      DMG="dist/Backroom-${VERSION}-mac.dmg"
+      rm -f "$DMG"
+      hdiutil create -volname "Backroom" -srcfolder "$APP" -ov -format UDZO "$DMG" >/dev/null
+      echo "Packaged $DMG"
+      ;;
+    *)
+      echo "Unknown option: $arg" >&2
+      exit 2
+      ;;
+  esac
+done
