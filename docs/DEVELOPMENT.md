@@ -8,9 +8,9 @@ running inside Backroom on this repo).
   no code and is changed only for repository management the owner has approved.
 - **`win/dev`** — the Windows line (`windows/`; Windows feature branches are `win/<name>`).
 - **`mac/dev`** — the macOS line (`Sources/` etc.; Mac feature branches are `mac/<name>`).
-- **`feature/windows`** — frozen, read-only archive of the old Windows line: never commit
-  to, push to, rename or delete it. The old `dev` branch was deleted; its history is kept
-  in `mac/dev` and `win/dev`.
+
+The old `dev` and `feature/windows` branches were deleted; their history is kept in
+`mac/dev` and `win/dev`.
 
 ## Mac and Windows: two lines, never merged
 The macOS app (`Sources/` etc.) and the Windows app (`windows/`) are developed on two
@@ -39,8 +39,8 @@ permission to touch a Mac branch, and the other way round.
   independently on each line.
 - Push only to your own line's branch. Never force-push or delete a shared branch.
 
-Repository protection covers `mac/**`, `win/**` and the archived `feature/windows`:
-force-push and deletion are blocked for everyone.
+Repository protection covers `mac/**` and `win/**`: force-push and deletion are blocked
+for everyone.
 
 ## Build and check
 Windows (Electron, in `windows/`):

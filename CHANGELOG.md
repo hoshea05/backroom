@@ -5,6 +5,9 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Changed
+- Removed the old `feature/windows` branch (its two commits are already in `win/dev`) and
+  the branch rules no longer mention it.
 
 ## [0.2.2] - 2026-12-18
 ### Added
