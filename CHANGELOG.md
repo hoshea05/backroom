@@ -29,6 +29,12 @@ never rewritten.
   and state pushes while Remote access is on, and sends it over `shareUsage` while it
   controls another terminal; each machine keeps the last seen map for a machine that is
   currently off and computes the pace locally; the balance still comes from the provider.
+### Fixed
+- A remote terminal no longer lags behind while a reply streams: the host coalesces its
+  state and session pushes (at most ~16 a second) instead of sending a full snapshot on
+  every streamed chunk.
+- Crash diagnostics: main/renderer errors, renderer crashes and exit reasons are written to
+  `backroom-main.log` in the app's data folder.
 
 ## [0.2.3] - 2026-12-18
 ### Added

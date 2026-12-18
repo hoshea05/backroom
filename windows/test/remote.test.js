@@ -128,6 +128,16 @@ test('host + remote client: ping, snapshot, live events, rpc and uploads', async
     await waitFor(() => client.lastState.effort === 'quick');
     assert.ok(states.some((s) => s.effort === 'quick'));
 
+    // Bursts of session changes are coalesced on the way out (streaming emits many per second).
+    const beforeBurst = states.length;
+    for (let i = 0; i < 30; i++) {
+      store.state.burst = i;
+      store.emitState();
+    }
+    await waitFor(() => client.lastState.burst === 29);
+    await new Promise((r) => setTimeout(r, 120));
+    assert.ok(states.length - beforeBurst < 10, 'burst was coalesced, got ' + (states.length - beforeBurst));
+
     // Live session push.
     await client.rpc('select', { id: 'abc' });
     await waitFor(() => client.lastSession && client.lastSession.key === 's:abc');
