@@ -19,6 +19,9 @@ never rewritten.
   (⌘0), or Settings → **Text size** (80%–150%). Chat, input, sidebar and info panel scale
   together.
 ### Changed
+- Repository branch cleanup: `main` is now the repository guide (README, docs and LICENSE
+  only, no code), the old `dev` branch was deleted (its history stays in `mac/dev` and
+  `win/dev`), and `feature/windows` remains a frozen archive.
 - Effort levels re-tuned for speed (same as the Mac line): **Standard** is now the fast middle
   level (2-line plan, build and test, one self-review of the diff, low thinking, no reviewer
   subagent); **Thorough** takes the old Standard protocol (direction card when unclear, short

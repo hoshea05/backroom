@@ -3,20 +3,22 @@
 Rules for anyone changing Backroom, people and coding agents alike (including agents
 running inside Backroom on this repo).
 
+## Repository branches
+- **`main`** — the repository front page: `README.md`, `docs/` and `LICENSE` only. It holds
+  no code and is changed only for repository management the owner has approved.
+- **`win/dev`** — the Windows line (`windows/`; Windows feature branches are `win/<name>`).
+- **`mac/dev`** — the macOS line (`Sources/` etc.; Mac feature branches are `mac/<name>`).
+- **`feature/windows`** — frozen, read-only archive of the old Windows line: never commit
+  to, push to, rename or delete it. The old `dev` branch was deleted; its history is kept
+  in `mac/dev` and `win/dev`.
+
 ## Mac and Windows: two lines, never merged
 The macOS app (`Sources/` etc.) and the Windows app (`windows/`) are developed on two
-separate branch groups:
-- **`win/dev`** — the Windows line (Windows feature branches are `win/<name>`).
-- **`mac/dev`** — the macOS line (Mac feature branches are `mac/<name>`). Until the Mac side
-  moves over, its work is still on `dev`.
-- **`main`** — release baseline.
-
-The old `feature/windows` branch is frozen, read-only history. The Windows line treats `dev`
-as the Mac line's branch and never writes to it.
+separate branch groups.
 
 **Reading across lines is allowed.** `git fetch origin` and read the other line with
-`git show origin/win/dev:<path>`, `git show origin/mac/dev:<path>` (or `origin/dev` while the
-Mac line still lives there) to see how it solved something.
+`git show origin/win/dev:<path>` or `git show origin/mac/dev:<path>` to see how it solved
+something.
 
 **Check the other line's changelog every time.** At the start of each session and before a
 new task, check `git show origin/mac/dev:CHANGELOG.md` (Mac line: `origin/win/dev`) for bug
@@ -37,15 +39,10 @@ permission to touch a Mac branch, and the other way round.
   independently on each line.
 - Push only to your own line's branch. Never force-push or delete a shared branch.
 
-## Build and check
-```sh
-swift build                        # debug build
-./scripts/build-app.sh             # release app in dist/
-```
-Headless self-tests live in `Sources/Backroom/SelfTest.swift` (run the debug binary with
-`BACKROOM_SELFTEST_DIR=<empty dir>` plus the variables listed there). Run the ones that cover
-what you changed before committing.
+Repository protection covers `mac/**`, `win/**` and the archived `feature/windows`:
+force-push and deletion are blocked for everyone.
 
+## Build and check
 Windows (Electron, in `windows/`):
 ```sh
 cd windows && npm ci
@@ -53,6 +50,15 @@ npm test            # Node tests: core logic + session protocol against a fake c
 npm run smoke       # Electron end-to-end UI check (needs a desktop session)
 npm run dist        # Windows installer + portable exe in windows/release (CI: Windows build workflow)
 ```
+
+macOS (on `mac/dev`):
+```sh
+swift build                        # debug build
+./scripts/build-app.sh             # release app in dist/
+```
+Headless self-tests live in `Sources/Backroom/SelfTest.swift` (run the debug binary with
+`BACKROOM_SELFTEST_DIR=<empty dir>` plus the variables listed there). Run the ones that cover
+what you changed before committing.
 
 ## Commits: few and complete
 - **One commit per finished task**, not per step. A task is one owner request, or a group of
@@ -66,7 +72,8 @@ npm run dist        # Windows installer + portable exe in windows/release (CI: W
 - Small tasks go straight to your line's dev branch (`win/dev` on Windows, `mac/dev` on the
   Mac). A milestone (many files, several days) gets one `<line>/<name>` feature branch and one
   pull request into that line's dev branch; delete the branch after merging.
-- Your line's dev branch → `main` only at a release point the owner approves.
+- Releases are made on each line's dev branch; `main` holds no code and never receives
+  release merges.
 
 ## Versions and releases
 - Versions are `X.Y.Z`. **Releases are patch releases by default** (`0.2.0` → `0.2.1`).
