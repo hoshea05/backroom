@@ -18,6 +18,12 @@ as the Mac line's branch and never writes to it.
 `git show origin/win/dev:<path>`, `git show origin/mac/dev:<path>` (or `origin/dev` while the
 Mac line still lives there) to see how it solved something.
 
+**Check the other line's changelog every time.** At the start of each session and before a
+new task, check `git show origin/mac/dev:CHANGELOG.md` (Mac line: `origin/win/dev`) for bug
+fixes or changes the other line made since the last check. At the owner's next message,
+remind them of anything new and ask whether to sync it to this line (re-implement it on
+`win/dev`; never merge or cherry-pick).
+
 **Writing across lines is off by default.** A general "go ahead" on a Windows task is not
 permission to touch a Mac branch, and the other way round.
 - Never merge, rebase or cherry-pick one line onto the other, and never open cross-branch
