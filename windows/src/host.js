@@ -58,7 +58,7 @@ function materializeUploads(attachments, dir) {
   });
 }
 
-function createHost({ store, dispatch, bindAddress, port, info = {}, heartbeatMs = 15000, uploadDir }) {
+function createHost({ store, dispatch, bindAddress, port, info = {}, heartbeatMs = 15000, uploadDir, pushMs = 60 }) {
   const clients = new Set();
   const version = info.version || '';
   const hostName = info.name || os.hostname();
@@ -72,11 +72,35 @@ function createHost({ store, dispatch, bindAddress, port, info = {}, heartbeatMs
     for (const res of clients) sseWrite(res, event, data);
   }
 
+  // Streaming emits a session change per stdout chunk (dozens a second, each a full snapshot).
+  // Coalesce pushes to at most one pair per pushMs so the network and the other machine's UI
+  // only ever see the newest snapshot.
+  let pendingState = null;
+  let pendingSession = null;
+  let flushTimer = null;
+
+  function flushPending() {
+    flushTimer = null;
+    const s = pendingState;
+    const se = pendingSession;
+    pendingState = null;
+    pendingSession = null;
+    if (!clients.size) return;
+    if (s !== null) broadcast('state', s);
+    if (se !== null) broadcast('session', se);
+  }
+
+  function schedule(event, data) {
+    if (event === 'state') pendingState = data;
+    else pendingSession = data;
+    if (clients.size && !flushTimer) flushTimer = setTimeout(flushPending, pushMs);
+  }
+
   function onState(s) {
-    broadcast('state', s);
+    schedule('state', s);
   }
   function onSession(s) {
-    broadcast('session', s);
+    schedule('session', s);
   }
 
   async function call(name, payload) {
@@ -195,6 +219,12 @@ function createHost({ store, dispatch, bindAddress, port, info = {}, heartbeatMs
     async close() {
       if (closed) return;
       closed = true;
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      pendingState = null;
+      pendingSession = null;
       store.removeListener('state', onState);
       store.removeListener('session', onSession);
       for (const res of clients) {
