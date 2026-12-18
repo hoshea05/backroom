@@ -33,7 +33,12 @@ Backroom.app (SwiftUI)
   Mac's Tailscale address.
 - `RemoteHost.swift`: embedded host for other Backrooms — HTTP + SSE (`/ping`, `/events`,
   `/rpc`), bound to the Tailscale IP only, wire-compatible with `windows/src/host.js`.
-- `RemoteClient.swift`: client for another machine's host (SSE stream + RPC).
+  `GET /events?patch=1` opts a client into incremental session snapshots: the first snapshot
+  (and any key change) is full `{key, state}`; later ones are `{key, state (no items),
+  itemsFrom, items}` where `items` replaces the tail from index `itemsFrom` onward. Clients
+  without the query keep getting full snapshots.
+- `RemoteClient.swift`: client for another machine's host (SSE stream + RPC). Requests
+  `?patch=1`; applies incremental session snapshots in order and coalesces full ones.
 - `UsageLog.swift`: daily spend history and the balance ETA; merges local + peer maps
   (`backroom-usage-peers.json`) into one shared pace (mirrors `windows/src/usage.js`).
 - `SessionIndex.swift` also stores per-conversation Effort (`backroom-session-efforts.json`,

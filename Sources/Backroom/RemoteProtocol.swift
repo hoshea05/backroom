@@ -403,10 +403,26 @@ extension ClaudeSession {
         ]
     }
 
-    /// Fill this proxy's published fields from a remote session snapshot.
+    /// Fill this proxy's published fields from a full remote session snapshot.
     func applyRemoteSnapshot(_ json: [String: Any]) {
+        items = Self.parseRemoteItems((json["items"] as? [Any]) ?? [])
+        applyRemoteMeta(json)
+    }
+
+    /// Apply an incremental snapshot: keep `items[0..<itemsFrom]` and replace the rest with
+    /// `tail` (wire item dictionaries). Metadata in `meta` is applied as usual.
+    @discardableResult
+    func applyRemotePatch(itemsFrom: Int, items tail: [Any], meta: [String: Any]) -> Bool {
+        guard itemsFrom >= 0, itemsFrom <= items.count else { return false }
+        let parsed = Self.parseRemoteItems(tail)
+        items = Array(items.prefix(itemsFrom)) + parsed
+        applyRemoteMeta(meta)
+        return true
+    }
+
+    private static func parseRemoteItems(_ list: [Any]) -> [ChatItem] {
         var newItems: [ChatItem] = []
-        for any in (json["items"] as? [Any]) ?? [] {
+        for any in list {
             guard let d = JSONHelp.dict(any), let type = JSONHelp.str(d["type"]) else { continue }
             switch type {
             case "user":
@@ -450,8 +466,10 @@ extension ClaudeSession {
                 break
             }
         }
-        items = newItems
+        return newItems
+    }
 
+    private func applyRemoteMeta(_ json: [String: Any]) {
         var newPending: [PermissionRequest] = []
         for any in (json["pending"] as? [Any]) ?? [] {
             guard let d = JSONHelp.dict(any), let id = JSONHelp.str(d["id"]) else { continue }
@@ -690,6 +708,9 @@ extension AppStore {
     func hostDispatch(_ name: String, _ payload: Any?) async throws -> Any? {
         let p = JSONHelp.dict(payload)
         switch name {
+        case "resyncSession":
+            resyncHostSession()
+            return NSNull()
         case "select":
             if let sel = SelectionJSON.decode(payload) { selectLocal(sel) }
             return NSNull()

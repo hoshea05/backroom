@@ -38,10 +38,18 @@ final class RemoteHost {
     /// also has a 5 s send timeout, so a stuck write fails and the client is dropped.
     private final class Client {
         let fd: Int32
+        let patchCapable: Bool
+        // Last full/patch session baseline sent to this client (MainActor access only).
+        var patchKey: String?
+        var patchItems: [String]?
+        var patchMeta: String?
         private let queue = DispatchQueue(label: "io.github.backroom.host.client")
         private var closed = false
 
-        init(fd: Int32) { self.fd = fd }
+        init(fd: Int32, patchCapable: Bool = false) {
+            self.fd = fd
+            self.patchCapable = patchCapable
+        }
 
         func write(_ data: Data) {
             queue.async { [fd] in
@@ -190,12 +198,111 @@ final class RemoteHost {
     // MARK: Broadcast
 
     func broadcast(event: String, json: Any) {
-        guard let payload = Self.encodeEvent(event, json) else { return }
-        let frame = Self.chunkFrame(payload)
         lock.lock()
         let conns = Array(clients.values)
         lock.unlock()
+        if event == "session" {
+            // Clients that asked for `?patch=1` get a diff against their own last baseline
+            // after the first full snapshot; older clients keep getting full snapshots.
+            var fullFrame: Data?
+            for c in conns {
+                if c.patchCapable {
+                    if let frame = sessionFrame(for: json, client: c) { c.write(frame) }
+                } else {
+                    if fullFrame == nil { fullFrame = Self.encodeEvent(event, json).map(Self.chunkFrame) }
+                    if let f = fullFrame { c.write(f) }
+                }
+            }
+            return
+        }
+        guard let payload = Self.encodeEvent(event, json) else { return }
+        let frame = Self.chunkFrame(payload)
         for c in conns { c.write(frame) }
+    }
+
+    private static func jsonText(_ value: Any) -> String? {
+        var wrapped: Any = value
+        let isString = value is String
+        if isString { wrapped = [value] }
+        guard JSONSerialization.isValidJSONObject(wrapped),
+              let d = try? JSONSerialization.data(withJSONObject: wrapped, options: [.sortedKeys]),
+              let text = String(data: d, encoding: .utf8) else { return nil }
+        return isString ? String(text.dropFirst().dropLast()) : text
+    }
+
+    /// Forget every client's incremental baseline so the next session broadcast is a full
+    /// snapshot for all of them (used when a client asks to resynchronise).
+    func resetPatchBaselines() {
+        lock.lock()
+        let conns = Array(clients.values)
+        lock.unlock()
+        for c in conns {
+            c.patchKey = nil
+            c.patchItems = nil
+            c.patchMeta = nil
+        }
+    }
+
+    private func registerClient(_ client: Client, fd: Int32) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if stopped { return false }
+        clients[fd] = client
+        return true
+    }
+
+    private func setPatchBaseline(_ client: Client, payload: Any) {
+        guard let dict = payload as? [String: Any],
+              let key = dict["key"] as? String,
+              let state = dict["state"] as? [String: Any] else {
+            client.patchKey = nil
+            client.patchItems = nil
+            client.patchMeta = nil
+            return
+        }
+        let items = (state["items"] as? [Any]) ?? []
+        var meta = state
+        meta.removeValue(forKey: "items")
+        client.patchKey = key
+        client.patchItems = items.map { Self.jsonText($0) ?? "null" }
+        client.patchMeta = Self.jsonText(meta) ?? "{}"
+    }
+
+    /// One SSE frame for a patch-capable client: full on first send or key change, otherwise
+    /// only metadata plus the items from the first difference onward. Nil when nothing changed.
+    private func sessionFrame(for payload: Any, client: Client) -> Data? {
+        guard let dict = payload as? [String: Any],
+              let key = dict["key"] as? String,
+              let state = dict["state"] as? [String: Any],
+              let keyText = Self.jsonText(key) else {
+            setPatchBaseline(client, payload: payload)
+            return Self.encodeEvent("session", payload).map(Self.chunkFrame)
+        }
+        let items = (state["items"] as? [Any]) ?? []
+        let itemStrings = items.map { Self.jsonText($0) ?? "null" }
+        var meta = state
+        meta.removeValue(forKey: "items")
+        let metaText = Self.jsonText(meta) ?? "{}"
+        if client.patchKey == key, let oldItems = client.patchItems {
+            var from = 0
+            let n = min(oldItems.count, itemStrings.count)
+            while from < n && oldItems[from] == itemStrings[from] { from += 1 }
+            if from == oldItems.count && from == itemStrings.count && client.patchMeta == metaText {
+                return nil
+            }
+            client.patchItems = itemStrings
+            client.patchMeta = metaText
+            let tail = itemStrings[from...].joined(separator: ",")
+            let json = "{\"key\":\(keyText),\"state\":\(metaText),\"itemsFrom\":\(from),\"items\":[\(tail)]}"
+            var out = Data("event: session\ndata: ".utf8)
+            out.append(Data(json.utf8))
+            out.append(contentsOf: [0x0A, 0x0A])
+            return Self.chunkFrame(out)
+        }
+        client.patchKey = key
+        client.patchItems = itemStrings
+        client.patchMeta = metaText
+        return Self.encodeEvent("session", payload).map(Self.chunkFrame)
     }
 
     var isRunning: Bool {
@@ -259,7 +366,8 @@ final class RemoteHost {
             return
         }
         if req.method == "GET" && path == "/events" {
-            serveEvents(fd)
+            let wantsPatch = req.query.split(separator: "&").contains { $0 == "patch=1" }
+            serveEvents(fd, patchCapable: wantsPatch)
             return
         }
         if req.method == "POST" && path == "/rpc" {
@@ -270,7 +378,7 @@ final class RemoteHost {
         Darwin.close(fd)
     }
 
-    private func serveEvents(_ fd: Int32) {
+    private func serveEvents(_ fd: Int32, patchCapable: Bool) {
         // Chunked encoding: URLSession (the Mac client) only streams a body as events
         // arrive when its length is framed; Node fetch (the Windows client) reads it too.
         let head = "HTTP/1.1 200 OK\r\n"
@@ -284,23 +392,16 @@ final class RemoteHost {
             Darwin.close(fd)
             return
         }
-        let client = Client(fd: fd)
-        lock.lock()
-        if stopped {
-            lock.unlock()
-            client.close()
-            return
-        }
-        clients[fd] = client
-        lock.unlock()
-        Task { [weak self] in
+        let client = Client(fd: fd, patchCapable: patchCapable)
+        Task { @MainActor [weak self] in
             guard let self else { return }
             let state = await self.stateFn()
             let session = await self.sessionFn()
-            self.lock.lock()
-            let stillOpen = self.clients[fd] != nil
-            self.lock.unlock()
-            guard stillOpen else { return }
+            guard self.registerClient(client, fd: fd) else {
+                client.close()
+                return
+            }
+            if patchCapable { self.setPatchBaseline(client, payload: session) }
             if let d = Self.encodeEvent("state", state) { client.write(Self.chunkFrame(d)) }
             if let d = Self.encodeEvent("session", session) { client.write(Self.chunkFrame(d)) }
         }
@@ -346,6 +447,7 @@ final class RemoteHost {
     private struct HTTPRequest {
         let method: String
         let path: String
+        let query: String
         let headers: [String: String]
         let body: Data
     }
@@ -368,7 +470,11 @@ final class RemoteHost {
                     guard parts.count >= 2 else { return nil }
                     let method = String(parts[0])
                     var path = String(parts[1])
-                    if let q = path.firstIndex(of: "?") { path = String(path[..<q]) }
+                    var query = ""
+                    if let q = path.firstIndex(of: "?") {
+                        query = String(path[path.index(after: q)...])
+                        path = String(path[..<q])
+                    }
                     var headers: [String: String] = [:]
                     for line in lines.dropFirst() {
                         guard let i = line.firstIndex(of: ":") else { continue }
@@ -377,7 +483,7 @@ final class RemoteHost {
                         headers[k] = v
                     }
                     let body = buf.subdata(in: r.upperBound..<buf.endIndex)
-                    return HTTPRequest(method: method, path: path, headers: headers, body: body)
+                    return HTTPRequest(method: method, path: path, query: query, headers: headers, body: body)
                 }
             }
             let n = chunk.withUnsafeMutableBytes { b in

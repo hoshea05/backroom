@@ -148,6 +148,8 @@ final class AppStore: ObservableObject {
     private var terminalClient: RemoteClient?
     private var terminalHost: RemoteHost?
     private var proxySession: ClaudeSession?
+    private var resyncCheckWork: DispatchWorkItem?
+    private var lastResyncRequest = Date.distantPast
     private var pollTask: Task<Void, Never>?
     private var hostStateSink: AnyCancellable?
     private var hostStateWork: DispatchWorkItem?
@@ -903,10 +905,33 @@ final class AppStore: ObservableObject {
         let prevKey = remoteMirror?.selectionKey
         remoteMirror = mirror
         // A different conversation: drop the shared proxy's draft until its own snapshot lands.
-        if prevKey != mirror.selectionKey, let proxy = proxySession {
-            proxy.draft = ""
-            proxy.draftAttachments = []
+        if prevKey != mirror.selectionKey {
+            if let proxy = proxySession {
+                proxy.draft = ""
+                proxy.draftAttachments = []
+            }
+            if let key = mirror.selectionKey { scheduleRemoteResyncCheck(expectedKey: key) }
         }
+    }
+
+    /// If a full snapshot for the newly selected conversation never lands (for example it was
+    /// pushed before its state event and dropped as stale), ask the host to resynchronise.
+    private func scheduleRemoteResyncCheck(expectedKey: String) {
+        resyncCheckWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.remoteMirror?.selectionKey == expectedKey else { return }
+            if let proxy = self.proxySession, proxy.remoteProxyKey == expectedKey { return }
+            self.requestRemoteResync()
+        }
+        resyncCheckWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+
+    private func requestRemoteResync() {
+        guard let client = terminalClient else { return }
+        guard Date().timeIntervalSince(lastResyncRequest) > 1 else { return }
+        lastResyncRequest = Date()
+        Task { _ = try? await client.rpc("resyncSession", nil) }
     }
 
     /// Keep an unsent draft on the remote terminal (it lives with that conversation's session).
@@ -916,11 +941,24 @@ final class AppStore: ObservableObject {
     }
 
     /// Apply a session snapshot pushed by the remote host (only for the shown selection).
+    /// Full snapshots carry `state.items`; incremental ones carry `itemsFrom` + `items` and
+    /// reuse the items before `itemsFrom` already shown.
     func applyRemoteSession(_ json: [String: Any]) {
-        if let expected = remoteMirror?.selectionKey, let key = json["key"] as? String, key != expected { return }
+        guard let key = json["key"] as? String else { return }
+        if let expected = remoteMirror?.selectionKey, key != expected { return }
         guard let state = json["state"] as? [String: Any] else { return }
         let proxy = remoteProxySession()
-        proxy.applyRemoteSnapshot(state)
+        if let from = JSONHelp.int(json["itemsFrom"]), let tail = json["items"] as? [Any] {
+            // A patch is relative to the full snapshot for this key; if the proxy does not
+            // hold that base (state arrived late, key changed, prefix mismatch), resync.
+            guard proxy.remoteProxyKey == key, proxy.applyRemotePatch(itemsFrom: from, items: tail, meta: state) else {
+                requestRemoteResync()
+                return
+            }
+        } else {
+            proxy.applyRemoteSnapshot(state)
+            proxy.remoteProxyKey = key
+        }
         // Older hosts have no per-session Effort in the snapshot; use their state's effort.
         if state["effort"] == nil, let raw = remoteMirror?.effortRaw, let e = Effort(rawValue: raw) {
             proxy.effort = e
@@ -1065,6 +1103,7 @@ final class AppStore: ObservableObject {
                 self.remoteMirror = m
             }
         }
+        client.startCapturingSession()
         client.start()
         do {
             try await client.waitOnline(timeout: 6)
@@ -1084,7 +1123,7 @@ final class AppStore: ObservableObject {
         activeTerminalID = client.id
         remoteConnStatus = client.status
         if let st = client.lastState { applyRemoteState(st) }
-        if let se = client.lastSession { applyRemoteSession(se) }
+        for se in client.takeSessionReplay() { applyRemoteSession(se) }
         pushUsageToRemote()
     }
 
@@ -1164,6 +1203,13 @@ final class AppStore: ObservableObject {
         if status.running { scheduleHostState() }
     }
 
+    /// Host RPC `resyncSession`: forget client patch baselines and push a full snapshot.
+    func resyncHostSession() {
+        guard let host = terminalHost, host.isRunning else { return }
+        host.resetPatchBaselines()
+        host.broadcast(event: "session", json: hostActiveSessionPayload())
+    }
+
     /// Used by the headless self-test to host a real AppStore without Tailscale.
     func attachHost(_ host: RemoteHost) {
         terminalHost = host
@@ -1217,6 +1263,9 @@ final class AppStore: ObservableObject {
             guard let self else { return }
             self.hostSessionWork = nil
             guard let host = self.terminalHost, host.isRunning else { return }
+            // The selection may have moved on while this item waited; never push a snapshot
+            // for a different conversation than the state event announced.
+            guard self.localSelection == sel else { return }
             host.broadcast(event: "session", json: self.hostActiveSessionPayload())
         }
         hostSessionWork = work

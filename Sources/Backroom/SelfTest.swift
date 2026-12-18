@@ -411,6 +411,27 @@ enum SelfTest {
         } else { ok = false }
         if case .tool(_, let name, _, let result, _) = b.items[2] { ok = ok && name == "Bash" && result == "ok" } else { ok = false }
 
+        // Incremental session patch: keep items before `from`, replace the tail, update meta.
+        var tail = Array(((snap["items"] as? [Any]) ?? []).dropFirst(2))
+        if var tool = tail.first as? [String: Any] {
+            tool["result"] = "ok2"
+            tail[0] = tool
+        }
+        tail.append(["type": "assistant", "id": "m2", "text": "patched"])
+        var meta = snap
+        meta.removeValue(forKey: "items")
+        meta["draft"] = "patched draft"
+        let patched = b.applyRemotePatch(itemsFrom: 2, items: tail, meta: meta)
+        var patchOK = patched && b.items.count == 6 && b.draft == "patched draft"
+        if b.items.count == 6, case .tool(_, _, _, let result, _) = b.items[2] { patchOK = patchOK && result == "ok2" } else { patchOK = false }
+        if b.items.count == 6, case .assistant(_, let text) = b.items[5] { patchOK = patchOK && text == "patched" } else { patchOK = false }
+        if case .user(let id, let text, let imgs, _) = b.items[0] {
+            patchOK = patchOK && id == uid && text == "hello" && imgs.count == 1
+        } else { patchOK = false }
+        patchOK = patchOK && !b.applyRemotePatch(itemsFrom: 99, items: [], meta: meta)
+        print("PATCH items:", b.items.count, "draft:", b.draft, "rejected-bad-prefix:", !b.applyRemotePatch(itemsFrom: 99, items: [], meta: meta))
+        ok = ok && patchOK
+
         // Shared daily usage: merge this machine's map with a peer's and compute one pace.
         let localDays = ["2026-12-17": 2.0, "2026-12-18": 1.0]
         let peerDays = UsageLog.parseDays(["2026-12-17": 1, "2026-12-18": 3.0, "bad": "x"])
@@ -457,6 +478,14 @@ enum SelfTest {
                             return "ok:\(payload ?? "")"
                         case "select":
                             session["key"] = "s:p:\(JSONHelp.dict(payload)?["id"] as? String ?? "x")"
+                            box.host?.broadcast(event: "session", json: session)
+                            return NSNull()
+                        case "appendItem":
+                            var st = JSONHelp.dict(session["state"]) ?? [:]
+                            var items = (st["items"] as? [Any]) ?? []
+                            items.append(["type": "assistant", "id": "m2", "text": "patched"])
+                            st["items"] = items
+                            session["state"] = st
                             box.host?.broadcast(event: "session", json: session)
                             return NSNull()
                         case "send":
@@ -524,6 +553,13 @@ enum SelfTest {
                 if env["BACKROOM_SELFTEST_CLIENT_USAGE"] != nil {
                     let res = try await client.rpc("shareUsage", ["id": "100.105.193.107", "days": ["2026-12-18": 2.0]])
                     print("RPC shareUsage:", res ?? "nil")
+                }
+                if env["BACKROOM_SELFTEST_CLIENT_PATCH"] != nil {
+                    _ = try await client.rpc("appendItem", nil)
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    let items = (client.lastSession?["items"] as? [Any])?.count ?? -1
+                    print("PATCH lastSession itemsFrom:", client.lastSession?["itemsFrom"] ?? "nil", "items:", items,
+                          "sessions:", box.sessions.count)
                 }
                 do {
                     _ = try await client.rpc("fail", nil)

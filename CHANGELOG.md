@@ -5,6 +5,11 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Fixed
+- Remote control over Tailscale no longer floods the connection: after the first full session
+  snapshot, hosts that support incremental snapshots (`GET /events?patch=1`) send only the
+  metadata and the changed tail of the item list, so streaming a reply while controlling
+  another machine stays small instead of re-sending the whole conversation history.
 
 ## [0.2.4] - 2026-12-18
 ### Added

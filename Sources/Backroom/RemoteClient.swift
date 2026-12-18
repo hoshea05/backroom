@@ -147,6 +147,11 @@ final class RemoteClient {
     private let sessionCoalesceNs: UInt64 = 50_000_000
     private var pendingSession: [String: Any]?
     private var sessionApplyTask: Task<Void, Never>?
+    // While a terminal switch is connecting, session events are also recorded here so the
+    // new AppStore can replay the full snapshot plus every patch received before it took over.
+    private var capturingSession = false
+    private var replayFull: [String: Any]?
+    private var replayPatches: [[String: Any]] = []
 
     init(id: String, ip: String, port: Int, name: String) {
         self.id = id
@@ -189,7 +194,7 @@ final class RemoteClient {
             while let self, !Task.isCancelled {
                 self.setStatus(.connecting)
                 await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-                    guard let url = URL(string: self.baseURL + "/events") else {
+                    guard let url = URL(string: self.baseURL + "/events?patch=1") else {
                         cont.resume()
                         return
                     }
@@ -223,20 +228,61 @@ final class RemoteClient {
         case "session":
             guard let dict = obj as? [String: Any] else { return }
             lastSession = dict
-            pendingSession = dict
-            guard sessionApplyTask == nil else { return }
-            let delay = sessionCoalesceNs
-            sessionApplyTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: delay)
-                guard let self else { return }
-                self.sessionApplyTask = nil
-                guard !Task.isCancelled, let latest = self.pendingSession else { return }
-                self.pendingSession = nil
-                self.onSession?(latest)
+            if capturingSession {
+                if dict["itemsFrom"] != nil {
+                    replayPatches.append(dict)
+                } else {
+                    replayFull = dict
+                    replayPatches.removeAll()
+                }
+            }
+            if dict["itemsFrom"] != nil {
+                // Incremental patch: must be applied in order (it is relative to the previous
+                // snapshot), but first deliver any full snapshot still waiting to apply.
+                flushPendingSession()
+                onSession?(dict)
+            } else {
+                // Full snapshot: keep only the newest and apply at most every 50 ms.
+                pendingSession = dict
+                guard sessionApplyTask == nil else { return }
+                let delay = sessionCoalesceNs
+                sessionApplyTask = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: delay)
+                    guard let self else { return }
+                    self.sessionApplyTask = nil
+                    guard !Task.isCancelled else { return }
+                    self.flushPendingSession()
+                }
             }
         default:
             break
         }
+    }
+
+    /// Record session events from now on so `takeSessionReplay()` can hand the complete
+    /// state (last full snapshot + patches after it) to a newly selected terminal.
+    func startCapturingSession() {
+        capturingSession = true
+        replayFull = nil
+        replayPatches = []
+    }
+
+    func takeSessionReplay() -> [[String: Any]] {
+        capturingSession = false
+        var out: [[String: Any]] = []
+        if let full = replayFull { out.append(full) }
+        out += replayPatches
+        replayFull = nil
+        replayPatches = []
+        return out
+    }
+
+    private func flushPendingSession() {
+        sessionApplyTask?.cancel()
+        sessionApplyTask = nil
+        guard let latest = pendingSession else { return }
+        pendingSession = nil
+        onSession?(latest)
     }
 
     func waitOnline(timeout: TimeInterval = 6) async throws {
@@ -277,6 +323,9 @@ final class RemoteClient {
         sessionApplyTask?.cancel()
         sessionApplyTask = nil
         pendingSession = nil
+        capturingSession = false
+        replayFull = nil
+        replayPatches = []
         sse?.stop()
         sse = nil
         urlSession.invalidateAndCancel()

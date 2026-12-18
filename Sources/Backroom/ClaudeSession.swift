@@ -62,6 +62,9 @@ final class ClaudeSession: ObservableObject {
     @Published var mode: PermissionMode = .auto
     /// Effort chosen for this conversation (saved per session; new sessions start from Settings).
     @Published var effort: Effort = .standard
+    /// Session key of the remote snapshot currently shown by a proxy session (nil until a
+    /// full snapshot is applied); used to reject patches built for another conversation.
+    var remoteProxyKey: String?
     /// Called when the Effort choice changes (AppStore persists it for this session).
     var onEffortChange: ((Effort) -> Void)?
     /// Called when Claude Code changes the mode itself (e.g. leaving plan mode).
