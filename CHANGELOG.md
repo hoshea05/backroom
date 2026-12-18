@@ -5,6 +5,8 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+
+## [0.2.4] - 2026-12-18
 ### Added
 - Replies stream as they are written: Claude Code's partial message events grow the reply
   line by line (up to ~25 updates a second) instead of dropping the whole answer in at once.
