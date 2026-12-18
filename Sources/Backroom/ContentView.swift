@@ -83,7 +83,9 @@ struct ChatView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) {
-                    LazyVStack(alignment: .leading, spacing: 16) {
+                    // A plain VStack (not lazy): LazyVStack rows could stay blank when the chat
+                    // grew or loaded until scrolled; conversations are small enough to lay out.
+                    VStack(alignment: .leading, spacing: 16) {
                         if session.loading {
                             LoadingConversation()
                         } else if session.items.isEmpty {
@@ -108,7 +110,7 @@ struct ChatView: View {
                             }
                         }
                     }
-                    // The newest-message anchor lives outside the LazyVStack so its geometry is
+                    // The newest-message anchor lives outside the message stack so its geometry is
                     // always reported, even after scrolling far up in a long conversation.
                     Color.clear.frame(height: 1).id("bottom")
                         .background(GeometryReader { g in
@@ -732,7 +734,7 @@ struct ImportedView: View {
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 10) {
                     if session.loading { LoadingConversation() }
                     ForEach(session.items) { ItemView(item: $0) }
                 }

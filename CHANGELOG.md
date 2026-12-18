@@ -14,8 +14,9 @@ never rewritten.
   subagents still working, and background commands started with `run_in_background` — with a
   live elapsed time; the section is hidden when nothing runs.
 ### Fixed
-- Reopening or restarting the app no longer shows a blank conversation until you scroll up:
-  history appears at the newest message as soon as loading finishes.
+- The chat no longer clears or stays blank after sending a message or reopening a
+  conversation: message rows are laid out eagerly instead of in a lazy stack that could stay
+  empty until scrolled; history appears at the newest message as soon as loading finishes.
 - Resizing the window keeps the chat's scroll position: when you were following the newest
   message it stays pinned to the bottom, and when you had scrolled up it stays put instead of
   jumping back to the top.
