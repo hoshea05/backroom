@@ -153,18 +153,6 @@ function handleUser(content) {
     return;
   }
 
-  if (text.includes('MULTI_STEP')) {
-    // Emit several distinct assistant steps for checkpoint testing.
-    for (let i = 1; i <= 5; i++) {
-      out({
-        type: 'assistant',
-        message: { id: mid + '_' + i, content: [{ type: 'text', text: `Step ${i}. ` }] },
-      });
-    }
-    finish(msgUsage());
-    return;
-  }
-
   if (text.includes('ERROR_RESULT')) {
     out({ type: 'result', subtype: 'success', is_error: true, result: 'boom happened', modelUsage: msgUsage() });
     return;
@@ -231,7 +219,6 @@ process.stdin.on('data', (chunk) => {
       }
     } else if (o.type === 'control_request') {
       if (o.request && o.request.subtype === 'interrupt') {
-        // Swallow; the test handles checkpoint state.
       }
       if (o.request && o.request.subtype === 'set_permission_mode' && process.env.FAKE_ARGS_FILE) {
         fs.appendFileSync(process.env.FAKE_ARGS_FILE, JSON.stringify({ set_permission_mode: o.request.mode }) + '\n');

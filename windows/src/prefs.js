@@ -10,7 +10,6 @@ const DEFAULTS = {
   activeProvider: '',
   allowBypass: false,
   autoCompact: 'auto',
-  checkpointSteps: 25,
   textZoom: 1.0,
   showInspector: true,
   slashCommands: ['compact', 'clear', 'context', 'init'],

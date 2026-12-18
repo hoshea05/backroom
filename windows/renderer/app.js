@@ -961,36 +961,7 @@ function wireChat() {
   });
 }
 
-// ---------- Cards (checkpoint, context guard, approval, question, imported bar) ----------
-
-function lastAssistantLine() {
-  if (!session) return null;
-  const items = session.items || [];
-  for (let i = items.length - 1; i >= 0; i--) {
-    const it = items[i];
-    if (it && it.type === 'assistant') {
-      const lines = String(it.text || '').trim().split('\n');
-      return lines[lines.length - 1];
-    }
-  }
-  return null;
-}
-
-function renderCheckpointCard(steps) {
-  const last = lastAssistantLine();
-  return `<div class="banner-card">
-    <div class="banner-icon orange">${icon('pause', 16)}</div>
-    <div class="banner-text">
-      <div class="banner-title">Paused after ${steps} steps to check the direction</div>
-      ${last ? `<div class="banner-sub clamp2">Last: ${esc(last)}</div>` : ''}
-      <div class="banner-sub">Continue, or type a correction below and press Return.</div>
-    </div>
-    <div class="banner-actions">
-      <button type="button" class="primary-btn" data-card="continue-checkpoint">Continue</button>
-      <button type="button" class="plain-btn" data-card="stop-checkpoint">Stop</button>
-    </div>
-  </div>`;
-}
+// ---------- Cards (context guard, approval, question, imported bar) ----------
 
 function renderContextGuard() {
   const used = Math.floor((session.contextUsed || 0) / 1000);
@@ -1143,7 +1114,6 @@ function renderCards() {
     return;
   }
   let html = '';
-  if (session.checkpoint != null && !session.busy) html += renderCheckpointCard(session.checkpoint);
   const dismissedAt = ui.dismissedGuard.get(S.selectionKey) || 0;
   if (
     S.prefs.autoCompact === 'off' &&
@@ -1206,11 +1176,7 @@ function wireCards() {
     const btn = e.target.closest('[data-card]');
     if (!btn || !session) return;
     const a = btn.getAttribute('data-card');
-    if (a === 'continue-checkpoint') {
-      action('send', { text: 'Continue where you left off.', attachments: [] }).catch(apiError);
-    } else if (a === 'stop-checkpoint') {
-      action('stopCheckpoint').catch(apiError);
-    } else if (a === 'guard-compact') {
+    if (a === 'guard-compact') {
       action('compact').catch(apiError);
     } else if (a === 'guard-new') {
       ui.guardWorking = true;
@@ -2148,7 +2114,6 @@ function wireModals() {
     const t = e.target;
     if (t.id === 'set-effort') action('setEffort', t.value).catch(apiError);
     else if (t.id === 'set-zoom') action('setPref', { key: 'textZoom', value: parseFloat(t.value) }).catch(apiError);
-    else if (t.id === 'set-checkpoint') action('setPref', { key: 'checkpointSteps', value: parseInt(t.value, 10) || 0 }).catch(apiError);
   });
 
   root.addEventListener('change', (e) => {
@@ -2157,7 +2122,6 @@ function wireModals() {
     const t = e.target;
     if (t.id === 'set-effort') action('setEffort', t.value).catch(apiError);
     else if (t.id === 'set-zoom') action('setPref', { key: 'textZoom', value: parseFloat(t.value) }).catch(apiError);
-    else if (t.id === 'set-checkpoint') action('setPref', { key: 'checkpointSteps', value: parseInt(t.value, 10) || 0 }).catch(apiError);
     else if (t.id === 'set-bypass') action('setPref', { key: 'allowBypass', value: !!t.checked }).catch(apiError);
     else if (t.hasAttribute('data-prov-field')) {
       updateSettingsProviderFromDom();
@@ -2261,8 +2225,6 @@ function refreshSettingsDynamic() {
   if (effortSel && effortSel.value !== S.prefs.effort) effortSel.value = S.prefs.effort;
   const zoomSel = root.querySelector('#set-zoom');
   if (zoomSel && Math.abs(parseFloat(zoomSel.value) - (Number(S.prefs.textZoom) || 1)) > 0.001) zoomSel.value = String(S.prefs.textZoom);
-  const chkSel = root.querySelector('#set-checkpoint');
-  if (chkSel && parseInt(chkSel.value, 10) !== (S.prefs.checkpointSteps || 0)) chkSel.value = String(S.prefs.checkpointSteps === undefined ? 25 : S.prefs.checkpointSteps);
 }
 
 function providerEditorHtml(p) {
@@ -2320,15 +2282,10 @@ function renderSettingsModal() {
       .map((k) => `<option value="${k}" ${S.prefs.effort === k ? 'selected' : ''}>${EFFORT_LABEL[k]}</option>`)
       .join('');
     const zoomOpts = TEXT_ZOOM_STEPS.map((z) => `<option value="${z}" ${Math.abs(z - (Number(S.prefs.textZoom) || 1)) < 0.001 ? 'selected' : ''}>${Math.round(z * 100)}%</option>`).join('');
-    const stepOpts = ['0', '15', '25', '40', '60']
-      .map((v) => `<option value="${v}" ${String(S.prefs.checkpointSteps === undefined ? 25 : S.prefs.checkpointSteps) === v ? 'selected' : ''}>${v === '0' ? 'Off' : v + ' steps'}</option>`)
-      .join('');
     body = `<div class="settings-general">
       <div class="form-row"><span class="form-label">Effort</span><select id="set-effort">${effortOpts}</select></div>
       <div class="caption">${esc(EFFORT_HELP[S.prefs.effort])}</div>
       <div class="form-row"><span class="form-label">Text size</span><select id="set-zoom" title="Same as View → Zoom In (Ctrl+=), Zoom Out (Ctrl+-) and Actual Size (Ctrl+0)">${zoomOpts}</select></div>
-      <div class="form-row"><span class="form-label">Pause to check in after</span><select id="set-checkpoint">${stepOpts}</select></div>
-      <div class="caption">A long turn stops after this many model steps and asks Continue, or type a correction. Each step costs about the same thinking, so this caps runaway turns.</div>
       <label class="check-row"><input type="checkbox" id="set-bypass" ${S.prefs.allowBypass ? 'checked' : ''} /><span>Allow bypass permissions</span></label>
       <div class="caption">Adds “Bypass permissions” to the mode menu: everything runs without asking. Blocked folders and deny rules still apply.</div>
       <div class="kv-row"><span class="secondary">Config folder</span><span class="mono">${esc(tilde(S.configDir))}</span></div>

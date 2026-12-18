@@ -182,7 +182,6 @@ function buildHandlers() {
       clipboard.writeText(String(text || ''));
       return true;
     },
-    stopCheckpoint: () => store.clearCheckpointActive(),
   };
 }
 

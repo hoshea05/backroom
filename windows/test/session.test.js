@@ -202,17 +202,6 @@ test('AskUserQuestion: answer and skip', async (t) => {
   s.stop();
 });
 
-test('check-in pause stops a long turn at the step limit', async (t) => {
-  const ctx = setup(t, { prefs: { checkpointSteps: 3 } });
-  const s = makeSession(ctx);
-  s.mode = 'default';
-  s.send('MULTI_STEP', [], 'quick', testProvider());
-  await waitFor(() => !s.busy && s.items.some((i) => i.type === 'assistant' && i.text.includes('Step 5')), 8000, 'end');
-  assert.equal(s.checkpoint, 3);
-  s.checkpoint = null;
-  s.stop();
-});
-
 test('compact command and error results', async (t) => {
   const ctx = setup(t);
   const s = makeSession(ctx);
@@ -321,22 +310,6 @@ test('ensure restarts the process with --resume on effort change; bypassed folde
   assert.equal(s2.running, false);
 });
 
-
-test('replay does not trigger the check-in pause on long history', () => {
-  const ctx = setup(null);
-  const dir = ctx.sessionIndex.folderFor(ctx.projectDir);
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, 'long.jsonl');
-  const lines = [];
-  for (let i = 0; i < 30; i++) {
-    lines.push(JSON.stringify({ type: 'assistant', message: { id: 'm' + i, content: [{ type: 'text', text: 'step ' + i }] } }));
-  }
-  fs.writeFileSync(file, lines.join('\n'));
-  const s = makeSession(ctx, { resume: { id: 'long', title: 'long', date: Date.now(), file } });
-  assert.equal(s.checkpoint, null);
-  assert.equal(s.items.length, 30);
-});
-
 test('UTF-8 characters split across stdout chunks are not garbled', () => {
   const ctx = setup(null);
   const s = makeSession(ctx);
@@ -410,14 +383,6 @@ test('queue: pauses after an error or Stop and resumes on request', async (t) =>
   assert.equal(s.resumeQueue(), true);
   await waitFor(() => !s.busy && s.queue.length === 0, 8000, 'resumed after stop');
   assert.ok(s.items.some((i) => i.type === 'user' && i.text === 'after stop'));
-
-  // A check-in pause holds the queue too; Resume clears the pause and sends the next one.
-  s.checkpoint = 3;
-  s.enqueue('after checkpoint', []);
-  assert.equal(s.resumeQueue(), true);
-  await waitFor(() => !s.busy && s.queue.length === 0, 8000, 'resumed after checkpoint');
-  assert.equal(s.checkpoint, null);
-  assert.ok(s.items.some((i) => i.type === 'user' && i.text === 'after checkpoint'));
   s.stop();
 });
 

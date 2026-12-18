@@ -173,7 +173,6 @@ class AppStore extends EventEmitter {
         activeProvider: this.prefs.get('activeProvider') || '',
         allowBypass: !!this.prefs.get('allowBypass'),
         autoCompact: this.prefs.get('autoCompact') || 'auto',
-        checkpointSteps: this.prefs.get('checkpointSteps') === undefined ? 25 : this.prefs.get('checkpointSteps'),
         textZoom: Number(this.prefs.get('textZoom')) || 1,
         showInspector: this.prefs.get('showInspector') !== false,
         slashCommands: this.prefs.get('slashCommands') || ['compact', 'clear', 'context', 'init'],
@@ -676,7 +675,7 @@ class AppStore extends EventEmitter {
   }
 
   setPref(key, value) {
-    const allowed = ['allowBypass', 'autoCompact', 'checkpointSteps', 'textZoom', 'showInspector'];
+    const allowed = ['allowBypass', 'autoCompact', 'textZoom', 'showInspector'];
     if (!allowed.includes(key)) return;
     this.prefs.set(key, value);
     if (key === 'allowBypass' && !value && this.modeRaw === models.PERMISSION_MODES.bypass.raw) {
@@ -756,14 +755,6 @@ class AppStore extends EventEmitter {
     if (!s) return;
     const req = s.pending.find((r) => r.id === reqId);
     if (req) s.skipQuestion(req);
-  }
-
-  clearCheckpointActive() {
-    const s = this.selection ? this.sessionFor(this.selection) : null;
-    if (s) {
-      s.checkpoint = null;
-      s.emitChange();
-    }
   }
 
   async continueFreshActive() {

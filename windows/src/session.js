@@ -118,7 +118,6 @@ class ClaudeSession extends EventEmitter {
     this.outputs = [];
     this.activeSeconds = 0;
     this.compacting = false;
-    this.checkpoint = null;
     this.mode = 'backroom-auto';
 
     this.turnStart = null;
@@ -169,12 +168,6 @@ class ClaudeSession extends EventEmitter {
 
   emitChange() {
     if (!this.destroyed) this.emit('change');
-  }
-
-  checkpointSteps() {
-    const v = this.prefs.get('checkpointSteps');
-    if (v === undefined || v === null) return 25;
-    return Number(v) || 0;
   }
 
   replay(events) {
@@ -406,7 +399,6 @@ class ClaudeSession extends EventEmitter {
       this.enqueue(text, images);
       return;
     }
-    this.checkpoint = null;
     const trimmed = String(text || '').trim();
     const pics = images.filter((a) => a && (a.isImage || a.data));
     if (!trimmed && pics.length === 0) return;
@@ -467,15 +459,14 @@ class ClaudeSession extends EventEmitter {
     this.emitChange();
   }
 
-  // Send the next queued message now (used after a turn that paused the queue, e.g. Stop,
-  // an error or a check-in pause). While a turn is running the queue waits for its result.
+  // Send the next queued message now (used after a turn that paused the queue: Stop or an
+  // error). While a turn is running the queue waits for its result.
   resumeQueue() {
-    return this.drainQueue(true);
+    return this.drainQueue();
   }
 
-  drainQueue(manual = false) {
+  drainQueue() {
     if (this.destroyed || this.busy) return false;
-    if (!manual && this.checkpoint !== null) return false;
     if (!this.queue.length || this.pending.length) return false;
     const cfg = this.sendConfig
       ? this.sendConfig()
@@ -657,16 +648,7 @@ class ClaudeSession extends EventEmitter {
           if (!msg || typeof msg !== 'object' || !Array.isArray(msg.content)) return;
           const mid = typeof msg.id === 'string' && msg.id ? msg.id : uuid();
           const isSub = typeof o.parent_tool_use_id === 'string';
-          if (!this.replaying && !isSub && !this.stepIDs.has(mid)) {
-            this.stepIDs.add(mid);
-            if (!this.compactTurn && this.checkpoint === null) {
-              const limit = this.checkpointSteps();
-              if (limit > 0 && this.stepIDs.size >= limit) {
-                this.checkpoint = this.stepIDs.size;
-                this.interrupt();
-              }
-            }
-          }
+          if (!this.replaying && !isSub && !this.stepIDs.has(mid)) this.stepIDs.add(mid);
           if (!isSub && msg.usage && typeof msg.usage === 'object') {
             const u = msg.usage;
             const used =
@@ -845,9 +827,9 @@ class ClaudeSession extends EventEmitter {
           if (this.onDockBadge) this.onDockBadge('✓');
           let paused = false;
           let compactScheduled = false;
-          if (this.checkpoint !== null || wasInterrupted) {
-            // Interrupted on purpose; the checkpoint card explains it, and a queued message
-            // waits instead of running straight away.
+          if (wasInterrupted) {
+            // Interrupted on purpose (Stop); a queued message waits instead of running
+            // straight away.
             paused = true;
           } else if (o.is_error === true) {
             const r = o.result;
@@ -1005,7 +987,6 @@ class ClaudeSession extends EventEmitter {
       outputs: this.outputs,
       activeSeconds: this.activeSeconds,
       compacting: this.compacting,
-      checkpoint: this.checkpoint,
       mode: this.mode,
       stepsPerTurn: this.stepsPerTurn,
       draft: this.draft,
