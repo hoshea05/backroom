@@ -5,6 +5,8 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+
+## [0.2.2] - 2026-12-18
 ### Added
 - Text zoom like the Claude app: View → **Zoom In** (⌘+), **Zoom Out** (⌘−), **Actual Size**
   (⌘0), or Settings → **Text size** (80%–150%). Chat, input, sidebar and info panel scale
