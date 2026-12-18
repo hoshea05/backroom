@@ -4,10 +4,14 @@
 // address only (no other interface can reach it).
 //
 //   GET  /ping    -> { app, version, name, os, running, usage }
-//   GET  /events  -> SSE: first `state` and `session`, then live updates.
+//   GET  /events  -> SSE: first `state` and `session`, then live updates. Compressed with
+//                    streaming gzip when the request sends `Accept-Encoding: gzip`.
 //                    With `?patch=1`, session pushes after the first full snapshot are
 //                    incremental: { key, state (no items), itemsFrom, items } replaces the
-//                    items from `itemsFrom` onward. Clients without the query get full snapshots.
+//                    items from `itemsFrom` onward, and user images are sent as `data: ""`
+//                    placeholders fetched separately from /image. Clients without the query
+//                    get full snapshots with inline images.
+//   GET  /image   -> raw image bytes for ?key=<session key>&item=<item id>&index=<n>
 //   POST /rpc     -> { name, payload } -> { ok, result } | { ok: false, error }
 
 const http = require('http');
@@ -15,13 +19,44 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 
 const MAX_BODY = 64 * 1024 * 1024;
 
-function sseWrite(res, event, data) {
+function sseWrite(client, event, data) {
+  clientWrite(client, sseFrame(event, JSON.stringify(data)));
+}
+
+// Write one raw SSE frame to a client, through its gzip stream when it asked for one.
+function clientWrite(client, frame) {
   try {
-    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    if (client.gz) client.gz.write(frame);
+    else client.res.write(frame);
   } catch {}
+}
+
+// Patch-capable clients fetch user images separately via /image, so their session
+// snapshots carry only the image count/metadata without the (large) base64 bytes.
+function stripImageData(payload) {
+  if (!payload || typeof payload !== 'object' || !payload.state || typeof payload.state !== 'object') return payload;
+  const items = payload.state.items;
+  if (!Array.isArray(items) || !items.length) return payload;
+  let changed = false;
+  const outItems = items.map((item) => {
+    if (!item || typeof item !== 'object' || !Array.isArray(item.images) || !item.images.length) return item;
+    changed = true;
+    return {
+      ...item,
+      images: item.images.map((img) => (img && typeof img === 'object' ? { ...img, data: '' } : img)),
+    };
+  });
+  return changed ? { ...payload, state: { ...payload.state, items: outItems } } : payload;
+}
+
+// Item ids are compared as lowercase UUIDs so a controller using uppercase UUIDs still
+// finds the image stored here.
+function canonicalImageId(id) {
+  return String(id || '').toLowerCase();
 }
 
 // Canonical JSON (sorted keys) so equal objects always compare equal across pushes.
@@ -104,6 +139,7 @@ function createHost({ store, dispatch, bindAddress, port, info = {}, heartbeatMs
 
   // Frame for a patch-capable client: full on first send or key change, otherwise only the
   // metadata plus items from the first difference onward. Null when nothing changed.
+  // `payload` must already be stripped of image data (stripImageData).
   function sessionFrame(c, payload) {
     const full = () => sseFrame('session', JSON.stringify(payload));
     if (!payload || typeof payload !== 'object' || typeof payload.key !== 'string' || !payload.state || typeof payload.state !== 'object') {
@@ -156,29 +192,22 @@ function createHost({ store, dispatch, bindAddress, port, info = {}, heartbeatMs
     if (!clients.size) return;
     if (event === 'session') {
       let fullText = null;
+      let patchPayload = null;
       for (const c of clients.values()) {
         if (c.patchCapable) {
-          const frame = sessionFrame(c, data);
+          if (patchPayload === null) patchPayload = stripImageData(data);
+          const frame = sessionFrame(c, patchPayload);
           if (frame === null) continue;
-          try {
-            c.res.write(frame);
-          } catch {}
+          clientWrite(c, frame);
         } else {
           if (fullText === null) fullText = JSON.stringify(data);
-          try {
-            c.res.write(sseFrame('session', fullText));
-          } catch {}
+          clientWrite(c, sseFrame('session', fullText));
         }
       }
       return;
     }
-    const text = JSON.stringify(data);
-    const frame = sseFrame(event, text);
-    for (const c of clients.values()) {
-      try {
-        c.res.write(frame);
-      } catch {}
-    }
+    const frame = sseFrame(event, JSON.stringify(data));
+    for (const c of clients.values()) clientWrite(c, frame);
   }
 
   // Streaming emits a session change per stdout chunk (dozens a second, each a full snapshot).
@@ -224,6 +253,30 @@ function createHost({ store, dispatch, bindAddress, port, info = {}, heartbeatMs
     schedule('session', s);
   }
 
+  // Raw bytes + media type for GET /image from the active conversation's items.
+  function resolveImage(key, itemID, index) {
+    let payload;
+    try {
+      payload = store.activeSessionState();
+    } catch {
+      return null;
+    }
+    if (!payload || payload.key !== key || !payload.state || !Array.isArray(payload.state.items)) return null;
+    const want = canonicalImageId(itemID);
+    for (const item of payload.state.items) {
+      if (!item || typeof item.id !== 'string' || canonicalImageId(item.id) !== want) continue;
+      const images = Array.isArray(item.images) ? item.images : [];
+      if (!Number.isInteger(index) || index < 0 || index >= images.length) return null;
+      const img = images[index];
+      if (!img || typeof img !== 'object' || typeof img.data !== 'string' || !img.data) return null;
+      const body = Buffer.from(img.data, 'base64');
+      if (!body.length) return null;
+      const mediaType = typeof img.mediaType === 'string' && img.mediaType ? img.mediaType : 'image/png';
+      return { body, mediaType };
+    }
+    return null;
+  }
+
   async function call(name, payload) {
     if (name === 'send' && payload && typeof payload === 'object') {
       payload = { ...payload, attachments: materializeUploads(payload.attachments, uploads) };
@@ -240,35 +293,79 @@ function createHost({ store, dispatch, bindAddress, port, info = {}, heartbeatMs
         return;
       }
       if (req.method === 'GET' && url.pathname === '/events') {
-        res.writeHead(200, {
+        const patchCapable = url.searchParams.get('patch') === '1';
+        const wantsGzip = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+        const headers = {
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-cache, no-transform',
           Connection: 'keep-alive',
           'X-Accel-Buffering': 'no',
-        });
-        res.write(': connected\n\n');
-        const patchCapable = url.searchParams.get('patch') === '1';
-        const client = { res, patchCapable, patchKey: null, patchItems: null, patchMeta: null };
+        };
+        if (wantsGzip) {
+          headers['Content-Encoding'] = 'gzip';
+          headers['Vary'] = 'Accept-Encoding';
+        }
+        res.writeHead(200, headers);
+        // Flush after every SSE frame so compressed events stay incremental.
+        const gz = wantsGzip ? zlib.createGzip({ flush: zlib.constants.Z_SYNC_FLUSH }) : null;
+        if (gz) {
+          gz.on('error', () => {});
+          gz.pipe(res);
+        }
+        const client = { res, gz, patchCapable, patchKey: null, patchItems: null, patchMeta: null };
         clients.set(res, client);
+        clientWrite(client, ': connected\n\n');
         // Send a full snapshot first so a fresh client can render right away.
         const state = store.serializeState();
         const session = store.activeSessionState();
-        if (patchCapable) setPatchBaseline(client, session);
-        sseWrite(res, 'state', state);
-        sseWrite(res, 'session', session);
+        const wireSession = patchCapable ? stripImageData(session) : session;
+        if (patchCapable) setPatchBaseline(client, wireSession);
+        sseWrite(client, 'state', state);
+        sseWrite(client, 'session', wireSession);
+        let cleaned = false;
         const beat = setInterval(() => {
-          try {
-            res.write(': ping\n\n');
-          } catch {}
+          clientWrite(client, ': ping\n\n');
         }, heartbeatMs);
         if (beat.unref) beat.unref();
         const cleanup = () => {
+          if (cleaned) return;
+          cleaned = true;
           clearInterval(beat);
           clients.delete(res);
+          if (gz) {
+            try {
+              gz.destroy();
+            } catch {}
+          }
         };
         req.on('close', cleanup);
         res.on('close', cleanup);
         res.on('error', cleanup);
+        if (gz) gz.on('error', cleanup);
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/image') {
+        const key = url.searchParams.get('key');
+        const itemID = url.searchParams.get('item');
+        const indexRaw = url.searchParams.get('index');
+        const index = indexRaw !== null && /^\d+$/.test(indexRaw) ? Number(indexRaw) : NaN;
+        if (!key || !itemID || !Number.isInteger(index)) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Bad image request' }));
+          return;
+        }
+        const img = resolveImage(key, itemID, index);
+        if (!img) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'No image' }));
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': img.mediaType,
+          'Content-Length': img.body.length,
+          'Cache-Control': 'no-store',
+        });
+        res.end(img.body);
         return;
       }
       if (req.method === 'POST' && url.pathname === '/rpc') {
@@ -358,7 +455,8 @@ function createHost({ store, dispatch, bindAddress, port, info = {}, heartbeatMs
       store.removeListener('session', onSession);
       for (const c of clients.values()) {
         try {
-          c.res.end();
+          if (c.gz) c.gz.end();
+          else c.res.end();
         } catch {}
       }
       clients.clear();

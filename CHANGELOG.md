@@ -5,6 +5,12 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Fixed
+- Remote control over Tailscale opens conversations with long histories and pasted screenshots
+  right away: the event stream is gzip-compressed when the client accepts it, incremental
+  snapshot clients (`GET /events?patch=1`) get user images as placeholders fetched on demand
+  from `GET /image` instead of base64 repeated in every snapshot, and the controller fills them
+  in as they arrive. Clients without `?patch=1` still get full snapshots with inline images.
 
 ## [0.3.0] - 2026-12-18
 ### Added

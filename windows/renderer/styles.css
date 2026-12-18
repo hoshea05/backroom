@@ -598,6 +598,11 @@ button {
   cursor: pointer;
   background: rgba(127, 127, 127, 0.12);
 }
+.user-img-pending {
+  width: 120px;
+  height: 80px;
+  cursor: default;
+}
 .user-files {
   display: flex;
   gap: 6px;

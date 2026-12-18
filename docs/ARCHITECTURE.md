@@ -54,13 +54,17 @@ windows/
     usage.js         UsageLog and the balance ETA; merges local + peer daily spend into one shared pace
     store.js         AppStore: projects, conversations, sessions, providers, balances
     tailscale.js     lists machines on the tailnet (`tailscale status --json`) and this PC's address
-    host.js          embedded host: HTTP + SSE (/ping, /events, /rpc), bound to the Tailscale IP only;
+    host.js          embedded host: HTTP + SSE (/ping, /events, /rpc, /image), bound to the Tailscale IP only;
                      GET /events?patch=1 opts into incremental session snapshots: after the first full
                      snapshot (and any key change), session pushes are { key, state (no items), itemsFrom,
-                     items } where items replaces the tail from itemsFrom onward; other clients get full
-                     snapshots. RPC resyncSession resets baselines and pushes a full snapshot.
+                     items } where items replaces the tail from itemsFrom onward; the event stream is
+                     gzip-compressed when Accept-Encoding includes gzip; patch clients get user-image data
+                     as "" placeholders and fetch raw bytes from GET /image?key=&item=&index= (item ids
+                     matched case-insensitively); other clients get full snapshots with inline images.
+                     RPC resyncSession resets baselines and pushes a full snapshot.
     remote.js        client for another machine's host (state/session stream + RPC); requests ?patch=1,
-                     merges incremental snapshots and asks to resync when out of step
+                     merges incremental snapshots, asks to resync when out of step, and fills stripped
+                     user images lazily via /image
     terminals.js     TerminalManager: picks the local store or a remote host; routes actions and events
   renderer/          index.html, styles.css (light theme, text zoom), app.js, markdown.js, icons.js
   test/              node --test suites + fake claude + Electron smoke test

@@ -26,7 +26,7 @@ function parseSseBlock(block) {
 }
 
 class RemoteClient extends EventEmitter {
-  constructor({ id, ip, port = DEFAULT_PORT, name = '', fetchImpl = globalThis.fetch, retryMs = 1500 }) {
+  constructor({ id, ip, port = DEFAULT_PORT, name = '', fetchImpl = globalThis.fetch, retryMs = 1500, imageRetryMs = 2000 }) {
     super();
     this.id = id || ip;
     this.ip = ip;
@@ -34,6 +34,7 @@ class RemoteClient extends EventEmitter {
     this.name = name || ip;
     this.fetchImpl = fetchImpl;
     this.retryMs = retryMs;
+    this.imageRetryMs = imageRetryMs;
     this.status = 'offline'; // 'offline' | 'connecting' | 'online'
     this.lastState = null;
     this.lastSession = null;
@@ -43,6 +44,14 @@ class RemoteClient extends EventEmitter {
     this.retryTimer = null;
     this.onlineWaiters = [];
     this.lastResyncAt = 0;
+    // Lazy user images: a patch-capable host (host.js with ?patch=1) sends image data as
+    // "" placeholders; fetch the bytes from /image and fill them into the held snapshot.
+    this.imageKey = null;
+    this.imageCache = new Map(); // `${key}#${item}#${index}` -> base64
+    this.imageRequests = new Set();
+    this.imageAttempts = new Map();
+    this.imageTimers = new Map();
+    this.imageControllers = new Map();
   }
 
   get baseUrl() {
@@ -149,8 +158,11 @@ class RemoteClient extends EventEmitter {
       this.setStatus('online');
       this.emit('state', data);
       if (was !== 'online') {
-        const waiters = this.onlineWaiters.splice(0);
-        for (const w of waiters) w.resolve();
+        // A fresh connection: give images that failed while the host was away another chance.
+        this.imageAttempts.clear();
+        for (const timer of this.imageTimers.values()) clearTimeout(timer);
+        this.imageTimers.clear();
+        this._maybeResolveOnline();
       }
     } else if (event === 'session') {
       if (data && data.itemsFrom !== undefined && data.itemsFrom !== null) {
@@ -167,12 +179,149 @@ class RemoteClient extends EventEmitter {
           key: data.key,
           state: { ...(data.state || {}), items: baseItems.slice(0, from).concat(tail) },
         };
-        this.lastSession = merged;
-        this.emit('session', merged);
+        this.lastSession = this._prepareSession(merged);
+        this.emit('session', this.lastSession);
       } else {
-        this.lastSession = data;
-        this.emit('session', data);
+        this.lastSession = this._prepareSession(data);
+        this.emit('session', this.lastSession);
       }
+      this._maybeResolveOnline();
+    }
+  }
+
+  // Connected and ready to show: the host sends `state` and then the first `session`
+  // snapshot. With streaming gzip they can arrive in separate chunks, so waiters only
+  // resolve once both are here.
+  _maybeResolveOnline() {
+    if (this.status !== 'online' || !this.lastState || !this.lastSession) return;
+    const waiters = this.onlineWaiters.splice(0);
+    for (const w of waiters) w.resolve();
+  }
+
+  _imageTag(key, itemID, index) {
+    return `${key}#${String(itemID).toLowerCase()}#${index}`;
+  }
+
+  _clearImages() {
+    for (const timer of this.imageTimers.values()) clearTimeout(timer);
+    this.imageTimers.clear();
+    for (const ctl of this.imageControllers.values()) {
+      try {
+        ctl.abort();
+      } catch {}
+    }
+    this.imageControllers.clear();
+    this.imageCache.clear();
+    this.imageRequests.clear();
+    this.imageAttempts.clear();
+  }
+
+  // Fill cached images into a snapshot and start fetching any placeholder that has no data.
+  // Called before the snapshot is stored and emitted.
+  _prepareSession(session) {
+    if (!session || !session.state || !Array.isArray(session.state.items)) return session;
+    const key = session.key;
+    if (key !== this.imageKey) {
+      this._clearImages();
+      this.imageKey = key || null;
+    }
+    if (!key) return session;
+    for (const item of session.state.items) {
+      if (!item || typeof item !== 'object' || !Array.isArray(item.images) || !item.images.length) continue;
+      if (typeof item.id !== 'string' || !item.id) continue;
+      item.images.forEach((img, index) => {
+        if (!img || typeof img !== 'object' || img.data) return;
+        const tag = this._imageTag(key, item.id, index);
+        const hit = this.imageCache.get(tag);
+        if (hit) {
+          img.data = hit;
+        } else {
+          this._requestImage(key, item.id, index);
+        }
+      });
+    }
+    return session;
+  }
+
+  _requestImage(key, itemID, index) {
+    if (this.stopped) return;
+    const tag = this._imageTag(key, itemID, index);
+    if (this.imageRequests.has(tag) || this.imageTimers.has(tag)) return;
+    const attempts = this.imageAttempts.get(tag) || 0;
+    if (attempts >= 3) return;
+    this.imageAttempts.set(tag, attempts + 1);
+    this.imageRequests.add(tag);
+    const ctl = new AbortController();
+    this.imageControllers.set(tag, ctl);
+    const failed = () => {
+      if (this.stopped || this.imageKey !== key) return;
+      if ((this.imageAttempts.get(tag) || 0) >= 3) return;
+      if (this.imageTimers.has(tag)) return;
+      const timer = setTimeout(() => {
+        this.imageTimers.delete(tag);
+        if (!this.stopped && this.imageKey === key) this._requestImage(key, itemID, index);
+      }, this.imageRetryMs);
+      if (timer.unref) timer.unref();
+      this.imageTimers.set(tag, timer);
+    };
+    this.fetchImage(key, itemID, index, ctl.signal)
+      .then((b64) => {
+        this.imageRequests.delete(tag);
+        this.imageControllers.delete(tag);
+        if (this.stopped || this.imageKey !== key) return;
+        if (!b64) {
+          failed();
+          return;
+        }
+        this.imageCache.set(tag, b64);
+        const filled = this._applyImage(this.lastSession, key, itemID, index, b64);
+        if (filled) {
+          this.lastSession = filled;
+          this.emit('session', filled);
+        }
+      })
+      .catch(() => {
+        this.imageRequests.delete(tag);
+        this.imageControllers.delete(tag);
+        failed();
+      });
+  }
+
+  _applyImage(session, key, itemID, index, b64) {
+    if (!session || session.key !== key || !session.state || !Array.isArray(session.state.items)) return null;
+    const want = String(itemID).toLowerCase();
+    let changed = false;
+    const items = session.state.items.map((item) => {
+      if (!item || typeof item.id !== 'string' || item.id.toLowerCase() !== want) return item;
+      if (!Array.isArray(item.images) || !item.images[index]) return item;
+      const img = item.images[index];
+      if (img.data) return item;
+      const images = item.images.slice();
+      images[index] = { ...img, data: b64 };
+      changed = true;
+      return { ...item, images };
+    });
+    if (!changed) return null;
+    return { ...session, state: { ...session.state, items } };
+  }
+
+  async fetchImage(key, itemID, index, signal, timeoutMs = 120000) {
+    const qs = new URLSearchParams({ key, item: itemID, index: String(index) });
+    const timer = setTimeout(() => {
+      try {
+        if (signal) signal.abort();
+      } catch {}
+    }, timeoutMs);
+    if (timer.unref) timer.unref();
+    try {
+      const res = await this.fetchImpl(`${this.baseUrl}/image?${qs}`, signal ? { signal } : {});
+      if (!res || !res.ok) return null;
+      const buf = Buffer.from(await res.arrayBuffer());
+      return buf.length ? buf.toString('base64') : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -187,7 +336,7 @@ class RemoteClient extends EventEmitter {
   }
 
   waitOnline(timeoutMs = 6000) {
-    if (this.status === 'online' && this.lastState) return Promise.resolve();
+    if (this.status === 'online' && this.lastState && this.lastSession) return Promise.resolve();
     return new Promise((resolve, reject) => {
       const entry = {
         resolve: () => {
@@ -237,6 +386,8 @@ class RemoteClient extends EventEmitter {
   stop() {
     this.stopped = true;
     this.started = false;
+    this._clearImages();
+    this.imageKey = null;
     if (this.retryTimer) {
       clearTimeout(this.retryTimer);
       this.retryTimer = null;

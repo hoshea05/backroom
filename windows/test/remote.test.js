@@ -683,6 +683,231 @@ test('remote client: merges incremental snapshots and asks to resync when out of
   assert.equal(client.lastSession.state.items[0].text, 'new');
 });
 
+test('host: gzip event stream, stripped images for patch clients and GET /image', async () => {
+  const imageBytes = Buffer.from([1, 2, 3, 4]);
+  const imageB64 = imageBytes.toString('base64');
+  const itemId = '11111111-2222-3333-4444-555555555555';
+  const store = fakeStore();
+  store.state.selectionKey = 'new:p:t';
+  store.sess = {
+    key: 'new:p:t',
+    state: {
+      items: [{ type: 'user', id: itemId, text: 'look', images: [{ mediaType: 'image/png', data: imageB64 }], files: [] }],
+      draft: '',
+    },
+  };
+  const host = createHost({
+    store,
+    dispatch: hostDispatch({}),
+    bindAddress: '127.0.0.1',
+    port: 0,
+    info: { name: 'host-pc', os: 'win32', version: '0.3.0' },
+    uploadDir: tmpDir(),
+    pushMs: 10,
+    heartbeatMs: 60000,
+  });
+  const bound = await host.start();
+  const base = `http://127.0.0.1:${bound.port}`;
+  const ctl = new AbortController();
+  const patchRes = await fetch(base + '/events?patch=1', { signal: ctl.signal, headers: { 'Accept-Encoding': 'gzip' } });
+  assert.equal(patchRes.headers.get('content-encoding'), 'gzip');
+  assert.match(String(patchRes.headers.get('vary') || ''), /accept-encoding/i);
+  const patchStream = sseReader(patchRes);
+  const legacyRes = await fetch(base + '/events', { signal: ctl.signal, headers: { 'Accept-Encoding': 'identity' } });
+  assert.equal(legacyRes.headers.get('content-encoding'), null);
+  const legacy = sseReader(legacyRes);
+  try {
+    const ps = await patchStream.next();
+    assert.equal(ps.event, 'state');
+    const p = await patchStream.next();
+    assert.equal(p.event, 'session');
+    assert.deepEqual(p.data.state.items[0].images, [{ mediaType: 'image/png', data: '' }]);
+
+    // Clients without ?patch=1 keep inline base64 images.
+    await legacy.next();
+    const l = await legacy.next();
+    assert.equal(l.data.state.items[0].images[0].data, imageB64);
+
+    // /image returns raw bytes; item ids match UUIDs case-insensitively.
+    for (const id of [itemId, itemId.toUpperCase()]) {
+      const r = await fetch(`${base}/image?key=new:p:t&item=${id}&index=0`);
+      assert.equal(r.status, 200);
+      assert.equal(r.headers.get('content-type'), 'image/png');
+      assert.deepEqual(Buffer.from(await r.arrayBuffer()), imageBytes);
+    }
+    assert.equal((await fetch(`${base}/image?key=wrong&item=${itemId}&index=0`)).status, 404);
+    assert.equal((await fetch(`${base}/image?key=new:p:t&item=${itemId}&index=1`)).status, 404);
+    assert.equal((await fetch(`${base}/image?key=new:p:t&item=other&index=0`)).status, 404);
+    assert.equal((await fetch(`${base}/image?key=new:p:t&item=${itemId}`)).status, 400);
+    assert.equal((await fetch(`${base}/image?key=new:p:t&item=${itemId}&index=abc`)).status, 400);
+    assert.equal((await fetch(`${base}/image?key=new:p:t&item=${itemId}&index=-1`)).status, 400);
+
+    // A new image item in a patch also arrives as a placeholder; /image serves its bytes.
+    const itemId2 = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    const bytes2 = Buffer.from([9, 8]);
+    store.sess.state.items.push({
+      type: 'user',
+      id: itemId2,
+      text: 'more',
+      images: [{ mediaType: 'image/jpeg', data: bytes2.toString('base64') }],
+      files: [],
+    });
+    store.emitActiveSession();
+    const p1 = await patchStream.next();
+    assert.equal(p1.event, 'session');
+    assert.equal(p1.data.itemsFrom, 1);
+    assert.deepEqual(p1.data.items[0].images, [{ mediaType: 'image/jpeg', data: '' }]);
+    const legacy2 = await legacy.next();
+    assert.equal(legacy2.data.itemsFrom, undefined);
+    assert.equal(legacy2.data.state.items[1].images[0].data, bytes2.toString('base64'));
+    const r2 = await fetch(`${base}/image?key=new:p:t&item=${itemId2}&index=0`);
+    assert.equal(r2.status, 200);
+    assert.equal(r2.headers.get('content-type'), 'image/jpeg');
+    assert.deepEqual(Buffer.from(await r2.arrayBuffer()), bytes2);
+  } finally {
+    ctl.abort();
+    patchStream.cancel();
+    legacy.cancel();
+    await host.close();
+  }
+});
+
+test('remote client: fetches stripped images from /image once and fills snapshots', async () => {
+  const imageBytes = Buffer.from([5, 6, 7]);
+  const imageB64 = imageBytes.toString('base64');
+  const itemId = '11111111-2222-3333-4444-555555555555';
+  const store = fakeStore();
+  store.state.selectionKey = 'new:p:t';
+  store.sess = {
+    key: 'new:p:t',
+    state: {
+      items: [{ type: 'user', id: itemId, text: 'pic', images: [{ mediaType: 'image/png', data: imageB64 }], files: [] }],
+      draft: '',
+    },
+  };
+  const host = createHost({
+    store,
+    dispatch: hostDispatch({}),
+    bindAddress: '127.0.0.1',
+    port: 0,
+    info: { name: 'host-pc', os: 'win32', version: '0.3.0' },
+    uploadDir: tmpDir(),
+    pushMs: 10,
+    heartbeatMs: 60000,
+  });
+  const bound = await host.start();
+  const imageCalls = [];
+  const fetchImpl = (url, opts) => {
+    if (String(url).includes('/image?')) imageCalls.push(String(url));
+    return fetch(url, opts);
+  };
+  const client = new RemoteClient({ id: '127.0.0.1', ip: '127.0.0.1', port: bound.port, name: 'host-pc', retryMs: 100, fetchImpl });
+  const sessions = [];
+  client.on('session', (s) => sessions.push(s));
+  client.start();
+  try {
+    await client.waitOnline(2000);
+    await waitFor(() => client.lastSession && client.lastSession.state && client.lastSession.state.items[0].images[0].data === imageB64);
+    assert.equal(imageCalls.length, 1);
+
+    // Unchanged images stay filled across later pushes and are not fetched again.
+    store.sess.state.draft = 'typing';
+    store.emitActiveSession();
+    await waitFor(() => client.lastSession && client.lastSession.state && client.lastSession.state.draft === 'typing');
+    assert.equal(client.lastSession.state.items[0].images[0].data, imageB64);
+    assert.equal(imageCalls.length, 1);
+
+    // A new image item in a patch is fetched the same way.
+    const itemId2 = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    const b64b = Buffer.from([10, 11]).toString('base64');
+    store.sess.state.items.push({
+      type: 'user',
+      id: itemId2,
+      text: 'second',
+      images: [{ mediaType: 'image/png', data: b64b }],
+      files: [],
+    });
+    store.emitActiveSession();
+    await waitFor(() => {
+      const items = client.lastSession && client.lastSession.state && client.lastSession.state.items;
+      return items && items.length === 2 && items[1].images[0].data === b64b;
+    });
+    assert.equal(imageCalls.length, 2);
+    assert.ok(sessions.some((s) => s.state && s.state.items && s.state.items[0].images[0].data === imageB64));
+  } finally {
+    client.stop();
+    await host.close();
+  }
+});
+
+test('remote client: retries failed image fetches, resets on reconnect, aborts on stop, keeps inline images', async () => {
+  const b64 = Buffer.from([1, 2, 3]).toString('base64');
+  const sessionFor = (key, id) => ({
+    key,
+    state: { items: [{ type: 'user', id, text: '', images: [{ mediaType: 'image/png', data: '' }], files: [] }] },
+  });
+  let calls = 0;
+  let mode = 'ok';
+  let lastSignal = null;
+  const client = new RemoteClient({
+    id: '127.0.0.1',
+    ip: '127.0.0.1',
+    port: 1,
+    name: 'host-pc',
+    imageRetryMs: 10,
+    fetchImpl: async (url, opts) => {
+      calls += 1;
+      lastSignal = opts && opts.signal;
+      if (mode === 'fail-once' && calls === 1) return { ok: false };
+      if (mode === 'always-fail') return { ok: false };
+      if (mode === 'hang') {
+        return new Promise((_resolve, reject) => {
+          if (opts && opts.signal) opts.signal.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+      }
+      return { ok: true, arrayBuffer: async () => Uint8Array.from([1, 2, 3]).buffer };
+    },
+  });
+  client.started = true;
+
+  // Inline image data from a host that does not strip images needs no /image request.
+  client._handleEvent('session', {
+    key: 's:p:inline',
+    state: { items: [{ type: 'user', id: '00000000-0000-0000-0000-000000000000', text: '', images: [{ mediaType: 'image/png', data: b64 }], files: [] }] },
+  });
+  assert.equal(client.lastSession.state.items[0].images[0].data, b64);
+  assert.equal(calls, 0);
+
+  // A transient failure is retried after the backoff and fills the image.
+  mode = 'fail-once';
+  client._handleEvent('session', sessionFor('s:p:x', '11111111-2222-3333-4444-555555555555'));
+  await waitFor(() => client.lastSession.state.items[0].images[0].data === b64);
+  assert.equal(calls, 2);
+
+  // Three failures stop the retries; reconnecting to the same host/session resets them.
+  mode = 'always-fail';
+  calls = 0;
+  client._handleEvent('session', sessionFor('s:p:y', '22222222-3333-4444-5555-666666666666'));
+  await waitFor(() => calls === 3);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(calls, 3);
+  mode = 'ok';
+  client.setStatus('offline');
+  client._handleEvent('state', { selectionKey: 's:p:y' });
+  client._handleEvent('session', sessionFor('s:p:y', '22222222-3333-4444-5555-666666666666'));
+  await waitFor(() => client.lastSession.state.items[0].images[0].data === b64);
+  assert.equal(calls, 4);
+
+  // Stopping the client aborts an in-flight image request.
+  mode = 'hang';
+  client._handleEvent('session', sessionFor('s:p:z', '33333333-4444-5555-6666-777777777777'));
+  await waitFor(() => calls === 5);
+  const ctl = lastSignal;
+  assert.equal(ctl.aborted, false);
+  client.stop();
+  assert.equal(ctl.aborted, true);
+});
+
 function localDayKey(date) {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');

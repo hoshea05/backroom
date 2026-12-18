@@ -846,7 +846,8 @@ function renderItem(item) {
   if (!item) return '';
   let sig = '';
   if (item.type === 'user') {
-    sig = `u|${ui.expandedInputs.has(item.id) ? 1 : 0}|${item.text || ''}|${item.images ? item.images.length : 0}|${item.files ? item.files.join('\n') : ''}`;
+    const imgSig = item.images ? item.images.map((img) => (img && img.data ? img.data.length : 0)).join(',') : '0';
+    sig = `u|${ui.expandedInputs.has(item.id) ? 1 : 0}|${item.text || ''}|${item.images ? item.images.length : 0}:${imgSig}|${item.files ? item.files.join('\n') : ''}`;
   } else if (item.type === 'assistant') {
     sig = `a|${item.text || ''}`;
   } else if (item.type === 'tool') {
@@ -870,9 +871,10 @@ function renderItemHtml(item) {
     let html = `<div class="user-bubble">`;
     if (item.images && item.images.length) {
       html += `<div class="user-images">${item.images
-        .map(
-          (img, i) =>
-            `<img class="user-img" src="${userImageUrl(img)}" data-user-img="${esc(item.id)}" data-img-index="${i}" title="Double-click to open" />`
+        .map((img, i) =>
+          img && img.data
+            ? `<img class="user-img" src="${userImageUrl(img)}" data-user-img="${esc(item.id)}" data-img-index="${i}" title="Double-click to open" />`
+            : `<div class="user-img user-img-pending" data-user-img="${esc(item.id)}" data-img-index="${i}" title="Loading image…"></div>`
         )
         .join('')}</div>`;
     }
@@ -1152,7 +1154,7 @@ function wireChat() {
     const item = (session.items || []).find((it) => it.type === 'user' && it.id === img.getAttribute('data-user-img'));
     const idx = Number(img.getAttribute('data-img-index'));
     const data = item && item.images && item.images[idx];
-    if (data) action('openTempImage', { data: data.data, mediaType: data.mediaType }).catch(() => {});
+    if (data && data.data) action('openTempImage', { data: data.data, mediaType: data.mediaType }).catch(() => {});
   });
 
   const sc = $('chat-scroll');
