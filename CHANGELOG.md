@@ -5,6 +5,8 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+
+## [0.2.2] - 2026-12-18
 ### Added
 - Windows app (`windows/`): an Electron port of the Mac app with the same features and
   `~/.claude-ds` data: chat and streaming, folded tool steps, approval bar and question card,
