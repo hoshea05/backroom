@@ -18,6 +18,13 @@ never rewritten.
 - Text zoom like the Claude app: View → **Zoom In** (⌘+), **Zoom Out** (⌘−), **Actual Size**
   (⌘0), or Settings → **Text size** (80%–150%). Chat, input, sidebar and info panel scale
   together.
+- Queued messages: while a reply is running, Return (or the send button) lines the message up
+  instead of dropping it. Queued messages sit above the input (**×** removes one) and send one
+  after another when the turn ends; after **Stop**, an error or a check-in pause the queue
+  waits with **Resume** / **Clear**, and the Stop button is now separate from Send.
+- **Processes** in the info panel: what is running right now in the conversation — tools and
+  subagents still working, and background commands started with `run_in_background` — with a
+  live elapsed time; the section is hidden when nothing runs.
 ### Changed
 - Repository branch cleanup: `main` is now the repository guide (README, docs and LICENSE
   only, no code), the old `dev` branch was deleted (its history stays in `mac/dev` and
@@ -54,6 +61,9 @@ never rewritten.
 - The **Working…** spinner and the small spinners keep turning smoothly while a reply streams:
   they were re-created on every update, which restarted the animation and made them look stuck.
 - Picking an option in a long question card no longer scrolls the card back to the top.
+- Resizing the window keeps the chat's scroll position: when you were following the newest
+  message it stays pinned to the bottom, and when you had scrolled up it stays put instead of
+  jumping back to the top. The info panel also keeps its scroll while messages stream.
 
 ## [0.2.1] - 2026-12-17
 ### Added

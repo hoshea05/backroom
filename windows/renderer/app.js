@@ -67,6 +67,8 @@ const ui = {
   followBottom: true,
   scrollToBottomPending: false,
   keepScroll: false,
+  ignoreScrollUntil: 0,
+  inspectorSelKey: null,
   saveDraftTimer: null,
   activeQuestionReqId: null,
 };
@@ -932,13 +934,30 @@ function wireChat() {
   const sc = $('chat-scroll');
   sc.addEventListener('scroll', () => {
     const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
-    ui.followBottom = dist < 80;
+    // A resize reflows the chat and can fire scroll events of its own; those must not count
+    // as the owner scrolling away, or the next update would stop following the newest message.
+    if (!ui.ignoreScrollUntil || Date.now() > ui.ignoreScrollUntil) ui.followBottom = dist < 80;
     updateJumpButton();
   });
   $('jump-btn').addEventListener('click', () => {
     const sc2 = $('chat-scroll');
     sc2.scrollTo({ top: sc2.scrollHeight, behavior: 'smooth' });
     ui.followBottom = true;
+  });
+  let resizeTimer = null;
+  window.addEventListener('resize', () => {
+    const el = $('chat-scroll');
+    if (!el) return;
+    ui.ignoreScrollUntil = Date.now() + 400;
+    if (ui.followBottom) el.scrollTop = el.scrollHeight;
+    updateJumpButton();
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      ui.ignoreScrollUntil = 0;
+      if (ui.followBottom) el.scrollTop = el.scrollHeight;
+      else ui.followBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+      updateJumpButton();
+    }, 150);
   });
 }
 
@@ -1335,27 +1354,55 @@ function renderAttachments() {
     .join('');
 }
 
+function renderQueue() {
+  const box = $('queue');
+  if (!box) return;
+  const q = (session && session.queue) || [];
+  if (!q.length) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+  box.classList.remove('hidden');
+  const busy = !!session.busy;
+  let html = '';
+  if (busy) {
+    html += `<div class="queue-head"><span class="queue-title">Queued · sends after this turn</span></div>`;
+  } else {
+    html += `<div class="queue-head"><span class="queue-title">${q.length} queued · paused</span><button type="button" class="link-btn" data-queue="resume">Resume</button><button type="button" class="link-btn" data-queue="clear">Clear</button></div>`;
+  }
+  for (const it of q) {
+    const att = (it.attachments || []).length;
+    const label = it.text || (att ? 'Attachment' : '');
+    html += `<div class="queue-row" title="${esc(label)}">
+      <span class="queue-icon">${icon('arrowUp', 12)}</span>
+      <span class="queue-text">${esc(label)}</span>
+      ${att ? `<span class="queue-att">${att} file${att > 1 ? 's' : ''}</span>` : ''}
+      <button type="button" class="queue-x" data-queue="remove" data-queue-remove="${esc(it.id)}" title="Remove from queue">${icon('x', 12)}</button>
+    </div>`;
+  }
+  box.innerHTML = html;
+}
+
 function renderComposerState() {
   if (!S) return;
   const placeholder = $('placeholder');
   if (placeholder) placeholder.style.display = composerDraft === '' ? 'block' : 'none';
+  const busy = !!(session && session.busy);
   const sendBtn = $('send-btn');
   if (sendBtn) {
-    const busy = session && session.busy;
-    if (busy) {
-      sendBtn.innerHTML = icon('stop', 24);
-      sendBtn.title = 'Stop (Esc)';
-      sendBtn.classList.add('busy');
-      sendBtn.classList.remove('disabled');
-      sendBtn.disabled = false;
-    } else {
-      sendBtn.innerHTML = icon('arrowUp', 22);
-      sendBtn.title = 'Send (Return)';
-      sendBtn.classList.remove('busy');
-      const empty = composerDraft.trim() === '' && composerAttachments.length === 0;
-      sendBtn.classList.toggle('disabled', empty);
-      sendBtn.disabled = empty;
-    }
+    sendBtn.innerHTML = icon('arrowUp', 22);
+    sendBtn.title = busy ? 'Queue message (Return)' : 'Send (Return)';
+    sendBtn.classList.remove('busy');
+    const empty = composerDraft.trim() === '' && composerAttachments.length === 0;
+    sendBtn.classList.toggle('disabled', empty);
+    sendBtn.disabled = empty;
+  }
+  const stopBtn = $('stop-btn');
+  if (stopBtn) {
+    stopBtn.innerHTML = icon('stop', 24);
+    stopBtn.classList.toggle('hidden', !busy);
+    stopBtn.disabled = !busy;
   }
   const chip = $('mode-chip');
   if (chip) {
@@ -1366,6 +1413,7 @@ function renderComposerState() {
   }
   const attachBtn = $('attach-btn');
   if (attachBtn) attachBtn.innerHTML = icon('paperclip', 16);
+  renderQueue();
   renderAttachments();
   renderSlashMenu();
 }
@@ -1488,11 +1536,18 @@ function wireComposer() {
 
   const sendBtn = $('send-btn');
   sendBtn.addEventListener('click', () => {
-    if (session && session.busy) {
-      action('interrupt').catch(apiError);
-    } else {
-      sendMessage();
-    }
+    sendMessage();
+  });
+  $('stop-btn').addEventListener('click', () => {
+    action('interrupt').catch(apiError);
+  });
+  $('queue').addEventListener('click', (e) => {
+    const el = e.target.closest('[data-queue]');
+    if (!el) return;
+    const a = el.getAttribute('data-queue');
+    if (a === 'remove') action('removeQueued', { id: el.getAttribute('data-queue-remove') }).catch(apiError);
+    else if (a === 'resume') action('resumeQueue').catch(apiError);
+    else if (a === 'clear') action('clearQueue').catch(apiError);
   });
 
   $('mode-chip').addEventListener('click', (e) => {
@@ -1618,7 +1673,7 @@ async function sendMessage() {
     action('newTask', project.id).catch(apiError);
     return;
   }
-  if ((!text && composerAttachments.length === 0) || session.busy || session.loading) return;
+  if ((!text && composerAttachments.length === 0) || session.loading) return;
   const atts = composerAttachments.map((a) =>
     a.isImage ? { name: a.name, isImage: true, mediaType: a.mediaType, data: a.data } : { name: a.name, isImage: false, path: a.path }
   );
@@ -1628,6 +1683,7 @@ async function sendMessage() {
     action('send', { text, attachments: atts }).catch(apiError);
     return;
   }
+  const wasBusy = !!session.busy;
   composerDraft = '';
   composerAttachments = [];
   if (activeKey) {
@@ -1639,8 +1695,10 @@ async function sendMessage() {
   resizeTextarea();
   renderComposerState();
   ta.focus();
-  ui.scrollToBottomPending = true;
-  ui.followBottom = true;
+  if (!wasBusy) {
+    ui.scrollToBottomPending = true;
+    ui.followBottom = true;
+  }
   try {
     await action('send', { text, attachments: atts });
   } catch (err) {
@@ -1662,6 +1720,30 @@ function inspRow(k, v, title) {
 
 function inspSection(title, content) {
   return `<div class="insp-section"><div class="insp-section-title">${esc(title)}</div>${content}</div>`;
+}
+
+function procElapsed(startedAt) {
+  const ms = Date.now() - Number(startedAt || 0);
+  return durationStr(Math.max(0, Math.floor(ms / 1000)));
+}
+
+function renderProcesses(s) {
+  const procs = (s && s.processes) || [];
+  if (!procs.length) return '';
+  const rows = procs
+    .map((p) => {
+      const bg = p.kind === 'background';
+      const label = bg ? 'Background' : p.name || 'tool';
+      const sum = p.summary || '';
+      const title = bg
+        ? `Background command${sum ? ': ' + sum : ''}${p.outputPath ? '\nOutput: ' + p.outputPath : ''}`
+        : `${label}${sum ? ': ' + sum : ''}`;
+      return `<div class="proc-row" title="${esc(title)}">${spin(true)}<span class="proc-name">${esc(label)}</span><span class="proc-sum">${esc(
+        sum
+      )}</span><span class="proc-time" data-start="${Number(p.startedAt) || 0}">${esc(procElapsed(p.startedAt))}</span></div>`;
+    })
+    .join('');
+  return inspSection('Processes', rows);
 }
 
 function renderInspector() {
@@ -1735,6 +1817,8 @@ function renderInspector() {
     html += inspSection('Context', '');
   }
 
+  if (s) html += renderProcesses(s);
+
   if (s && s.outputs && s.outputs.length) {
     const all = [...s.outputs].reverse();
     const showAll = ui.showAllOutputs.has(S.selectionKey);
@@ -1750,7 +1834,10 @@ function renderInspector() {
     }
     html += inspSection('Outputs', out);
   }
+  const keepTop = ui.inspectorSelKey === S.selectionKey ? ins.scrollTop : 0;
+  ui.inspectorSelKey = S.selectionKey;
   ins.innerHTML = html;
+  ins.scrollTop = keepTop;
 }
 
 function wireInspector() {
@@ -2376,6 +2463,13 @@ function wireGlobal() {
   });
   document.body.classList.remove('dark');
   setInterval(updateRateBadge, 60000);
+  // Keep the Processes elapsed times ticking even when no session update arrives.
+  setInterval(() => {
+    document.querySelectorAll('.proc-time').forEach((el) => {
+      const start = Number(el.getAttribute('data-start'));
+      if (start) el.textContent = procElapsed(start);
+    });
+  }, 1000);
 }
 
 function handleCommand(cmd) {

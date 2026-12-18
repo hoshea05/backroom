@@ -1257,6 +1257,67 @@ button {
   overflow-x: auto;
   padding-bottom: 2px;
 }
+#queue {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: var(--tool-card-bg);
+  border: 1px solid var(--border-faint);
+}
+.queue-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: calc(12px * var(--z));
+  color: var(--secondary);
+}
+.queue-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.queue-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: calc(13px * var(--z));
+}
+.queue-icon {
+  color: var(--secondary);
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+.queue-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.queue-att {
+  flex: 0 0 auto;
+  color: var(--secondary);
+  font-size: calc(11px * var(--z));
+}
+.queue-x {
+  background: none;
+  border: none;
+  padding: 2px;
+  color: var(--secondary);
+  cursor: pointer;
+  display: inline-flex;
+  flex: 0 0 auto;
+  border-radius: 4px;
+}
+.queue-x:hover {
+  background: var(--hover);
+  color: var(--text);
+}
 .att-item {
   position: relative;
   flex: 0 0 auto;
@@ -1354,6 +1415,35 @@ button {
 }
 .mono-num {
   font-variant-numeric: tabular-nums;
+}
+.proc-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: calc(13px * var(--z));
+}
+.proc-name {
+  flex: 0 0 auto;
+  color: var(--secondary);
+}
+.proc-sum {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.proc-time {
+  flex: 0 0 auto;
+  color: var(--secondary);
+  font-size: calc(12px * var(--z));
+  font-variant-numeric: tabular-nums;
+}
+.icon-btn.send.stop {
+  color: var(--text);
+  border: 1px solid var(--control-border);
+  border-radius: 50%;
 }
 .eta-v {
   display: flex;

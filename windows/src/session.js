@@ -101,8 +101,12 @@ class ClaudeSession extends EventEmitter {
 
     this.items = [];
     this.pending = [];
+    this.queue = [];
+    this.bgTasks = [];
     this.busy = false;
     this.running = false;
+    this.interrupted = false;
+    this.sendConfig = null;
     this.costCNY = 0;
     this.sessionID = null;
     this.loading = false;
@@ -338,9 +342,12 @@ class ClaudeSession extends EventEmitter {
       if (this.process !== child) return;
       this.running = false;
       this.busy = false;
+      this.interrupted = false;
       this.process = null;
       this.stdin = null;
       this.pending = [];
+      this.finishRunningTools();
+      this.bgTasks = [];
       this.cleanupPromptFile();
       if (code !== 0 && code !== null && !signal) {
         this.appendNote(`Session ended (exit ${code}).`);
@@ -369,8 +376,23 @@ class ClaudeSession extends EventEmitter {
     this.process = null;
     this.stdin = null;
     this.running = false;
+    this.busy = false;
+    this.interrupted = false;
     killChild(child);
+    this.finishRunningTools();
+    this.bgTasks = [];
     this.cleanupPromptFile();
+  }
+
+  // Tools that were still running when a turn ended are no longer active; don't let them
+  // linger in the Processes list (the chat keeps its own running state from `result`).
+  finishRunningTools() {
+    for (let i = 0; i < this.items.length; i++) {
+      const it = this.items[i];
+      if (it && it.type === 'tool' && it.result == null && it.startedAt) {
+        this.items[i] = { ...it, result: '' };
+      }
+    }
   }
 
   ensure(effortRaw, provider) {
@@ -380,6 +402,10 @@ class ClaudeSession extends EventEmitter {
   }
 
   send(text, images = [], effortRaw, provider) {
+    if (this.busy) {
+      this.enqueue(text, images);
+      return;
+    }
     this.checkpoint = null;
     const trimmed = String(text || '').trim();
     const pics = images.filter((a) => a && (a.isImage || a.data));
@@ -421,6 +447,51 @@ class ClaudeSession extends EventEmitter {
     this.emitChange();
   }
 
+  enqueue(text, attachments = []) {
+    const trimmed = String(text || '').trim();
+    const atts = (attachments || []).filter((a) => a && (a.isImage || a.data || a.path));
+    if (!trimmed && atts.length === 0) return;
+    this.queue.push({ id: uuid(), text: trimmed, attachments: atts, queuedAt: Date.now() });
+    this.emitChange();
+  }
+
+  removeQueued(id) {
+    const before = this.queue.length;
+    this.queue = this.queue.filter((q) => q.id !== id);
+    if (this.queue.length !== before) this.emitChange();
+  }
+
+  clearQueue() {
+    if (!this.queue.length) return;
+    this.queue = [];
+    this.emitChange();
+  }
+
+  // Send the next queued message now (used after a turn that paused the queue, e.g. Stop,
+  // an error or a check-in pause). While a turn is running the queue waits for its result.
+  resumeQueue() {
+    return this.drainQueue(true);
+  }
+
+  drainQueue(manual = false) {
+    if (this.destroyed || this.busy) return false;
+    if (!manual && this.checkpoint !== null) return false;
+    if (!this.queue.length || this.pending.length) return false;
+    const cfg = this.sendConfig
+      ? this.sendConfig()
+      : { effort: this.startedEffort, provider: this.startedProvider };
+    if (!cfg || !cfg.provider || !cfg.effort) return false;
+    const next = this.queue.shift();
+    this.send(next.text, next.attachments || [], cfg.effort, cfg.provider);
+    if (!this.busy) {
+      // The process could not be started; keep the message queued.
+      this.queue.unshift(next);
+      this.emitChange();
+      return false;
+    }
+    return true;
+  }
+
   setMode(rawMode) {
     this.mode = rawMode;
     if (this.running) {
@@ -446,6 +517,7 @@ class ClaudeSession extends EventEmitter {
   }
 
   interrupt() {
+    this.interrupted = true;
     this.write({
       type: 'control_request',
       request_id: uuid(),
@@ -647,6 +719,7 @@ class ClaudeSession extends EventEmitter {
                 result: null,
                 isError: false,
                 meta,
+                startedAt: this.replaying ? null : now,
               });
             }
           }
@@ -654,15 +727,26 @@ class ClaudeSession extends EventEmitter {
         }
         case 'user': {
           const msg = o.message;
-          if (!msg || typeof msg !== 'object' || !Array.isArray(msg.content)) return;
+          if (!msg || typeof msg !== 'object') return;
+          if (typeof msg.content === 'string') {
+            if (msg.content.includes('<task-notification>')) this.handleTaskNotification(msg.content);
+            return;
+          }
+          if (!Array.isArray(msg.content)) return;
           for (const block of msg.content) {
-            if (!block || block.type !== 'tool_result') continue;
+            if (!block || typeof block !== 'object') continue;
+            if (block.type === 'text' && typeof block.text === 'string' && block.text.includes('<task-notification>')) {
+              this.handleTaskNotification(block.text);
+              continue;
+            }
+            if (block.type !== 'tool_result') continue;
             const tid = typeof block.tool_use_id === 'string' ? block.tool_use_id : '';
             const isErr = !!block.is_error;
             const text = ClaudeSession.textOf(block.content);
             const idx = this.items.findIndex((it) => it && it.type === 'tool' && it.id === tid);
             if (idx >= 0) {
               this.items[idx] = { ...this.items[idx], result: prefixChars(text, 4000), isError: isErr };
+              if (!this.replaying) this.trackBackgroundResult(this.items[idx], text, now);
             }
           }
           break;
@@ -735,9 +819,12 @@ class ClaudeSession extends EventEmitter {
         }
         case 'result': {
           this.busy = false;
+          const wasInterrupted = this.interrupted;
+          this.interrupted = false;
           const wasCompacting = this.compacting || this.compactTurn;
           this.compacting = false;
           this.compactTurn = false;
+          this.finishRunningTools();
           if (!wasCompacting && this.stepIDs.size > 0) {
             this.stepsPerTurn = this.stepsPerTurn * 0.6 + this.stepIDs.size * 0.4;
           }
@@ -756,8 +843,12 @@ class ClaudeSession extends EventEmitter {
             if (w > 0) this.contextWindow = w;
           }
           if (this.onDockBadge) this.onDockBadge('✓');
-          if (this.checkpoint !== null) {
-            // Interrupted on purpose; the checkpoint card explains it.
+          let paused = false;
+          let compactScheduled = false;
+          if (this.checkpoint !== null || wasInterrupted) {
+            // Interrupted on purpose; the checkpoint card explains it, and a queued message
+            // waits instead of running straight away.
+            paused = true;
           } else if (o.is_error === true) {
             const r = o.result;
             this.items.push({
@@ -765,6 +856,7 @@ class ClaudeSession extends EventEmitter {
               id: uuid(),
               text: 'Error: ' + (r !== undefined && r !== null ? String(r) : 'unknown'),
             });
+            paused = true;
           } else {
             const limit = this.autoCompactLimit();
             if (
@@ -783,11 +875,13 @@ class ClaudeSession extends EventEmitter {
               });
               const effort = this.startedEffort;
               const prov = this.startedProvider;
+              compactScheduled = true;
               setTimeout(() => {
                 if (!this.destroyed) this.compact(effort, prov);
               }, 0);
             }
           }
+          if (!paused && !compactScheduled && this.queue.length) this.drainQueue();
           break;
         }
         default:
@@ -824,6 +918,76 @@ class ClaudeSession extends EventEmitter {
     }
   }
 
+  trackBackgroundResult(item, text, now) {
+    if (!item || !text) return;
+    const idm = text.match(/(?:Command running in background with ID:|moved to the background \(ID:)\s*([A-Za-z0-9_-]+)/);
+    if (!idm) return;
+    const id = idm[1];
+    if (this.bgTasks.some((t) => t.id === id)) return;
+    let outputPath = '';
+    const pm = text.match(/Output is (?:being )?written to:\s*([^\n]+?)(?:\.\s*(?:You will be notified|$))/);
+    if (pm) outputPath = pm[1].trim();
+    if (!outputPath) {
+      const pm2 = text.match(/Output is (?:being )?written to:\s*([^\n]+)/);
+      if (pm2) outputPath = pm2[1].trim().replace(/\.$/, '');
+    }
+    const label = (item.meta && item.meta.label) || item.summary || 'Bash';
+    this.bgTasks.push({
+      id,
+      summary: label,
+      command: item.summary || '',
+      outputPath,
+      startedAt: item.startedAt || now,
+      status: 'running',
+    });
+  }
+
+  handleTaskNotification(text) {
+    if (this.replaying) return;
+    const blocks = String(text || '').match(/<task-notification>[\s\S]*?<\/task-notification>/g) || [];
+    for (const block of blocks) {
+      const idm = block.match(/<task-id>([\s\S]*?)<\/task-id>/);
+      const stm = block.match(/<status>([\s\S]*?)<\/status>/);
+      if (!idm) continue;
+      const id = idm[1].trim();
+      const status = stm ? stm[1].trim() : 'completed';
+      const i = this.bgTasks.findIndex((t) => t.id === id);
+      if (i < 0) continue;
+      if (status === 'running') this.bgTasks[i].status = 'running';
+      else this.bgTasks.splice(i, 1);
+    }
+  }
+
+  // What is running right now in this conversation: live tools/subagents and background shells.
+  processes() {
+    const out = [];
+    for (const it of this.items) {
+      if (it && it.type === 'tool' && it.result == null && it.startedAt && !String(it.name || '').startsWith('↳ ')) {
+        const m = it.meta || {};
+        out.push({
+          id: it.id,
+          kind: 'tool',
+          name: String(it.name || 'tool'),
+          summary: m.label || it.summary || '',
+          startedAt: it.startedAt,
+        });
+      }
+    }
+    for (const t of this.bgTasks) {
+      if (!t || t.status !== 'running') continue;
+      out.push({
+        id: 'bg-' + t.id,
+        kind: 'background',
+        name: 'Bash',
+        summary: t.summary || '',
+        startedAt: t.startedAt,
+        outputPath: t.outputPath || '',
+        taskId: t.id,
+      });
+    }
+    return out;
+  }
+
   serialize() {
     return {
       items: this.items,
@@ -845,6 +1009,13 @@ class ClaudeSession extends EventEmitter {
       mode: this.mode,
       stepsPerTurn: this.stepsPerTurn,
       draft: this.draft,
+      queue: this.queue.map((q) => ({
+        id: q.id,
+        text: q.text,
+        attachments: (q.attachments || []).map((a) => ({ name: a.name || '', isImage: !!a.isImage })),
+        queuedAt: q.queuedAt,
+      })),
+      processes: this.processes(),
     };
   }
 

@@ -105,6 +105,54 @@ function handleUser(content) {
     return;
   }
 
+  if (text.includes('SLOW')) {
+    setTimeout(() => {
+      if (text.includes('ERROR_RESULT')) {
+        out({ type: 'result', subtype: 'success', is_error: true, result: 'boom happened', modelUsage: msgUsage() });
+      } else {
+        finish(msgUsage(), text.slice(0, 30));
+      }
+    }, 150);
+    return;
+  }
+
+  if (text.includes('BG_START')) {
+    const tid = 'toolu_bg_' + Math.random().toString(36).slice(2, 6);
+    out({
+      type: 'assistant',
+      message: {
+        id: mid + '_bg',
+        content: [
+          {
+            type: 'tool_use',
+            id: tid,
+            name: 'Bash',
+            input: { command: 'sleep 100', description: 'background job', run_in_background: true },
+          },
+        ],
+      },
+    });
+    out({
+      type: 'user',
+      message: {
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: tid,
+            content:
+              'Command running in background with ID: bg123. Output is being written to: C:\\tmp\\bg123.output. You will be notified when it completes. If it is still running after 30m in the background, it will be terminated.',
+          },
+        ],
+      },
+    });
+    out({
+      type: 'assistant',
+      message: { id: mid + '_bg2', content: [{ type: 'text', text: 'Started in background.' }] },
+    });
+    finish(msgUsage());
+    return;
+  }
+
   if (text.includes('MULTI_STEP')) {
     // Emit several distinct assistant steps for checkpoint testing.
     for (let i = 1; i <= 5; i++) {

@@ -45,12 +45,15 @@ Backroom reuses it instead of reinventing it.
   toolbar.
 - **FAQ** (⌘?) explains
   the Effort levels with the active provider's model names.
-- **Claude-style input:** Return sends, Shift+Return adds a line (Return while typing with an
+- **Claude-style input:** Return sends (while a reply is running, it queues the message instead:
+  queued messages sit above the input and send one after another, with Resume / Clear after a
+  Stop or error), Shift+Return adds a line (Return while typing with an
   input method only confirms the text), `/` shows commands
   (skills, `/compact`, `/clear`…), Esc stops, ⌘N starts a new session.
 - **Info panel** (right): folder, provider, model, DeepSeek balance, session tokens, cache hit,
   cost estimate, active time, context used with a **Compact** button and an **Auto-compact at** setting (Auto picks 250K–400K
-  from how many steps your turns take), and files changed.
+  from how many steps your turns take), running tools / background commands with elapsed time,
+  and files changed.
 - Replies are rendered with [MarkdownUI](https://github.com/gonzalezreal/swift-markdown-ui) (remote images are never fetched); consecutive tool calls fold into one line ("Ran 3 commands") that expands on click.
 - Streaming chat with tool calls, and an **approval bar** for every action Claude Code would
   ask about (Allow / Deny / Allow all edits this task).
@@ -73,8 +76,8 @@ Terminal alternative: `./scripts/dsc <project-folder>` runs the same setup in th
 The same app lives in `windows/` (Electron) and shares the same `~/.claude-ds` state files on Windows (`%USERPROFILE%\.claude-ds`).
 1. Install Claude Code for Windows (for example `irm https://claude.ai/install.ps1 | iex`) and reopen the terminal.
 2. In PowerShell, from the repo: `powershell -ExecutionPolicy Bypass -File scripts\setup-ds-config.ps1`.
-3. Get the app: download the **Windows build** GitHub Actions artifact (an installer `Backroom Setup …exe` and a portable `Backroom …exe`),
-   or run from source with Node 22+: `cd windows && npm ci && npm start`. Build installers with `npm run dist`.
+3. Get the app: download the Windows installer (`Backroom Setup …exe`) or portable exe from
+   the GitHub **Releases** page, or run from source with Node 22+: `cd windows && npm ci && npm start`. Build installers with `npm run dist`.
 4. Add the DeepSeek key in Settings → Providers; it is stored encrypted (Windows DPAPI) in `%USERPROFILE%\.claude-ds\backroom-keys.json`.
 
 Windows differences: the key reaches Claude Code through `ANTHROPIC_API_KEY` instead of a Keychain helper, the review

@@ -348,3 +348,112 @@ test('UTF-8 characters split across stdout chunks are not garbled', () => {
   const item = s.items.find((i) => i.type === 'assistant');
   assert.equal(item.text, '中文测试 😀 done');
 });
+
+test('queue: messages sent while busy run in order after the turn', async (t) => {
+  const ctx = setup(t);
+  const s = makeSession(ctx);
+  s.mode = 'default';
+  s.send('first SLOW', [], 'quick', testProvider());
+  assert.equal(s.busy, true);
+  s.enqueue('second', []);
+  s.enqueue('third', [{ name: 'notes.txt', isImage: false, path: path.join(ctx.projectDir, 'notes.txt') }]);
+  assert.equal(s.queue.length, 2);
+  assert.ok(!s.items.some((i) => i.type === 'user' && i.text === 'second'), 'queued message waits');
+  const serialized = s.serialize();
+  assert.equal(serialized.queue.length, 2);
+  assert.deepEqual(serialized.queue[1].attachments, [{ name: 'notes.txt', isImage: false }]);
+  await waitFor(() => !s.busy && s.queue.length === 0, 8000, 'all queued turns done');
+  const users = s.items.filter((i) => i.type === 'user').map((i) => i.text);
+  assert.deepEqual(users, ['first SLOW', 'second', 'third']);
+  assert.equal(s.items.filter((i) => i.type === 'assistant' && i.text === 'Done.').length, 3);
+  s.stop();
+});
+
+test('queue: remove, clear and serialize keep attachment payloads out of state', async (t) => {
+  const ctx = setup(t);
+  const s = makeSession(ctx);
+  s.mode = 'default';
+  s.send('first SLOW', [], 'quick', testProvider());
+  s.enqueue('second', [{ name: 'pic.png', isImage: true, mediaType: 'image/png', data: 'aGVsbG8=' }]);
+  s.enqueue('third', []);
+  assert.equal(s.serialize().queue[0].attachments[0].data, undefined);
+  const id = s.queue[0].id;
+  s.removeQueued(id);
+  assert.equal(s.queue.length, 1);
+  assert.equal(s.queue[0].text, 'third');
+  s.clearQueue();
+  assert.equal(s.queue.length, 0);
+  await waitFor(() => !s.busy, 8000, 'first turn end');
+  assert.deepEqual(s.items.filter((i) => i.type === 'user').map((i) => i.text), ['first SLOW']);
+  s.stop();
+});
+
+test('queue: pauses after an error or Stop and resumes on request', async (t) => {
+  const ctx = setup(t);
+  const s = makeSession(ctx);
+  s.mode = 'default';
+  s.send('SLOW ERROR_RESULT', [], 'quick', testProvider());
+  s.enqueue('after failure', []);
+  await waitFor(() => !s.busy && s.items.some((i) => i.type === 'note' && i.text === 'Error: boom happened'), 8000, 'error');
+  assert.equal(s.queue.length, 1, 'queue paused after error');
+  assert.ok(!s.items.some((i) => i.type === 'user' && i.text === 'after failure'));
+  assert.equal(s.resumeQueue(), true);
+  await waitFor(() => !s.busy && s.queue.length === 0, 8000, 'resumed turn');
+  assert.ok(s.items.some((i) => i.type === 'user' && i.text === 'after failure'));
+
+  s.send('SLOW stop', [], 'quick', testProvider());
+  s.enqueue('after stop', []);
+  await waitFor(() => s.busy, 2000, 'busy');
+  s.interrupt();
+  await waitFor(() => !s.busy, 8000, 'stopped turn end');
+  assert.equal(s.queue.length, 1, 'queue paused after Stop');
+  assert.equal(s.resumeQueue(), true);
+  await waitFor(() => !s.busy && s.queue.length === 0, 8000, 'resumed after stop');
+  assert.ok(s.items.some((i) => i.type === 'user' && i.text === 'after stop'));
+
+  // A check-in pause holds the queue too; Resume clears the pause and sends the next one.
+  s.checkpoint = 3;
+  s.enqueue('after checkpoint', []);
+  assert.equal(s.resumeQueue(), true);
+  await waitFor(() => !s.busy && s.queue.length === 0, 8000, 'resumed after checkpoint');
+  assert.equal(s.checkpoint, null);
+  assert.ok(s.items.some((i) => i.type === 'user' && i.text === 'after checkpoint'));
+  s.stop();
+});
+
+test('processes: live tools and background shells appear and clear', async (t) => {
+  const ctx = setup(t);
+  const s = makeSession(ctx);
+  s.mode = 'default';
+  s.send('USE_TOOL', [], 'quick', testProvider());
+  await waitFor(() => s.pending.length === 1, 8000, 'pending');
+  let procs = s.serialize().processes;
+  assert.equal(procs.length, 1);
+  assert.equal(procs[0].kind, 'tool');
+  assert.equal(procs[0].name, 'Bash');
+  assert.ok(procs[0].startedAt > 0);
+  s.answer(s.pending[0], true);
+  await waitFor(() => !s.busy, 8000, 'end');
+  assert.equal(s.serialize().processes.length, 0);
+
+  s.send('BG_START', [], 'quick', testProvider());
+  await waitFor(() => !s.busy && s.bgTasks.length === 1, 8000, 'background started');
+  procs = s.serialize().processes;
+  assert.equal(procs.length, 1);
+  assert.equal(procs[0].kind, 'background');
+  assert.equal(procs[0].taskId, 'bg123');
+  assert.equal(procs[0].summary, 'background job');
+  assert.ok(procs[0].outputPath.endsWith('bg123.output'));
+  s.consume(
+    JSON.stringify({
+      type: 'user',
+      message: {
+        role: 'user',
+        content:
+          '<task-notification>\n<task-id>bg123</task-id>\n<status>completed</status>\n<summary>Background command done</summary>\n</task-notification>',
+      },
+    }) + '\n'
+  );
+  assert.equal(s.serialize().processes.length, 0);
+  s.stop();
+});

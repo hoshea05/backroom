@@ -250,6 +250,11 @@ class AppStore extends EventEmitter {
       s = new ClaudeSession({ ...common, resume: info, background: true });
     } else return null;
 
+    s.sendConfig = () => {
+      const provider = this.activeProvider;
+      if (providers.needsKey(provider) && !this.keyStore.hasKey(provider.keychainService)) return null;
+      return { effort: this.effort, provider };
+    };
     s.onSessionID = (sid) => {
       if (this.destroyed) return;
       const skey = selKey({ kind: 'session', projectId: project.id, id: sid });
@@ -700,7 +705,26 @@ class AppStore extends EventEmitter {
       s.emitChange();
       return;
     }
+    if (s.busy) {
+      s.enqueue(text, attachments || []);
+      return;
+    }
     s.send(text, attachments || [], this.effort, provider);
+  }
+
+  removeQueuedActive(id) {
+    const s = this.selection ? this.sessionFor(this.selection) : null;
+    if (s) s.removeQueued(id);
+  }
+
+  resumeQueueActive() {
+    const s = this.selection ? this.sessionFor(this.selection) : null;
+    if (s && !s.busy) s.resumeQueue();
+  }
+
+  clearQueueActive() {
+    const s = this.selection ? this.sessionFor(this.selection) : null;
+    if (s) s.clearQueue();
   }
 
   compactActive() {

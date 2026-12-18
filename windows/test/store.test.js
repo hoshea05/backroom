@@ -284,3 +284,32 @@ test('store: titles are summarized and rename updates the list', async (t) => {
   store.rename(info, ctx.idA, ' ');
   assert.equal(store.sessionIndex.names()[info.id], undefined);
 });
+
+test('store: messages sent while busy are queued, removable and resumable', async (t) => {
+  const ctx = setup(t);
+  const { store } = ctx;
+  store.sendActive('first SLOW', []);
+  const s = store.sessionFor(store.selection);
+  await waitFor(() => s.busy, 4000, 'busy');
+  store.sendActive('second', []);
+  store.sendActive('third', []);
+  assert.equal(s.queue.length, 2);
+  assert.equal(store.activeSessionState().state.queue.length, 2);
+  store.removeQueuedActive(s.queue[0].id);
+  assert.equal(s.queue.length, 1);
+  await waitFor(() => !s.busy && s.queue.length === 0, 8000, 'queued turn done');
+  assert.deepEqual(
+    s.items.filter((i) => i.type === 'user').map((i) => i.text),
+    ['first SLOW', 'third']
+  );
+  store.sendActive('SLOW ERROR_RESULT', []);
+  await waitFor(() => s.busy, 4000, 'busy again');
+  store.sendActive('later', []);
+  store.clearQueueActive();
+  assert.equal(s.queue.length, 0);
+  store.sendActive('later', []);
+  await waitFor(() => !s.busy && s.queue.length === 1, 8000, 'error pauses queue');
+  store.resumeQueueActive();
+  await waitFor(() => !s.busy && s.queue.length === 0, 8000, 'queue resumed');
+  assert.ok(s.items.some((i) => i.type === 'user' && i.text === 'later'));
+});
