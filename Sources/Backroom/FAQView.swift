@@ -14,7 +14,6 @@ struct FAQView: View {
 
     static func faq(_ p: Provider) -> String {
         let main = p.mainModel.replacingOccurrences(of: "[1m]", with: "")
-        let pro = p.proModel.isEmpty ? main : p.proModel
         let fast = p.fastModel.isEmpty ? main : p.fastModel
         return """
         # Backroom FAQ
@@ -25,13 +24,11 @@ struct FAQView: View {
         | Effort | What happens | Use it for |
         |---|---|---|
         | Quick | `\(main)` just does it, one-line progress notes | questions, explanations, one-line fixes, running a script |
-        | Standard (default) | a **direction card** if the task is unclear; `\(main)` writes a short plan and builds; if the change is over ~20 lines, 1 × `\(fast)` reviews the diff | everyday changes, small features, UI tweaks |
-        | Thorough | always a **direction card** first; `\(main)` plans, 2 × `\(fast)` critique, **you approve the plan**, `\(main)` builds and tests, 2 × `\(fast)` review in parallel, **1 × `\(pro)`** decides what to fix (the only pro call), 1 fix round | new features, hard bugs, anything touching data or a release |
+        | Standard (default) | a **direction card** if the task is unclear; `\(main)` writes a 2-line plan, builds and runs tests, then re-reads its own diff once (no reviewer subagent) | everyday changes, small fixes, UI tweaks |
+        | Thorough | a **direction card** if the task is unclear; `\(main)` writes a short plan and builds; if the change is over ~20 lines, 1 × `\(fast)` reviews the diff | everyday changes, small features, multi-file edits |
 
-        Thinking depth: low on Quick, medium on Standard, high on Thorough. Only Thorough uses the
-        pro model, once (the final verdict). Thorough stops for your approval of the plan, so it
-        cannot run far in the wrong direction. Writing "quick" in a message skips the review steps
-        for that message. Change the models in **Settings → Providers**.
+        Thinking depth: low on Quick and Standard, medium on Thorough. Writing "quick" in a
+        message skips the review steps for that message. Change the models in **Settings → Providers**.
 
         ## Permission modes
         Click the mode chip next to **Send**. It can change at any

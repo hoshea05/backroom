@@ -71,8 +71,8 @@ enum Effort: String, CaseIterable, Identifiable {
     var help: String {
         switch self {
         case .quick: return "Just do it, with a one-line progress note after each step. Low thinking. Questions, one-line fixes, running a script."
-        case .standard: return "Asks a direction card when the task is unclear; short plan, build; one fast reviewer when the diff is over ~20 lines. Progress notes as it goes. Everyday changes."
-        case .thorough: return "Always asks a direction card first; plan + 2 fast critics, you approve it; build and test; 2 fast reviewers; one pro verdict; 1 fix round. Features, hard bugs, data, releases."
+        case .standard: return "Asks a direction card when the task is unclear; 2-line plan, build, run tests; re-reads its own diff once instead of calling a reviewer. Low thinking. Everyday changes, small fixes."
+        case .thorough: return "Asks a direction card when the task is unclear; short plan, build; one fast reviewer when the diff is over ~20 lines. Progress notes as it goes. Medium thinking. Everyday changes, small features."
         }
     }
 
@@ -83,13 +83,13 @@ enum Effort: String, CaseIterable, Identifiable {
     var thinking: String {
         switch self {
         case .quick: return "low"
-        case .standard: return "medium"
-        case .thorough: return "high"
+        case .standard: return "low"
+        case .thorough: return "medium"
         }
     }
 
-    /// Appended to Claude Code's system prompt. "opus" = the provider's pro model.
-    /// Subagents default to the fast model; only steps that explicitly say pro use it.
+    /// Appended to Claude Code's system prompt. Subagents default to the fast model;
+    /// no level uses the pro model by default.
     var protocolText: String? {
         // Every level reports as it goes, so the owner can redirect early.
         let reporting = """
@@ -107,7 +107,7 @@ enum Effort: String, CaseIterable, Identifiable {
         - Finish with a short table: each review finding, verdict (fixed / rejected with reason).
         Run every step of this mode for ANY task that writes or edits files, however small it looks.
         Skip the steps only for pure questions, or when the owner's message says "quick".
-        Use the Agent/Task tool for subagents. Subagents default to the fast model; pass model "opus" (pro) ONLY where a step explicitly says pro.
+        Use the Agent/Task tool for subagents. Subagents default to the fast model.
         """
         switch self {
         case .quick:
@@ -119,24 +119,22 @@ enum Effort: String, CaseIterable, Identifiable {
             0. Direction: restate the task in 1-2 lines. If the request is unclear, or there is more than one reasonable approach,
                ask with the AskUserQuestion tool (2-4 concrete options, recommended first, each with its trade-off) and wait.
                Otherwise start right away.
-            1. Write a short plan yourself (3-6 lines), then implement. Run tests.
-            2. Check the size of your change (git diff --stat, or count the lines you wrote).
-               Over ~20 changed lines: one reviewer subagent (default fast model — do NOT pass opus) reviews the diff against the request and project rules.
-               20 lines or fewer: skip the subagent; re-read your own diff once against the request.
-            3. Fix real issues once.
+            1. Write a short plan (2 lines at most), then implement. Run tests.
+            2. Re-read your own diff once against the request and project rules; fix real issues once.
+               Do not start reviewer subagents on this level.
             """
         case .thorough:
             return common + """
 
             Mode THOROUGH:
-            0. Direction: restate the task in 1-2 lines, then ALWAYS ask with the AskUserQuestion tool: 2-4 concrete approaches
-               (recommended first, each with its trade-off). Wait for the answer before planning.
-            1. Plan: write the plan yourself from the requirements and docs; 2 subagents (default fast model) critique it in parallel; revise it.
-            2. Show the final plan to the owner (use ExitPlanMode if available, else ask) and WAIT for approval before changing any file. If the owner redirects, re-plan.
-            3. Implement. Run tests.
-            4. Code review: 2 subagents in parallel (default fast model), focused on (a) correctness and edge cases, (b) project rules, docs, security and data safety.
-            5. Verdict: one subagent with model "opus" (pro) weighs the findings and decides what must be fixed. This is the only pro call.
-            6. Fix and re-test. At most 1 fix round.
+            0. Direction: restate the task in 1-2 lines. If the request is unclear, or there is more than one reasonable approach,
+               ask with the AskUserQuestion tool (2-4 concrete options, recommended first, each with its trade-off) and wait.
+               Otherwise start right away.
+            1. Write a short plan yourself (3-6 lines), then implement. Run tests.
+            2. Check the size of your change (git diff --stat, or count the lines you wrote).
+               Over ~20 changed lines: one reviewer subagent (default fast model — do NOT pass opus) reviews the diff against the request and project rules.
+               20 lines or fewer: skip the subagent; re-read your own diff once against the request.
+            3. Fix real issues once.
             """
         }
     }

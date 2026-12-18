@@ -1,8 +1,9 @@
 # Backroom
 
 A small native macOS app that runs **Claude Code on cheaper models** (DeepSeek by default)
-and adds one **Effort** switch: on Thorough, every change is planned, reviewed by several
-parallel reviewers and judged before it counts as done. No Anthropic account is used.
+and adds one **Effort** switch: on Thorough, changes get a short plan, tests, and a fast
+reviewer when the diff is over a few lines; on Standard the main model does the same work
+without a reviewer, for speed. No Anthropic account is used.
 
 Why: frontier tokens are expensive. A cheaper model that plans, gets reviewed and fixes its
 own mistakes often matches a single pass of a stronger model, at a fraction of the cost.
@@ -22,8 +23,8 @@ Backroom reuses it instead of reinventing it.
   | Effort | What happens | Use it for |
   |---|---|---|
   | Quick | Just do it (low thinking), one-line progress notes. | questions, one-line fixes, running a script |
-  | Standard (default) | Direction card if unclear → short plan → build → 1 fast reviewer on the diff (only if files changed), medium thinking. | everyday changes |
-  | Thorough | Direction card → plan + 2 fast critics → **you approve the plan** → build and test → 2 fast reviewers → 1 pro verdict (the only pro call) → ≤1 fix round, high thinking. | features, hard bugs, data, releases |
+  | Standard (default) | Direction card if unclear → 2-line plan → build and test → re-reads its own diff once (no reviewer subagent), low thinking. | everyday changes, small fixes |
+  | Thorough | Direction card if unclear → short plan → build → 1 fast reviewer on the diff (only if files changed), medium thinking. | everyday changes, small features |
 
 - **Permission modes** (chip next to Send, menu like Claude Code's, changeable
   mid-task): **Auto** (the app asks the provider's fast model whether each command is low-risk;

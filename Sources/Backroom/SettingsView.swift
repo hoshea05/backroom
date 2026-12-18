@@ -137,7 +137,7 @@ struct ProviderEditor: View {
             }
             Section("Models") {
                 TextField("Main", text: $provider.mainModel)
-                TextField("Pro (plans, verdicts)", text: $provider.proModel)
+                TextField("Pro (optional)", text: $provider.proModel)
                 TextField("Fast (subagents)", text: $provider.fastModel)
             }
             Section("API key") {

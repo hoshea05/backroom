@@ -10,6 +10,11 @@ never rewritten.
   (⌘0), or Settings → **Text size** (80%–150%). Chat, input, sidebar and info panel scale
   together.
 ### Changed
+- Effort levels re-tuned for speed: **Standard** is now the fast middle level (2-line plan, build
+  and test, one self-review of the diff, low thinking, no reviewer subagent); **Thorough** takes
+  the old Standard protocol (direction card when unclear, short plan, one fast reviewer when the
+  diff is over ~20 lines, medium thinking). The old heavy Thorough flow (2 plan critics, plan
+  approval, 2 reviewers, pro verdict) is removed.
 - Sidebar redrawn by hand to match the HTML draft (`design/ui/type-scale.html`): plain project
   rows with a small chevron, a soft grey selection pill instead of system blue, a bordered
   **New Session** button, and the dark sidebar colour from the draft. Fixes rows drawn over

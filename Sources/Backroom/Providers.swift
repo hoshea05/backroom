@@ -8,7 +8,7 @@ struct Provider: Identifiable, Codable, Hashable {
     /// Keychain service holding the API key. Empty = no key needed (e.g. local Ollama).
     var keychainService: String
     var mainModel: String        // default model (and "sonnet" slot)
-    var proModel: String         // "opus" slot: planning and verdicts on Thorough
+    var proModel: String         // "opus" slot (optional; no default level calls it)
     var fastModel: String        // "haiku" slot and subagents
     /// CNY (or any currency) per 1M tokens.
     var mainPrice = Price()
