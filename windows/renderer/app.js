@@ -2623,6 +2623,7 @@ function renderSettingsModal() {
       <div class="form-section-title" style="margin-top:12px">Remote access (Tailscale)</div>
       <label class="check-row"><input type="checkbox" id="set-allow-remote" ${remoteHostEnabled() ? 'checked' : ''} /><span>Let other machines on Tailscale control this Backroom</span></label>
       <div class="caption" id="remote-access-status">${esc(remoteHostStatusText())}</div>
+      <div class="caption">Daily spend history is shared with the other Backrooms on Tailscale — it is sent to a terminal you control, and offered to other machines while this toggle is on — so the balance ETA is one combined estimate.</div>
       <div class="form-section-title" style="margin-top:12px">Claude Code</div>
       <div><button type="button" class="plain-btn bordered" id="settings-import" title="Links ~/.claude instructions, subagents, skills and memory. ~/.claude is not changed.">Import from Claude Code</button></div>
       ${ui.importReport ? `<pre class="import-report">${esc(ui.importReport)}</pre>` : ''}

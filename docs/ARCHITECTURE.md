@@ -51,7 +51,7 @@ windows/
     claudeimport.js  ClaudeImport (config links/junctions, conversation assignment, copyForResume)
     tools.js         ToolMeta, StepBuilder rows/headline/live line, DisplayBlock grouping
     session.js       ClaudeSession: spawns `claude` via cross-spawn, stream-json parsing, approvals
-    usage.js         UsageLog and the balance ETA
+    usage.js         UsageLog and the balance ETA; merges local + peer daily spend into one shared pace
     store.js         AppStore: projects, conversations, sessions, providers, balances
     tailscale.js     lists machines on the tailnet (`tailscale status --json`) and this PC's address
     host.js          embedded host: HTTP + SSE (/ping, /events, /rpc), bound to the Tailscale IP only

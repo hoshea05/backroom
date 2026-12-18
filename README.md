@@ -85,6 +85,8 @@ on the same Tailscale network. Turn on Settings → **Remote access (Tailscale)*
 control (it listens only on its Tailscale address), then pick it from the terminal selector in
 the toolbar (the slot the provider dropdown used to take). The window then shows that machine's
 projects, conversations, chat and info panel; this PC's tasks keep running in the background.
+Works between the Windows and Mac apps; connected machines also share their daily spend maps
+so the balance ETA in the info panel is one estimate covering both.
 
 Windows differences: the key reaches Claude Code through `ANTHROPIC_API_KEY` instead of a Keychain helper, the review
 protocol reaches it through `--append-system-prompt-file`, Settings and FAQ open as dialogs, and there is no taskbar badge.

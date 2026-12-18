@@ -137,6 +137,14 @@ function buildHandlers() {
     setPref: ({ key, value }) => store.setPref(key, value),
     setDraft: ({ key, text }) => store.setDraft(key, text),
     refreshBalance: () => store.refreshBalance(),
+    // A controlling client sends its raw daily spend so this host's shared pace includes it.
+    shareUsage: (payload) => {
+      const id = payload && typeof payload.id === 'string' ? payload.id : '';
+      if (!id || !store.usageLog) return null;
+      if (!payload.days || typeof payload.days !== 'object' || Array.isArray(payload.days)) return null;
+      if (store.usageLog.mergePeer(id, payload.days)) store.emitState();
+      return null;
+    },
     openPath: (p) => shell.openPath(String(p || '')),
     showInFolder: (p) => shell.showItemInFolder(String(p || '')),
     openExternal: (url) => {
@@ -438,7 +446,7 @@ if (!gotLock) {
           dispatch,
           bindAddress: ip,
           port: tailscale.DEFAULT_PORT,
-          info: { name: hostName, os: process.platform, version, running: () => countRunning(store) },
+          info: { name: hostName, os: process.platform, version, running: () => countRunning(store), usage: () => store.usageLog.days() },
         });
         const bound = await hostServer.start();
         hostServerRef = hostServer;

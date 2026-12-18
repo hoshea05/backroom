@@ -99,7 +99,7 @@ test('host + remote client: ping, snapshot, live events, rpc and uploads', async
     dispatch: hostDispatch(handlers),
     bindAddress: '127.0.0.1',
     port: 0,
-    info: { name: 'host-pc', os: 'win32', version: '0.2.3', running: () => 2 },
+    info: { name: 'host-pc', os: 'win32', version: '0.2.3', running: () => 2, usage: () => ({ '2026-12-18': 1.5 }) },
     uploadDir: uploads,
     heartbeatMs: 50,
   });
@@ -108,7 +108,7 @@ test('host + remote client: ping, snapshot, live events, rpc and uploads', async
   const base = `http://127.0.0.1:${bound.port}`;
 
   const ping = await (await fetch(base + '/ping')).json();
-  assert.deepEqual(ping, { app: 'backroom', version: '0.2.3', name: 'host-pc', os: 'win32', running: 2 });
+  assert.deepEqual(ping, { app: 'backroom', version: '0.2.3', name: 'host-pc', os: 'win32', running: 2, usage: { '2026-12-18': 1.5 } });
 
   const client = new RemoteClient({ id: '127.0.0.1', ip: '127.0.0.1', port: bound.port, name: 'host-pc', retryMs: 100 });
   const states = [];
@@ -334,3 +334,82 @@ test('terminals: unreachable host and missing host errors are reported', async (
   await assert.rejects(() => manager.switch({ id: '100.64.0.50' }), /open Backroom there/i);
   await assert.rejects(() => manager.switch({ id: 'nope' }), /not on Tailscale/i);
 });
+
+test('usage: daily spend is shared across terminals (ping, state and push)', async () => {
+  const { UsageLog } = require('../src/usage');
+  const now = new Date();
+  const todayKey = localDayKey(now);
+  const remoteUsage = new UsageLog(tmpDir());
+  remoteUsage.add(3, now);
+  const pushed = [];
+  const remoteStore = fakeStore({ machine: 'remote' });
+  remoteStore.usageLog = remoteUsage;
+  remoteStore.serializeState = () => ({ ...remoteStore.state, usage: remoteUsage.days(), pace: remoteUsage.combinedPace() });
+  const host = createHost({
+    store: remoteStore,
+    dispatch: async (name, payload) => {
+      if (name === 'shareUsage') {
+        pushed.push(payload);
+        if (remoteUsage.mergePeer(payload.id, payload.days)) remoteStore.emitState();
+        return null;
+      }
+      if (!REMOTE_ALLOWED.has(name)) throw new Error('Action not allowed: ' + name);
+      return null;
+    },
+    bindAddress: '127.0.0.1',
+    port: 0,
+    info: { name: 'mac', os: 'darwin', version: '0.2.3', running: () => 0, usage: () => remoteUsage.days() },
+    uploadDir: tmpDir(),
+  });
+  const bound = await host.start();
+
+  const localUsage = new UsageLog(tmpDir());
+  localUsage.add(1, now);
+  const localStore = fakeStore({ machine: 'local' });
+  localStore.usageLog = localUsage;
+  const fakeTs = {
+    getStatus: async () => ({
+      self: { ip: '100.64.0.1', name: 'r7' },
+      peers: [{ id: '127.0.0.1', ip: '127.0.0.1', name: 'mac', os: 'macOS', online: true }],
+      error: null,
+    }),
+  };
+  const manager = new TerminalManager({
+    store: localStore,
+    handlers: {},
+    info: { name: 'r7', os: 'win32' },
+    port: bound.port,
+    tailscale: fakeTs,
+    pollMs: 0,
+    connectTimeoutMs: 2000,
+  });
+  const states = [];
+  manager.on('state', (s) => states.push(s));
+  localStore.on('state', (s) => manager.onLocalState(s));
+  try {
+    // The ping poll learns the peer's raw daily spend; the shared pace sums both machines.
+    await manager.listTerminals();
+    assert.deepEqual(localUsage.combinedDays(), { [todayKey]: 4 });
+    // Viewing the remote terminal merges its usable state and advertises the combined pace.
+    await manager.switch({ id: '127.0.0.1', force: true });
+    const shown = states[states.length - 1];
+    const expectedPace = localUsage.combinedPace();
+    assert.equal(shown.pace.days, expectedPace.days);
+    assert.ok(Math.abs(shown.pace.perDay - expectedPace.perDay) < 1e-3);
+    // This PC pushes its own raw daily spend, so the remote host's pace includes it too.
+    assert.equal(pushed.length, 1);
+    assert.equal(pushed[0].id, '100.64.0.1');
+    assert.deepEqual(pushed[0].days, { [todayKey]: 1 });
+    assert.deepEqual(remoteUsage.combinedDays(), { [todayKey]: 4 });
+  } finally {
+    manager.stop();
+    await host.close();
+  }
+});
+
+function localDayKey(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
