@@ -5,6 +5,12 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Fixed
+- Reopening or restarting the app no longer shows a blank conversation until you scroll up:
+  history appears at the newest message as soon as loading finishes.
+### Removed
+- Check-in pause (Settings → **Pause to check in after**) is removed: long turns no longer
+  stop after a number of steps, and the "Paused after N steps" card is gone.
 
 ## [0.2.3] - 2026-12-18
 ### Changed

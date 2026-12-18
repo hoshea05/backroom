@@ -123,6 +123,9 @@ struct ChatView: View {
                 }
                 .coordinateSpace(name: "chat")
                 .defaultScrollAnchor(.bottom)
+                // Recreate the scroll view once history has loaded: a LazyVStack that fills in
+                // after the scroll view appeared could stay blank until scrolled.
+                .id(session.loading)
                 .background(GeometryReader { geo in
                     Color.clear
                         .onAppear { metrics.viewport = geo.size.height }
@@ -168,7 +171,6 @@ struct ChatView: View {
                         proxy.scrollTo("bottom", anchor: .bottom)
                     }
                 }
-                .onChange(of: session.loading) { DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) } }
                 .onAppear { DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) } }
                 // Moving the window to another display changes the scroll view's geometry/backing;
                 // macOS then nudges the offset up a little, so pin it back to the newest message.
@@ -177,9 +179,6 @@ struct ChatView: View {
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in pinBottom(proxy) }
             }
             Divider()
-            if let steps = session.checkpoint, !session.busy {
-                CheckpointCard(session: session, steps: steps)
-            }
             if session.contextUsed > ContextGuard.threshold, !session.busy, session.pending.isEmpty {
                 ContextGuard(session: session, project: project)
             }
@@ -691,6 +690,7 @@ struct ImportedView: View {
                 .padding(16)
             }
             .defaultScrollAnchor(.bottom)
+            .id(session.loading)
             Divider()
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {

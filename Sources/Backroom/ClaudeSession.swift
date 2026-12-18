@@ -22,13 +22,6 @@ final class ClaudeSession: ObservableObject {
     @Published var outputs: [String] = []          // files written or edited, newest last
     @Published var activeSeconds: Double = 0
     @Published var compacting = false
-    /// Set when Backroom paused a long turn to let the owner check the direction (steps so far).
-    @Published var checkpoint: Int?
-    static let checkpointKey = "checkpointSteps"
-    /// Pause a turn after this many model steps (0 = never). Default 25.
-    static var checkpointSteps: Int {
-        UserDefaults.standard.object(forKey: checkpointKey) == nil ? 25 : UserDefaults.standard.integer(forKey: checkpointKey)
-    }
     @Published var mode: PermissionMode = .auto
     /// Called when Claude Code changes the mode itself (e.g. leaving plan mode).
     var onModeChange: ((PermissionMode) -> Void)?
@@ -227,7 +220,6 @@ final class ClaudeSession: ObservableObject {
     // MARK: Send
 
     func send(_ text: String, images: [Attachment] = [], effort: Effort, provider: Provider) {
-        checkpoint = nil
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !images.isEmpty else { return }
         ensure(effort: effort, provider: provider)
@@ -379,13 +371,7 @@ final class ClaudeSession: ObservableObject {
             let mid = (msg["id"] as? String) ?? UUID().uuidString
             // Subagent (reviewer) output: hide its prose, keep its tool rows marked with ↳.
             let isSub = o["parent_tool_use_id"] is String
-            if !isSub, stepIDs.insert(mid).inserted, !compactTurn, checkpoint == nil {
-                let limit = Self.checkpointSteps
-                if limit > 0, stepIDs.count >= limit {
-                    checkpoint = stepIDs.count
-                    interrupt()
-                }
-            }
+            if !isSub { _ = stepIDs.insert(mid) }
             if !isSub, let u = msg["usage"] as? [String: Any] {
                 let used = ((u["input_tokens"] as? Int) ?? 0) + ((u["cache_read_input_tokens"] as? Int) ?? 0)
                     + ((u["cache_creation_input_tokens"] as? Int) ?? 0)
@@ -491,9 +477,7 @@ final class ClaudeSession: ObservableObject {
                 if w > 0 { contextWindow = w }
             }
             Self.markDock("✓")
-            if checkpoint != nil {
-                // Interrupted on purpose; the checkpoint card explains it.
-            } else if (o["is_error"] as? Bool) == true {
+            if (o["is_error"] as? Bool) == true {
                 items.append(.note(text: "Error: " + ((o["result"] as? String) ?? "unknown")))
             } else if !wasCompacting, pending.isEmpty, let limit = autoCompactLimit(), contextUsed > limit,
                       contextUsed > postCompact + 50_000, let effort = startedEffort, let provider = startedProvider {

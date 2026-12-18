@@ -15,7 +15,6 @@ struct SettingsView: View {
 struct GeneralSettings: View {
     @EnvironmentObject var store: AppStore
     @AppStorage("allowBypass") private var allowBypass = false
-    @AppStorage(ClaudeSession.checkpointKey) private var checkpointSteps = 25
     @AppStorage(TextZoom.key) private var textZoom = 1.0
     @State private var importReport = ""
 
@@ -29,12 +28,6 @@ struct GeneralSettings: View {
                 ForEach(TextZoom.steps, id: \.self) { Text("\(Int(($0 * 100).rounded()))%").tag($0) }
             }
             .help("Same as View → Zoom In (⌘+), Zoom Out (⌘−) and Actual Size (⌘0)")
-            Picker("Pause to check in after", selection: $checkpointSteps) {
-                Text("Off").tag(0)
-                ForEach([15, 25, 40, 60], id: \.self) { Text("\($0) steps").tag($0) }
-            }
-            Text("A long turn stops after this many model steps and asks Continue, or type a correction. Each step costs about the same thinking, so this caps runaway turns.")
-                .font(.caption).foregroundStyle(.secondary)
             Toggle("Allow bypass permissions", isOn: $allowBypass)
             Text("Adds “Bypass permissions” to the mode menu: everything runs without asking. Blocked folders and deny rules still apply.")
                 .font(.caption).foregroundStyle(.secondary)
