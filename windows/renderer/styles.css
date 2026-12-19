@@ -347,7 +347,6 @@ button {
   color: var(--accent-contrast);
   font-weight: 600;
 }
-#provider-select,
 #terminal-select {
   border: 1px solid var(--control-border);
   background: var(--control-bg);
@@ -355,9 +354,6 @@ button {
   border-radius: 7px;
   padding: 4px 7px;
   font-size: calc(12px * var(--z));
-  max-width: 150px;
-}
-#terminal-select {
   max-width: 230px;
 }
 .peak-wrap {
@@ -408,9 +404,6 @@ button {
   gap: 5px;
   white-space: normal;
 }
-.peak-popover.hidden {
-  display: none;
-}
 .peak-title {
   display: flex;
   align-items: center;
@@ -427,18 +420,6 @@ button {
   font-size: calc(12px * var(--z));
   color: var(--secondary);
   line-height: 1.45;
-}
-.rate-badge .dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  display: inline-block;
-}
-.rate-badge .dot.orange {
-  background: #ff9f0a;
-}
-.rate-badge .dot.green {
-  background: #34c759;
 }
 .tb-btn {
   display: inline-flex;
@@ -967,12 +948,6 @@ button {
 .banner-sub.red {
   color: #e5484d;
 }
-.clamp2 {
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-}
 .banner-actions {
   display: flex;
   align-items: center;
@@ -1165,7 +1140,6 @@ button {
   border-radius: var(--composer-radius);
   background: var(--composer-fill);
   border: 1px solid var(--composer-border);
-  backdrop-filter: blur(14px);
 }
 .composer-input-wrap {
   position: relative;
@@ -1471,7 +1445,6 @@ button {
   padding: 14px;
   background: var(--inspector-bg);
   border-left: 1px solid var(--border-faint);
-  backdrop-filter: blur(16px);
 }
 .insp-section {
   margin-bottom: 18px;
@@ -2042,4 +2015,73 @@ textarea:focus-visible {
 }
 #sidebar:focus-visible {
   outline: none;
+}
+
+/* ---------- Motion ----------
+   Short, and only opacity/transform/colour, so nothing here moves the layout. Switched off
+   when Windows "Show animations" is off. */
+
+.seg-btn,
+.tb-btn,
+.icon-btn,
+.plain-btn,
+.session-row,
+.project-row,
+.q-option,
+.output-link {
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+#jump-btn {
+  transition: opacity 0.16s ease, transform 0.16s ease, visibility 0.16s;
+}
+#jump-btn.away {
+  opacity: 0;
+  transform: translateY(6px);
+  visibility: hidden;
+}
+#chat-inner > .enter,
+#cards > .enter {
+  animation: rise-in 0.18s ease-out;
+}
+.opening {
+  animation: fold-in 0.16s ease-out;
+}
+.popover,
+.peak-popover,
+#slash-menu,
+#menu-root > .context-menu,
+.modal-overlay.appear > .modal {
+  animation: pop-in 0.12s ease-out;
+}
+.modal-overlay.appear {
+  animation: fade-in 0.12s ease-out;
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes fold-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *:not(.spinner) {
+    animation: none !important;
+    transition: none !important;
+  }
 }

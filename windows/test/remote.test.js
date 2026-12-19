@@ -9,7 +9,7 @@ const { EventEmitter } = require('events');
 const tailscale = require('../src/tailscale');
 const { createHost } = require('../src/host');
 const { RemoteClient } = require('../src/remote');
-const { TerminalManager, REMOTE_ALLOWED } = require('../src/terminals');
+const { TerminalManager, countRunning, REMOTE_ALLOWED } = require('../src/terminals');
 
 function tmpDir(prefix = 'backroom-remote-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -914,3 +914,15 @@ function localDayKey(date) {
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
 }
+
+test('running count: each working conversation once, idle ones not at all', () => {
+  const fresh = { busy: true };
+  const sessions = new Map([
+    ['new:p:t', fresh],
+    ['s:p:file', fresh],
+    ['s:p:idle', { busy: false, running: true, bgTasks: [] }],
+    ['s:p:background', { busy: false, running: true, bgTasks: [{ id: 'b', status: 'running' }] }],
+  ]);
+  assert.equal(countRunning({ sessions }), 2);
+  assert.equal(countRunning(null), 0);
+});

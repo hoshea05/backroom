@@ -1,7 +1,7 @@
 'use strict';
 // Electron main process: window, menu, IPC and all app state.
 
-const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, shell, safeStorage, nativeTheme, screen } = require('electron');
+const { app, BrowserWindow, Menu, clipboard, Tray, dialog, ipcMain, shell, safeStorage, nativeTheme, screen } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -12,6 +12,7 @@ const { AppStore, GENERAL_ID } = require('./src/store');
 const models = require('./src/models');
 const tailscale = require('./src/tailscale');
 const { createHost } = require('./src/host');
+const { SessionView } = require('./src/sessionview');
 const { TerminalManager, countRunning, REMOTE_ALLOWED, LOCAL_ONLY_ACTIONS } = require('./src/terminals');
 
 let win = null;
@@ -100,13 +101,22 @@ function attachmentFromPath(filePath) {
   return { name: name + (stat.isDirectory() ? '/' : ''), isImage: false, path: filePath };
 }
 
-function zoomSteps() {
-  return [0.8, 0.9, 1.0, 1.1, 1.2, 1.35, 1.5];
+// Opening these runs them (Windows runs even a .js file), so a click in Outputs or a request
+// from a controlling machine shows them in the folder instead.
+const RUNNABLE = /\.(exe|com|scr|pif|bat|cmd|ps1|psm1|vbs|vbe|js|jse|mjs|cjs|wsf|wsh|hta|msi|msp|msc|cpl|reg|lnk|url|jar|py|pyw|sh|application|appref-ms|scf|inf|chm)[\s.]*$/i;
+
+function openPath(p) {
+  const file = String(p || '');
+  if (RUNNABLE.test(file)) {
+    shell.showItemInFolder(file);
+    return '';
+  }
+  return shell.openPath(file);
 }
 
 function setZoom(kind) {
   const current = Number(prefs.get('textZoom')) || 1;
-  const steps = zoomSteps();
+  const steps = models.TEXT_ZOOM_STEPS;
   let next;
   if (kind === 'in') next = steps.find((z) => z > current + 0.001) || steps[steps.length - 1];
   else if (kind === 'out') next = [...steps].reverse().find((z) => z < current - 0.001) || steps[0];
@@ -178,7 +188,7 @@ function buildHandlers() {
       if (hostServerRef) hostServerRef.resync();
       return null;
     },
-    openPath: (p) => shell.openPath(String(p || '')),
+    openPath,
     showInFolder: (p) => shell.showItemInFolder(String(p || '')),
     openExternal: (url) => {
       if (/^https?:\/\//i.test(String(url || ''))) shell.openExternal(String(url));
@@ -226,7 +236,6 @@ function buildHandlers() {
       shell.openPath(store.paths.blockedFile);
     },
     copyText: (text) => {
-      const { clipboard } = require('electron');
       clipboard.writeText(String(text || ''));
       return true;
     },
@@ -474,6 +483,7 @@ if (!gotLock) {
     }
 
     async function doStartHost() {
+      if (hostServer) return hostStatus;
       const status = { enabled: true, running: false, address: '', port: tailscale.DEFAULT_PORT, error: '' };
       try {
         const st = await tailscale.getStatus();
@@ -539,21 +549,32 @@ if (!gotLock) {
       manager.hostStatus = { ...next };
     };
     manager.on('state', (s) => safeSend('state', s));
-    manager.on('session', (s) => safeSend('session', s));
+    const view = new SessionView({ send: (s) => safeSend('session', s) });
+    manager.on('session', (s) => view.push(s));
+    ipcMain.on('session-resend', () => view.resend());
     ipcMain.on('renderer-error', (_e, msg) => crashLog('renderer-error: ' + String(msg || '')));
     store.on('state', (s) => manager.onLocalState(s));
     store.on('session', (s) => manager.onLocalSession(s));
     manager.startPolling();
-    if (hostStatus.enabled) {
-      startHost().then((st) => {
-        manager.hostStatus = { ...st };
-        manager.reemit();
-      });
+    async function resumeHost() {
+      if (!prefs.get('allowRemote') || hostServer) return;
+      const before = JSON.stringify(manager.hostStatus);
+      const st = await startHost();
+      // Turned off while it was starting: the switch has already reported that.
+      if (!prefs.get('allowRemote')) return;
+      manager.hostStatus = { ...st };
+      if (JSON.stringify(st) !== before) manager.reemit();
     }
+    resumeHost();
+    // Tailscale often connects after Backroom starts with Windows; keep trying until it is up.
+    setInterval(resumeHost, 30000).unref();
 
     ipcMain.handle('action', async (_e, name, payload) => {
       if (LOCAL_ONLY_ACTIONS.has(name)) {
-        if (name === 'ready') return await manager.ready();
+        if (name === 'ready') {
+          view.resend();
+          return await manager.ready();
+        }
         const fn = handlers[name];
         if (!fn) throw new Error('Unknown action: ' + name);
         return await fn(payload);
@@ -569,8 +590,6 @@ if (!gotLock) {
         runCapture();
       });
     }
-    // Open Settings window path? Settings and FAQ are in-app modals.
-
     app.on('activate', () => {
       showWindow();
     });

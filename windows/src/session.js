@@ -96,11 +96,11 @@ class ClaudeSession extends EventEmitter {
     this.fetchImpl = deps.fetchImpl || globalThis.fetch;
     this.spawnImpl = deps.spawnImpl || crossSpawn;
     this.claudePathOverride = deps.claudePath || null;
-    this.onDockBadge = deps.onDockBadge || null;
     this.project = project;
 
     this.items = [];
     this.pending = [];
+    this.judging = new Set(); // request ids the Auto safety check is still looking at
     this.queue = [];
     this.bgTasks = [];
     this.busy = false;
@@ -328,23 +328,12 @@ class ClaudeSession extends EventEmitter {
     }
     child.on('error', (err) => {
       if (this.process !== child) return;
-      this.process = null;
-      this.stdin = null;
-      this.running = false;
-      this.busy = false;
+      this.endRun();
       this.appendNote('Could not start claude: ' + (err && err.message ? err.message : String(err)));
     });
     child.on('exit', (code, signal) => {
       if (this.process !== child) return;
-      this.running = false;
-      this.busy = false;
-      this.interrupted = false;
-      this.process = null;
-      this.stdin = null;
-      this.pending = [];
-      this.finishRunningTools();
-      this.bgTasks = [];
-      this.cleanupPromptFile();
+      this.endRun();
       if (code !== 0 && code !== null && !signal) {
         this.appendNote(`Session ended (exit ${code}).`);
       } else {
@@ -369,15 +358,46 @@ class ClaudeSession extends EventEmitter {
   stop() {
     const child = this.process;
     if (!child) return;
+    this.process = null; // its exit event is expected; don't report it
+    killChild(child);
+    this.endRun();
+  }
+
+  // The process is gone: nothing it was doing can still be running, waiting for an answer
+  // or compacting.
+  endRun() {
     this.process = null;
     this.stdin = null;
     this.running = false;
     this.busy = false;
     this.interrupted = false;
-    killChild(child);
+    this.compacting = false;
+    this.compactTurn = false;
+    this.turnStart = null;
+    this.streamMid = null;
+    this.streamBlocks.clear();
+    this.pending = [];
+    this.judging.clear();
     this.finishRunningTools();
     this.bgTasks = [];
     this.cleanupPromptFile();
+  }
+
+  // Position of an item; the one being updated is nearly always near the end.
+  itemIndex(id, type) {
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const it = this.items[i];
+      if (it && it.id === id && it.type === type) return i;
+    }
+    return -1;
+  }
+
+  // Items are always replaced, never edited in place: the window and the remote host compare
+  // references to find what changed.
+  upsertItem(item) {
+    const i = this.itemIndex(item.id, item.type);
+    if (i >= 0) this.items[i] = { ...this.items[i], ...item };
+    else this.items.push(item);
   }
 
   // Tools that were still running when a turn ended are no longer active; don't let them
@@ -523,7 +543,7 @@ class ClaudeSession extends EventEmitter {
   }
 
   interrupt() {
-    this.interrupted = true;
+    this.interrupted = this.busy;
     this.write({
       type: 'control_request',
       request_id: uuid(),
@@ -620,12 +640,15 @@ class ClaudeSession extends EventEmitter {
   }
 
   consume(chunk) {
-    this.buffer += typeof chunk === 'string' ? chunk : this.decoder.write(chunk);
+    // Only the new text can hold a line end; a long line (an image) arrives in many chunks.
+    const text = typeof chunk === 'string' ? chunk : this.decoder.write(chunk);
+    let start = 0;
     let idx;
     let any = false;
-    while ((idx = this.buffer.indexOf('\n')) >= 0) {
-      const line = this.buffer.slice(0, idx);
-      this.buffer = this.buffer.slice(idx + 1);
+    while ((idx = text.indexOf('\n', start)) >= 0) {
+      const line = this.buffer + text.slice(start, idx);
+      this.buffer = '';
+      start = idx + 1;
       if (!line.trim()) continue;
       let o;
       try {
@@ -638,6 +661,7 @@ class ClaudeSession extends EventEmitter {
         any = true;
       }
     }
+    this.buffer += text.slice(start);
     if (any) this.emitChange();
   }
 
@@ -657,12 +681,12 @@ class ClaudeSession extends EventEmitter {
       const cb = ev.content_block;
       if (!mid || typeof idx !== 'number' || !cb || typeof cb !== 'object') return;
       if (cb.type === 'text') {
-        const existing = this.items.find((it) => it && it.id === mid && it.type === 'assistant');
+        const existing = this.items[this.itemIndex(mid, 'assistant')];
         const base = existing ? existing.text || '' : '';
         if (!existing) this.items.push({ type: 'assistant', id: mid, text: '' });
         this.streamBlocks.set(idx, { mid, kind: 'text', base, text: '', startedAt: Date.now(), finalized: false });
       } else if (cb.type === 'thinking') {
-        const existing = this.items.find((it) => it && it.id === mid && it.type === 'thinking');
+        const existing = this.items[this.itemIndex(mid, 'thinking')];
         const base = existing ? (existing.text ? existing.text + '\n\n' : '') : '';
         if (!existing) this.items.push({ type: 'thinking', id: mid, text: '', seconds: 0 });
         this.streamBlocks.set(idx, { mid, kind: 'thinking', base, text: '', startedAt: Date.now(), finalized: false });
@@ -702,7 +726,7 @@ class ClaudeSession extends EventEmitter {
       if (!b) continue;
       if (b.finalized && idx < abandonedFrom) continue;
       const type = b.kind === 'text' ? 'assistant' : 'thinking';
-      const i = this.items.findIndex((it) => it && it.id === b.mid && it.type === type);
+      const i = this.itemIndex(b.mid, type);
       if (i < 0) continue;
       let base = b.base;
       if (b.kind === 'thinking' && base.endsWith('\n\n')) base = base.slice(0, -2);
@@ -715,7 +739,7 @@ class ClaudeSession extends EventEmitter {
     for (const b of this.streamBlocks.values()) {
       if (b.finalized || !b.text) continue;
       const type = b.kind === 'text' ? 'assistant' : 'thinking';
-      const idx = this.items.findIndex((it) => it && it.id === b.mid && it.type === type);
+      const idx = this.itemIndex(b.mid, type);
       if (idx < 0) continue;
       this.items[idx] = { ...this.items[idx], text: b.base + b.text };
     }
@@ -785,44 +809,17 @@ class ClaudeSession extends EventEmitter {
               const t = String(block.thinking || '').trim();
               if (!t || isSub) continue;
               const sb = this.takeStreamBlock(mid, 'thinking');
-              if (sb) {
-                sb.text = t;
-                const secs = Math.max(1, (now - sb.startedAt) / 1000);
-                const idx = this.items.findIndex((it) => it && it.id === mid && it.type === 'thinking');
-                if (idx >= 0) {
-                  const old = this.items[idx];
-                  this.items[idx] = { ...old, text: sb.base + t, seconds: old.seconds + (this.replaying ? 0 : secs) };
-                } else {
-                  this.items.push({ type: 'thinking', id: mid, text: sb.base + t, seconds: this.replaying ? 0 : secs });
-                }
-              } else {
-                const secs = Math.max(1, (now - prevLast) / 1000);
-                const idx = this.items.findIndex((it) => it && it.id === mid && it.type === 'thinking');
-                if (idx >= 0) {
-                  const old = this.items[idx];
-                  this.items[idx] = { ...old, text: old.text + '\n\n' + t, seconds: old.seconds + secs };
-                } else {
-                  this.items.push({ type: 'thinking', id: mid, text: t, seconds: this.replaying ? 0 : secs });
-                }
-              }
+              const secs = this.replaying ? 0 : Math.max(1, (now - (sb ? sb.startedAt : prevLast)) / 1000);
+              const old = this.items[this.itemIndex(mid, 'thinking')];
+              const base = sb ? sb.base : old ? old.text + '\n\n' : '';
+              this.upsertItem({ type: 'thinking', id: mid, text: base + t, seconds: (old ? old.seconds : 0) + secs });
             } else if (block.type === 'text') {
               const t = String(block.text || '');
               if (!t || isSub) continue;
               const sb = this.takeStreamBlock(mid, 'text');
-              if (sb) {
-                sb.text = t;
-                const idx = this.items.findIndex((it) => it && it.id === mid && it.type === 'assistant');
-                if (idx >= 0) this.items[idx] = { ...this.items[idx], text: sb.base + t };
-                else this.items.push({ type: 'assistant', id: mid, text: sb.base + t });
-              } else {
-                const idx = this.items.findIndex((it) => it && it.id === mid && it.type === 'assistant');
-                if (idx >= 0) {
-                  const old = this.items[idx];
-                  this.items[idx] = { ...old, text: old.text + t };
-                } else {
-                  this.items.push({ type: 'assistant', id: mid, text: t });
-                }
-              }
+              const old = this.items[this.itemIndex(mid, 'assistant')];
+              const base = sb ? sb.base : old ? old.text : '';
+              this.upsertItem({ type: 'assistant', id: mid, text: base + t });
             } else if (block.type === 'tool_use') {
               const tid = typeof block.id === 'string' && block.id ? block.id : uuid();
               const raw = typeof block.name === 'string' ? block.name : 'tool';
@@ -869,7 +866,7 @@ class ClaudeSession extends EventEmitter {
             const tid = typeof block.tool_use_id === 'string' ? block.tool_use_id : '';
             const isErr = !!block.is_error;
             const text = ClaudeSession.textOf(block.content);
-            const idx = this.items.findIndex((it) => it && it.type === 'tool' && it.id === tid);
+            const idx = this.itemIndex(tid, 'tool');
             if (idx >= 0) {
               this.items[idx] = { ...this.items[idx], result: prefixChars(text, 4000), isError: isErr };
               if (!this.replaying) this.trackBackgroundResult(this.items[idx], text, now);
@@ -894,13 +891,13 @@ class ClaudeSession extends EventEmitter {
           };
           if (name === 'AskUserQuestion') {
             this.pending.push(request);
-            if (this.onDockBadge) this.onDockBadge('!');
             return;
           }
           if (this.mode === models.PERMISSION_MODES.auto.raw) {
             const dict = input && typeof input === 'object' ? input : {};
             const projPath = this.project.path;
             const prov = this.provider || this.startedProvider || providers.deepSeek();
+            this.judging.add(rid);
             providers
               .autoJudge(
                 {
@@ -913,8 +910,10 @@ class ClaudeSession extends EventEmitter {
                 },
                 { fetchImpl: this.fetchImpl }
               )
+              .catch(() => ({ allow: false, reason: 'safety check unavailable' }))
               .then((v) => {
-                if (this.destroyed) return;
+                // Stopped, cancelled or restarted while the check ran: nobody waits for it now.
+                if (!this.judging.delete(rid) || this.destroyed) return;
                 if (v.allow) {
                   this.write({
                     type: 'control_response',
@@ -932,15 +931,18 @@ class ClaudeSession extends EventEmitter {
                 } else {
                   request.reason = v.reason;
                   this.pending.push(request);
-                  if (this.onDockBadge) this.onDockBadge('!');
                 }
                 this.emitChange();
-              })
-              .catch(() => {});
+              });
             return;
           }
           this.pending.push(request);
-          if (this.onDockBadge) this.onDockBadge('!');
+          break;
+        }
+        case 'control_cancel_request': {
+          // Claude Code no longer needs the answer (the turn was stopped).
+          this.judging.delete(o.request_id);
+          this.pending = this.pending.filter((p) => p.id !== o.request_id);
           break;
         }
         case 'result': {
@@ -970,12 +972,13 @@ class ClaudeSession extends EventEmitter {
             }
             if (w > 0) this.contextWindow = w;
           }
-          if (this.onDockBadge) this.onDockBadge('✓');
           let paused = false;
           let compactScheduled = false;
           if (wasInterrupted) {
             // Interrupted on purpose (Stop); a queued message waits instead of running
-            // straight away.
+            // straight away. Approvals of the stopped turn are void and would block the queue.
+            this.pending = [];
+            this.judging.clear();
             paused = true;
           } else if (o.is_error === true) {
             const r = o.result;

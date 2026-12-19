@@ -11,6 +11,7 @@ const { UsageLog } = require('./usage');
 const models = require('./models');
 const providers = require('./providers');
 const { ClaudeSession } = require('./session');
+const { readJson, writeJson } = require('./jsonfile');
 
 const GENERAL_ID = '00000000-0000-0000-0000-000000000001';
 
@@ -89,22 +90,15 @@ class AppStore extends EventEmitter {
   // MARK: Persistence
 
   loadProjects() {
-    try {
-      const list = JSON.parse(fs.readFileSync(this.paths.projectsFile, 'utf8'));
-      if (Array.isArray(list)) {
-        return list
-          .filter((p) => p && typeof p === 'object' && p.id && p.name && p.path)
-          .map((p) => ({ id: p.id, name: p.name, path: p.path, ...(p.lastSessionID ? { lastSessionID: p.lastSessionID } : {}) }));
-      }
-    } catch {}
-    return [];
+    const list = readJson(this.paths.projectsFile, []);
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter((p) => p && typeof p === 'object' && p.id && p.name && p.path)
+      .map((p) => ({ id: p.id, name: p.name, path: p.path, ...(p.lastSessionID ? { lastSessionID: p.lastSessionID } : {}) }));
   }
 
   saveProjects() {
-    try {
-      fs.mkdirSync(path.dirname(this.paths.projectsFile), { recursive: true });
-      fs.writeFileSync(this.paths.projectsFile, JSON.stringify(this.projects, null, 2));
-    } catch {}
+    writeJson(this.paths.projectsFile, this.projects, { indent: 2 });
   }
 
   get allProjects() {
@@ -215,12 +209,15 @@ class AppStore extends EventEmitter {
   }
 
   reloadClaude() {
-    const list = this.projects;
+    // Renaming or titling many conversations asks for this repeatedly; one pass covers them.
+    if (this.claudeReload) return;
+    this.claudeReload = true;
     setImmediate(() => {
+      this.claudeReload = false;
       if (this.destroyed) return;
       let result = {};
       try {
-        result = this.claudeImport.assign(list);
+        result = this.claudeImport.assign(this.projects);
       } catch {}
       this.claudeLists = result;
       this.emitState();
@@ -542,17 +539,6 @@ class AppStore extends EventEmitter {
     this.emitState();
   }
 
-  moveProject(id, offset) {
-    const i = this.projects.findIndex((p) => p.id === id);
-    if (i < 0) return;
-    const j = i + offset;
-    if (j < 0 || j >= this.projects.length) return;
-    const [p] = this.projects.splice(i, 1);
-    this.projects.splice(j, 0, p);
-    this.saveProjects();
-    this.emitState();
-  }
-
   removeProject(id) {
     for (const [key, s] of [...this.sessions.entries()]) {
       if (projectIdOfKey(key) === id) {
@@ -700,8 +686,11 @@ class AppStore extends EventEmitter {
     if (key === 'allowBypass' && !value && this.modeRaw === models.PERMISSION_MODES.bypass.raw) {
       const auto = models.PERMISSION_MODES.auto.raw;
       this.prefs.set('permMode', auto);
-      const s = this.selection ? this.sessionFor(this.selection) : null;
-      if (s) s.setMode(auto);
+      // Every open conversation, not just the visible one: a background task must not keep
+      // running without approvals after the owner turned this off.
+      for (const s of new Set(this.sessions.values())) {
+        if (s.mode === models.PERMISSION_MODES.bypass.raw) s.setMode(auto);
+      }
       this.emitActiveSession();
     }
     this.emitState();
@@ -723,11 +712,8 @@ class AppStore extends EventEmitter {
       s.emitChange();
       return;
     }
-    if (s.busy) {
-      s.enqueue(text, attachments || []);
-      return;
-    }
-    s.send(text, attachments || [], s.effort, provider);
+    s.draft = '';
+    s.send(text, attachments || [], s.effort, provider); // queues it while a turn is running
   }
 
   stopProcessActive(procId) {

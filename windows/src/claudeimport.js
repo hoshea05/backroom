@@ -5,6 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const sessions = require('./sessions');
+const { readJson, writeJson } = require('./jsonfile');
 
 const SKIPPED_SKILLS = new Set(['deepseek-delegate', 'ds']);
 const UNSUPPORTED_BLOCKS = new Set([
@@ -118,21 +119,13 @@ function createClaudeImport(paths, sessionIndex) {
   }
 
   function overrides() {
-    try {
-      const d = JSON.parse(fs.readFileSync(overridesFile, 'utf8'));
-      return d && typeof d === 'object' ? d : {};
-    } catch {
-      return {};
-    }
+    return readJson(overridesFile, {});
   }
 
   function setOverride(file, projectId) {
     const d = { ...overrides() };
     d[file] = projectId || '';
-    try {
-      fs.mkdirSync(path.dirname(overridesFile), { recursive: true });
-      fs.writeFileSync(overridesFile, JSON.stringify(d));
-    } catch {}
+    writeJson(overridesFile, d);
   }
 
   function actions(raw) {
@@ -203,11 +196,7 @@ function createClaudeImport(paths, sessionIndex) {
   }
 
   function assign(projects) {
-    let cache = {};
-    try {
-      const c = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
-      if (c && typeof c === 'object') cache = c;
-    } catch {}
+    const cache = readJson(cacheFile, {});
     const blocked = paths.blockedRoots();
     const withEscaped = (list) => {
       const out = new Set();
@@ -228,8 +217,10 @@ function createClaudeImport(paths, sessionIndex) {
     }
     const blockedNeedles = withEscaped(blockedVariants);
     const blockedSig = blockedNeedles.join('\n');
-    const metaOk = !!(cache && cache.__meta && cache.__meta.blocked === blockedSig);
+    const metaOk = !!(cache.__meta && cache.__meta.blocked === blockedSig);
     const manual = overrides();
+    const custom = sessionIndex.names();
+    let dirty = !metaOk;
     const pathsList = projects.map((p) => p.path);
     const result = {};
     const newCache = {};
@@ -262,10 +253,15 @@ function createClaudeImport(paths, sessionIndex) {
           !metaOk ||
           entry.mtime !== mtime ||
           entry.size !== size ||
-          pathsList.some((p) => entry.counts[p] === undefined);
+          (!entry.skip && pathsList.some((p) => entry.counts[p] === undefined));
         if (stale) {
+          dirty = true;
           const h = header(file);
-          if (!h) continue;
+          if (!h) {
+            // Nothing to show; remember that so it is not read again until it changes.
+            newCache[file] = { mtime, size, skip: true, counts: {} };
+            continue;
+          }
           let raw;
           try {
             raw = fs.readFileSync(file, 'utf8');
@@ -281,9 +277,8 @@ function createClaudeImport(paths, sessionIndex) {
           const touches = blockedNeedles.some((root) => occurrences(root, data, 1) > 0);
           entry = { mtime, size, cwd: h.cwd, title: h.title, counts, touchesBlocked: touches };
         }
-        if (!entry) continue;
         newCache[file] = entry;
-        if (entry.touchesBlocked || paths.isBlocked(entry.cwd)) continue;
+        if (entry.skip || entry.touchesBlocked || paths.isBlocked(entry.cwd)) continue;
 
         let target = null;
         if (Object.prototype.hasOwnProperty.call(manual, file)) {
@@ -303,7 +298,6 @@ function createClaudeImport(paths, sessionIndex) {
         }
         if (!target) continue;
         const id = f.slice(0, -6);
-        const custom = sessionIndex.names();
         if (!result[target.id]) result[target.id] = [];
         result[target.id].push({
           id,
@@ -317,10 +311,7 @@ function createClaudeImport(paths, sessionIndex) {
       }
     }
     newCache.__meta = { blocked: blockedSig };
-    try {
-      fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
-      fs.writeFileSync(cacheFile, JSON.stringify(newCache));
-    } catch {}
+    if (dirty || Object.keys(newCache).length !== Object.keys(cache).length) writeJson(cacheFile, newCache);
     return result;
   }
 

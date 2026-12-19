@@ -5,7 +5,31 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Changed
+- Long conversations stay smooth while a reply streams: the window receives and redraws only
+  what changed instead of the whole history on every update (840-item test chat: about 60 ms
+  per update before, under 2 ms now). Text you selected in the finished part of a reply stays
+  selected while the rest is written.
+- Light motion: new messages, opened folds, menus and dialogs fade in, hover colors ease, the
+  jump button glides in and out, and switching conversations no longer flashes "Loading…".
+  Follows the Windows "Show animations" setting.
+- Scripts and programs (`.exe`, `.bat`, `.ps1`, `.js`, `.py`, …) in **Outputs** are shown in
+  their folder instead of being run by a click, also when another machine asks for it.
 ### Fixed
+- Turning off **Allow bypass permissions** now also applies to conversations working in the
+  background; before, only the one on screen stopped bypassing.
+- Stopping a turn that was waiting for approval no longer leaves a dead approval card that
+  blocked the queue, and an Auto check that finishes after a stop is ignored.
+- Typing in a question's **Other answer** no longer loses the cursor when the window updates,
+  and an open terminal list is no longer closed by updates.
+- A message that could not be delivered to another terminal goes back into the input, and a
+  sent message no longer reappears as a draft after switching terminals.
+- Remote access starts by itself when Tailscale connects after Backroom, and web pages can no
+  longer reach it through their own domain name (DNS rebinding).
+- Settings, projects and keys are saved in one step, so a crash cannot leave a cut-off file; a
+  key that could not be saved is now reported as such.
+- "Compacting…" no longer sticks when Claude Code exits while compacting.
+- The count of running tasks no longer counts a new conversation twice or includes idle ones.
 - Remote control over Tailscale opens conversations with long histories and pasted screenshots
   right away: the event stream is gzip-compressed when the client accepts it, incremental
   snapshot clients (`GET /events?patch=1`) get user images as placeholders fetched on demand

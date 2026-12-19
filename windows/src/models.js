@@ -71,10 +71,6 @@ function getEffort(raw) {
   return EFFORTS[raw] || EFFORTS.standard;
 }
 
-function effortWorker(effort, provider) {
-  return provider.mainModel || '';
-}
-
 const PERMISSION_MODES = {
   auto: { raw: 'backroom-auto', cliMode: 'default', label: 'Auto', help: 'Runs what it judges lower-risk, asks for the rest' },
   plan: { raw: 'plan', cliMode: 'plan', label: 'Plan', help: 'Explores and presents a plan before editing' },
@@ -86,10 +82,6 @@ const PERMISSION_ORDER = ['auto', 'plan', 'bypass'];
 function getPermissionMode(raw) {
   for (const k of PERMISSION_ORDER) if (PERMISSION_MODES[k].raw === raw) return PERMISSION_MODES[k];
   return PERMISSION_MODES.auto;
-}
-
-function modeByKey(key) {
-  return PERMISSION_MODES[key] || PERMISSION_MODES.auto;
 }
 
 // DeepSeek peak = Mon-Fri 01-04 and 06-10 UTC; off-peak is half price.
@@ -207,6 +199,8 @@ function nextListLine(text, selStart, selEnd = selStart) {
   return null;
 }
 
+const TEXT_ZOOM_STEPS = [0.8, 0.9, 1.0, 1.1, 1.2, 1.35, 1.5];
+
 const SLASH_HIDDEN = new Set([
   'config', 'color', 'agents', 'mcp', 'heapdump', 'doctor', 'output-style', 'fast', 'focus',
   'auto-mode-setup', '__remote-workflow', 'workflow-launch-exec', 'model', 'effort', 'rename',
@@ -249,11 +243,9 @@ module.exports = {
   EFFORTS,
   EFFORT_ORDER,
   getEffort,
-  effortWorker,
   PERMISSION_MODES,
   PERMISSION_ORDER,
   getPermissionMode,
-  modeByKey,
   pricingMultiplier,
   pricingNextChange,
   pricingCost,
@@ -263,6 +255,7 @@ module.exports = {
   parseAskQuestions,
   updatedAskInput,
   nextListLine,
+  TEXT_ZOOM_STEPS,
   SLASH_HIDDEN,
   SLASH_DESCRIPTIONS,
   slashSuggestions,

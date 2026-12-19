@@ -4,7 +4,6 @@
 const { contextBridge, ipcRenderer, webUtils, clipboard } = require('electron');
 const models = require('./src/models');
 const usage = require('./src/usage');
-const tools = require('./src/tools');
 
 contextBridge.exposeInMainWorld('backroom', {
   action: (name, payload) => ipcRenderer.invoke('action', name, payload),
@@ -23,6 +22,7 @@ contextBridge.exposeInMainWorld('backroom', {
     ipcRenderer.on('session', listener);
     return () => ipcRenderer.removeListener('session', listener);
   },
+  resendSession: () => ipcRenderer.send('session-resend'),
   onCommand: (cb) => {
     const listener = (_e, c) => cb(c);
     ipcRenderer.on('command', listener);
@@ -40,6 +40,14 @@ contextBridge.exposeInMainWorld('backroom', {
       clipboard.writeText(String(text || ''));
     } catch {}
   },
+  config: {
+    efforts: models.EFFORT_ORDER.map((k) => ({ raw: k, label: models.EFFORTS[k].label, help: models.EFFORTS[k].help })),
+    permModes: models.PERMISSION_ORDER.map((k) => ({ ...models.PERMISSION_MODES[k] })),
+    autoCompactChoices: models.AUTO_COMPACT_CHOICES,
+    textZoomSteps: models.TEXT_ZOOM_STEPS,
+    slashDescriptions: models.SLASH_DESCRIPTIONS,
+    editTools: [...models.EDIT_TOOLS],
+  },
   pure: {
     pricingMultiplier: (ms) => models.pricingMultiplier(ms),
     pricingNextChange: (ms) => models.pricingNextChange(ms),
@@ -47,10 +55,6 @@ contextBridge.exposeInMainWorld('backroom', {
     autoCompactLimit: (setting, window, stepsPerTurn, price) => models.autoCompactLimit(setting, window, stepsPerTurn, price),
     usageEta: (balance, sessionCost, activeSeconds, pace) => usage.eta(balance, sessionCost, activeSeconds, pace),
     formatETA: (days) => usage.formatETA(days),
-    stepRows: (items, home) => tools.stepRows(items, home),
-    stepHeadline: (items) => tools.headline(items),
-    stepLiveLine: (items) => tools.liveLine(items),
-    groupBlocks: (items) => tools.groupBlocks(items),
     parseAskQuestions: (input) => models.parseAskQuestions(input),
     slashSuggestions: (known, draft) => models.slashSuggestions(known, draft),
     nextListLine: (text, start, end) => models.nextListLine(text, start, end),

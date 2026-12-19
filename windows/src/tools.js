@@ -1,8 +1,7 @@
 'use strict';
 // Tool metadata, folded step rows, display block grouping. Mirrors ToolGroup.swift and
-// DisplayBlock in ContentView.swift.
-
-const path = require('path');
+// DisplayBlock in ContentView.swift. Also loaded by the window (renderer/index.html), so it must
+// not use Node modules.
 
 function baseName(p) {
   if (!p) return '';
@@ -121,7 +120,7 @@ function quietText(k, labels) {
   if (k === 'create') return labels.length === 1 ? 'Created ' + labels[0] : `Created ${labels.length} files`;
   if (k === 'edit') return labels.length === 1 ? 'Edited ' + labels[0] : `Edited ${labels.length} files`;
   if (k === 'read') {
-    return labels.length === 1 ? 'Read ' + path.basename(String(labels[0]).replace(/\\/g, '/')) : `Read ${labels.length} files`;
+    return labels.length === 1 ? 'Read ' + baseName(labels[0]) : `Read ${labels.length} files`;
   }
   return labels.length === 1 ? 'Searched ' + labels[0] : `Searched ${labels.length} patterns`;
 }
@@ -392,7 +391,7 @@ function groupBlocks(items) {
   return out;
 }
 
-module.exports = {
+const toolsApi = {
   makeMeta,
   lineDiff,
   stepRows,
@@ -406,3 +405,6 @@ module.exports = {
   quietText,
   changeLine,
 };
+
+if (typeof window !== 'undefined') window.BackroomTools = toolsApi;
+if (typeof module !== 'undefined' && module.exports) module.exports = toolsApi;

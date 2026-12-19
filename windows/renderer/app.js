@@ -7,32 +7,15 @@ const action = api.action;
 const icon = window.icon;
 const renderMarkdown = window.BackroomMarkdown.renderMarkdown;
 const pure = api.pure;
+const tools = window.BackroomTools;
 
 const GENERAL_ID = '00000000-0000-0000-0000-000000000001';
 
-const EFFORT_LABEL = { quick: 'Quick', standard: 'Standard', thorough: 'Thorough' };
-const EFFORT_HELP = {
-  quick: 'Just do it, with a one-line progress note after each step. Low thinking. Questions, one-line fixes, running a script.',
-  standard:
-    'Asks a direction card when the task is unclear; 2-line plan, build, run tests; re-reads its own diff once instead of calling a reviewer. Low thinking. Everyday changes, small fixes.',
-  thorough:
-    'Asks a direction card when the task is unclear; short plan, build; one fast reviewer when the diff is over ~20 lines. Progress notes as it goes. Medium thinking. Everyday changes, small features.',
-};
-const PERM_MODES = [
-  { raw: 'backroom-auto', label: 'Auto', help: 'Runs what it judges lower-risk, asks for the rest' },
-  { raw: 'plan', label: 'Plan', help: 'Explores and presents a plan before editing' },
-  { raw: 'bypassPermissions', label: 'Bypass permissions', help: 'Runs everything without asking' },
-];
-const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
-const TEXT_ZOOM_STEPS = [0.8, 0.9, 1.0, 1.1, 1.2, 1.35, 1.5];
-const AUTO_COMPACT_CHOICES = [
-  ['auto', 'Auto'],
-  ['off', 'Off'],
-  ['250000', '250K'],
-  ['400000', '400K'],
-  ['600000', '600K'],
-  ['800000', '800K'],
-];
+const config = api.config;
+const EFFORTS = config.efforts;
+const EFFORT_HELP = Object.fromEntries(EFFORTS.map((e) => [e.raw, e.help]));
+const PERM_MODES = config.permModes;
+const EDIT_TOOLS = new Set(config.editTools);
 
 let S = null;
 let session = null;
@@ -73,12 +56,17 @@ const ui = {
   saveDraftTimer: null,
   activeQuestionReqId: null,
   composing: false,
-  itemCache: new Map(),
+  itemCache: new WeakMap(),
   groupCache: new Map(),
-  lastChatHtml: '',
+  foldVersion: 0,
+  chatBlocks: new Map(),
+  inspBlocks: new Map(),
   lastChatKey: null,
+  chatLoadingTimer: null,
+  toolbarHtml: '',
   lastSidebarHtml: '',
-  lastInspectorHtml: '',
+  cardsHtml: '',
+  appliedZoom: null,
   queueHtml: '',
   attHtml: '',
   slashHtml: '',
@@ -104,10 +92,75 @@ function esc(s) {
 
 const SPIN_MS = 800;
 function spin(mini) {
-  // Views are rebuilt with innerHTML on updates, so a spinner is a fresh node each time.
-  // A negative delay matching the wall-clock phase keeps its rotation continuous instead of
-  // restarting from 0° on every update (which made it look frozen).
-  return `<span class="spinner${mini ? ' mini' : ''}" style="animation-delay:-${Date.now() % SPIN_MS}ms"></span>`;
+  return `<span class="spinner${mini ? ' mini' : ''}"></span>`;
+}
+
+// A spinner that is redrawn joins the others at the same angle instead of restarting from 0°.
+function syncSpinners(root) {
+  const delay = `-${Math.round(performance.now()) % SPIN_MS}ms`;
+  root.querySelectorAll('.spinner').forEach((n) => {
+    n.style.animationDelay = delay;
+  });
+}
+
+function nodeFromHtml(html) {
+  const t = document.createElement('template');
+  t.innerHTML = html.trim();
+  syncSpinners(t.content);
+  return t.content.firstElementChild;
+}
+
+// Replace only the children after the ones that are still the same, so text selected in the
+// finished part of a streaming reply stays selected.
+function patchChildren(el, next) {
+  let a = el.firstChild;
+  let b = next.firstChild;
+  while (a && b && a.isEqualNode(b)) {
+    a = a.nextSibling;
+    b = b.nextSibling;
+  }
+  while (a) {
+    const dead = a;
+    a = a.nextSibling;
+    dead.remove();
+  }
+  while (b) {
+    const add = b;
+    b = b.nextSibling;
+    el.appendChild(add);
+  }
+}
+
+// Make `box` show `entries` ([{ key, html }], one root element each), touching only what
+// changed. `blocks` (key -> { html, node }) is what the box holds now; returns the new map.
+function patchBlocks(box, entries, blocks, animate) {
+  const next = new Map();
+  for (const e of entries) {
+    let key = e.key;
+    while (next.has(key)) key += '+';
+    next.set(key, { html: e.html, node: null });
+  }
+  for (const [key, old] of blocks) if (!next.has(key)) old.node.remove();
+  let cursor = box.firstChild;
+  for (const [key, cur] of next) {
+    const old = blocks.get(key);
+    if (old) {
+      cur.node = old.node;
+      if (old.html !== cur.html) {
+        const fresh = nodeFromHtml(cur.html);
+        const md = cur.node.querySelector(':scope > .md');
+        const freshMd = md && fresh.querySelector(':scope > .md');
+        if (freshMd) patchChildren(md, freshMd);
+        else cur.node.replaceChildren(...fresh.childNodes);
+      }
+    } else {
+      cur.node = nodeFromHtml(cur.html);
+      if (animate) cur.node.classList.add('enter');
+    }
+    if (cur.node === cursor) cursor = cursor.nextSibling;
+    else box.insertBefore(cur.node, cursor);
+  }
+  return next;
 }
 
 function uid() {
@@ -115,16 +168,7 @@ function uid() {
   return 'id-' + Math.random().toString(36).slice(2) + Date.now();
 }
 
-function basenameAny(p) {
-  if (!p) return '';
-  const trimmed = String(p).replace(/[\\/]+$/, '');
-  const parts = trimmed.split(/[\\/]/);
-  return parts[parts.length - 1] || '';
-}
-
-function dirSlash(p) {
-  return /[\\/]$/.test(String(p || ''));
-}
+const basenameAny = tools.baseName;
 
 function tilde(p) {
   if (!p || !S) return p || '';
@@ -145,11 +189,11 @@ function activeProject() {
   return S.projects.find((p) => p.id === S.selection.projectId) || S.projects[0] || null;
 }
 
+const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
 function relativeTime(ms) {
   const diff = Date.now() - ms;
   const future = diff < 0;
   const sec = Math.round(Math.abs(diff) / 1000);
-  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
   const sign = future ? 1 : -1;
   if (sec < 45) return 'now';
   if (sec < 3600) return rtf.format(sign * Math.round(sec / 60), 'minute');
@@ -227,7 +271,6 @@ function apiError(err) {
 function resetForTerminalSwitch() {
   session = null;
   activeKey = null;
-  ui.itemCache.clear();
   ui.groupCache.clear();
   ui.openGroups.clear();
   ui.openRows.clear();
@@ -239,11 +282,9 @@ function resetForTerminalSwitch() {
   ui.attachments.clear();
   ui.settingsProviders = [];
   ui.settingsSelected = null;
-  ui.lastChatHtml = '';
   ui.lastChatKey = null;
   ui.lastSidebarHtml = '';
   ui.inspectorSelKey = null;
-  ui.lastInspectorHtml = '';
   ui.activeQuestionReqId = null;
   ui.importReport = '';
   ui.question = {};
@@ -275,9 +316,6 @@ function onStateUpdate(next) {
   applyPreferences();
   renderToolbar();
   renderSidebar();
-  if (!session || session.key !== S.selectionKey) {
-    // Render placeholder until the matching session state arrives.
-  }
   renderChat();
   renderCards();
   renderInspector();
@@ -287,6 +325,14 @@ function onStateUpdate(next) {
 
 function onSessionUpdate(payload) {
   const prevKey = activeKey;
+  if (payload.itemsFrom !== undefined) {
+    // Only the changed tail arrived (src/sessionview.js); without its base, ask for everything.
+    if (!session || session.key !== payload.key || payload.itemsFrom > session.items.length) {
+      api.resendSession();
+      return;
+    }
+    payload = { key: payload.key, state: { ...payload.state, items: session.items.slice(0, payload.itemsFrom).concat(payload.items) } };
+  }
   activeKey = payload.key;
   if (prevKey && activeKey && prevKey !== activeKey) {
     saveDraftFor(prevKey);
@@ -309,13 +355,13 @@ function onSessionUpdate(payload) {
     renderModeMenu();
     ui.activeQuestionReqId = null;
   }
-  // Streaming sends many session updates per second. Rebuilding the whole chat for each one
-  // froze clicks (mode, effort, sidebar) on long conversations; coalesce them into a frame.
+  // The main process paces updates; here only merge the ones that arrive back to back.
+  // (A timer, not requestAnimationFrame: that one stops while the window is hidden.)
   if (ui.sessionRenderTimer) return;
   ui.sessionRenderTimer = setTimeout(() => {
     ui.sessionRenderTimer = null;
     applySessionView();
-  }, 50);
+  }, 0);
 }
 
 function applySessionView() {
@@ -329,8 +375,8 @@ function applySessionView() {
 
 // Keep the toolbar Effort buttons in sync with the active conversation (per-session Effort).
 function syncToolbarEffort() {
-  if (!S || !session) return;
-  const effort = session.effort || S.prefs.effort;
+  if (!S) return;
+  const effort = (session && session.effort) || S.prefs.effort;
   const seg = document.querySelector('#toolbar .segmented');
   if (!seg) return;
   seg.title = (EFFORT_HELP[effort] || '') + ' (this conversation only)';
@@ -342,8 +388,10 @@ function syncToolbarEffort() {
 function applyPreferences() {
   if (!S) return;
   const zoom = Number(S.prefs.textZoom) || 1;
+  if (zoom === ui.appliedZoom) return;
+  ui.appliedZoom = zoom;
   document.documentElement.style.setProperty('--z', String(zoom));
-  if ($('composer')) resizeTextarea();
+  resizeTextarea();
 }
 
 function saveDraftFor(key) {
@@ -396,7 +444,6 @@ function setDraft(text, syncMain = true) {
 function renderSidebar() {
   if (!S) return;
   const scroll = $('sidebar-scroll');
-  const top = scroll.scrollTop;
   const expanded = new Set(S.expanded || []);
   let html = '';
   html += `<button class="new-session-btn" data-action="new-general" type="button" title="A new conversation not tied to a project (runs in your home folder). Move it to a project later.">${icon('edit', 13)}<span>New Session</span></button>`;
@@ -428,11 +475,10 @@ function renderSidebar() {
     }
     html += `</div>`;
   }
-  if (html === ui.lastSidebarHtml) {
-    scroll.scrollTop = top;
-    return;
-  }
+  if (html === ui.lastSidebarHtml) return;
+  const top = scroll.scrollTop;
   scroll.innerHTML = html;
+  syncSpinners(scroll);
   ui.lastSidebarHtml = html;
   scroll.scrollTop = top;
 }
@@ -705,15 +751,21 @@ async function requestTerminalSwitch(id) {
   try {
     const res = await action('switchTerminal', { id });
     if (res && res.needsConfirm) {
-      renderToolbar();
+      resetTerminalSelect();
       openModal({ type: 'confirm-switch', id: res.id || id, name: res.name || id, running: res.running });
     } else if (!res || !res.switched) {
-      renderToolbar();
+      resetTerminalSelect();
     }
   } catch (err) {
-    renderToolbar();
+    resetTerminalSelect();
     apiError(err);
   }
+}
+
+// The switch did not happen: show the terminal that is still active.
+function resetTerminalSelect() {
+  const sel = $('terminal-select');
+  if (sel && S) sel.value = (S.terminals && S.terminals.active) || 'local';
 }
 
 function renderToolbar() {
@@ -721,20 +773,14 @@ function renderToolbar() {
   const tb = $('toolbar');
   const p = activeProvider();
   const project = activeProject();
-  const effort = (session && session.effort) || S.prefs.effort;
-  tb.innerHTML = `
+  const html = `
     <div class="tb-title">
       <div class="tb-project">${esc(project ? project.name : '')}</div>
       <div class="tb-path" title="${esc(project ? project.path : '')}">${esc(tilde(project ? project.path : ''))}</div>
     </div>
     <div class="tb-controls">
-      <div class="segmented" title="${esc(EFFORT_HELP[effort] + ' (this conversation only)')}">
-        ${['quick', 'standard', 'thorough']
-          .map(
-            (k) =>
-              `<button type="button" class="seg-btn ${effort === k ? 'active' : ''}" data-effort="${k}" title="${esc(EFFORT_HELP[k])}">${EFFORT_LABEL[k]}</button>`
-          )
-          .join('')}
+      <div class="segmented">
+        ${EFFORTS.map((e) => `<button type="button" class="seg-btn" data-effort="${e.raw}" title="${esc(e.help)}">${esc(e.label)}</button>`).join('')}
       </div>
       ${terminalSelectHtml()}
       ${p.offPeakHalfPrice ? '<div class="peak-wrap"><button type="button" id="rate-badge" class="rate-badge"></button><div id="peak-popover" class="peak-popover hidden"></div></div>' : ''}
@@ -743,6 +789,12 @@ function renderToolbar() {
       <button type="button" class="tb-btn ${S.prefs.showInspector ? 'active' : ''}" data-tb="inspector" title="Show or hide the info panel">${icon('info', 15)}<span>Info</span></button>
       <button type="button" class="tb-btn icon-only" data-tb="settings" title="Settings (Ctrl+,)">${icon('gear', 15)}</button>
     </div>`;
+  // Rebuilding would close an open terminal list, so only do it when something changed.
+  if (ui.toolbarHtml !== html) {
+    tb.innerHTML = html;
+    ui.toolbarHtml = html;
+  }
+  syncToolbarEffort();
   updateRateBadge();
   const terms = S.terminals || {};
   const activeTerm = (terms.list || []).find((t) => t.id === (terms.active || 'local'));
@@ -842,26 +894,14 @@ function isLongInput(text) {
   return s.split('\n').length > LONG_INPUT_LINES;
 }
 
+// Unchanged items keep their identity between updates, so their HTML is cached by object.
 function renderItem(item) {
   if (!item) return '';
-  let sig = '';
-  if (item.type === 'user') {
-    const imgSig = item.images ? item.images.map((img) => (img && img.data ? img.data.length : 0)).join(',') : '0';
-    sig = `u|${ui.expandedInputs.has(item.id) ? 1 : 0}|${item.text || ''}|${item.images ? item.images.length : 0}:${imgSig}|${item.files ? item.files.join('\n') : ''}`;
-  } else if (item.type === 'assistant') {
-    sig = `a|${item.text || ''}`;
-  } else if (item.type === 'tool') {
-    sig = `t|${ui.expandedTools.has(item.id) ? 1 : 0}|${item.result == null ? '\u0000' : item.result}|${item.isError ? 1 : 0}|${item.name || ''}|${item.summary || ''}`;
-  } else if (item.type === 'thinking') {
-    sig = `k|${ui.openThinking.has(item.id) ? 1 : 0}|${item.seconds || 0}|${item.text || ''}`;
-  } else if (item.type === 'note') {
-    sig = `n|${item.text || ''}`;
-  }
-  const cached = ui.itemCache.get(item.id);
-  if (cached && cached.sig === sig) return cached.html;
+  const open = ui.expandedInputs.has(item.id) || ui.expandedTools.has(item.id) || ui.openThinking.has(item.id);
+  const cached = ui.itemCache.get(item);
+  if (cached && cached.open === open) return cached.html;
   const html = renderItemHtml(item);
-  ui.itemCache.set(item.id, { sig, html });
-  if (ui.itemCache.size > 4000) ui.itemCache.clear();
+  ui.itemCache.set(item, { open, html });
   return html;
 }
 
@@ -911,7 +951,7 @@ function renderItemHtml(item) {
         <span class="bold mono">${esc(item.name)}</span>
         <span class="secondary mono ellipsis">${esc(item.summary || '')}</span>
       </button>
-      ${open && done ? `<pre class="tool-single-result mono">${esc(item.result)}</pre>` : ''}
+      ${open && done ? `<pre class="tool-single-result mono" data-fold="${esc(item.id)}">${esc(item.result)}</pre>` : ''}
     </div>`;
   }
   if (item.type === 'thinking') {
@@ -919,7 +959,7 @@ function renderItemHtml(item) {
     const label = (item.seconds || 0) >= 1 ? `Thought for ${Math.round(item.seconds)}s` : 'Thought';
     return `<div class="thinking-item">
       <button type="button" class="thinking-toggle" data-thinking-id="${esc(item.id)}">${icon(open ? 'chevronDown' : 'chevronRight', 11)}<span>${esc(label)}</span></button>
-      ${open ? `<div class="thinking-text">${esc(item.text || '')}</div>` : ''}
+      ${open ? `<div class="thinking-text" data-fold="${esc(item.id)}">${esc(item.text || '')}</div>` : ''}
     </div>`;
   }
   if (item.type === 'note') {
@@ -939,42 +979,33 @@ function renderStepRow(row) {
       ${diffHtml(row.added, row.removed)}
       ${detail ? `<span class="chev tiny">${icon(open ? 'chevronDown' : 'chevronRight', 10)}</span>` : ''}
     </button>
-    ${open && detail ? `<pre class="step-detail ${row.kind === null ? 'plain' : 'mono'}">${esc(detail)}</pre>` : ''}
+    ${open && detail ? `<pre class="step-detail ${row.kind === null ? 'plain' : 'mono'}" data-fold="${esc(row.id)}">${esc(detail)}</pre>` : ''}
   </div>`;
 }
 
 function renderToolGroup(block, live) {
   const items = block.items;
   const open = ui.openGroups.has(block.id);
-  const sig =
-    `${block.id}|${open ? 1 : 0}|${live ? 1 : 0}|${[...ui.openRows].join(',')}|` +
-    items
-      .map(
-        (it) =>
-          `${it.id}\u0001${it.result == null ? '\u0000' : it.result}\u0001${it.isError ? 1 : 0}\u0001${it.name || ''}\u0001${it.summary || ''}` +
-          (it.type === 'thinking' ? `\u0001${it.seconds || 0}\u0001${it.text || ''}` : '')
-      )
-      .join('\u0002');
-  const cached = ui.groupCache.get(block.id);
-  if (cached && cached.sig === sig) return cached.html;
+  const c = ui.groupCache.get(block.id);
+  if (
+    c &&
+    c.open === open &&
+    c.live === live &&
+    c.foldVersion === ui.foldVersion &&
+    c.items.length === items.length &&
+    c.items.every((it, i) => it === items[i])
+  ) {
+    return c.html;
+  }
   const html = renderToolGroupHtml(block, items, live, open);
-  ui.groupCache.set(block.id, { sig, html });
-  if (ui.groupCache.size > 1500) ui.groupCache.clear();
+  ui.groupCache.set(block.id, { open, live, foldVersion: ui.foldVersion, items, html });
   return html;
 }
 
 function renderToolGroupHtml(block, items, live, open) {
-  let rows = [];
-  let headline = '';
-  let current = null;
-  try {
-    rows = pure.stepRows(items, S ? S.home : '');
-    current = live ? pure.stepLiveLine(items) : null;
-    headline = current || pure.stepHeadline(items);
-  } catch {
-    rows = [];
-    headline = '';
-  }
+  const rows = tools.stepRows(items, S ? S.home : '');
+  const current = live ? tools.liveLine(items) : null;
+  const headline = current || tools.headline(items);
   const added = rows.reduce((a, r) => a + (r.added || 0), 0);
   const removed = rows.reduce((a, r) => a + (r.removed || 0), 0);
   const failed = rows.some((r) => r.failed);
@@ -987,7 +1018,7 @@ function renderToolGroupHtml(block, items, live, open) {
       <span class="chev small">${icon(open ? 'chevronDown' : 'chevronRight', 11)}</span>
     </button>`;
   if (open && rows.length) {
-    html += `<div class="tool-card">`;
+    html += `<div class="tool-card" data-fold="${esc(block.id)}">`;
     rows.forEach((r, i) => {
       if (i > 0) html += `<div class="tool-divider"></div>`;
       html += renderStepRow(r);
@@ -998,75 +1029,87 @@ function renderToolGroupHtml(block, items, live, open) {
   return html;
 }
 
-function renderChat() {
-  if (!S) return;
-  const inner = $('chat-inner');
-  const sel = S.selection;
-  const isImported = sel && sel.kind === 'claude';
-  if (!session || session.key !== S.selectionKey) {
-    ui.keepScroll = false;
-    ui.lastChatKey = null;
-    ui.lastChatHtml = '';
-    inner.innerHTML = `<div class="loading-row">${spin(false)}<span>Loading conversation…</span></div>`;
-    $('composer-area').classList.toggle('hidden', isImported);
-    return;
-  }
-  const project = activeProject();
+const LOADING_HTML = `<div class="loading-row">${spin(false)}<span>Loading conversation…</span></div>`;
+
+function chatEntries(isImported) {
   const items = session.items || [];
-  let html = '';
+  const entries = [];
   if (session.loading) {
-    html += `<div class="loading-row">${spin(false)}<span>Loading conversation…</span></div>`;
+    entries.push({ key: 'loading', html: LOADING_HTML });
   } else if (items.length === 0) {
-    let text;
-    if (project && project.id === GENERAL_ID) {
-      text = `New session (General). Runs on ${activeProvider().name} in your home folder; move it to a project anytime.`;
-    } else {
-      text = `New session in ${project ? project.name : ''}. Runs on ${activeProvider().name}; nothing goes to Claude.`;
-    }
-    html += `<div class="empty-hint">${esc(text)}</div>`;
-  } else if (isImported) {
-    html += items.map((it) => renderItem(it)).join('');
+    const project = activeProject();
+    const text =
+      project && project.id === GENERAL_ID
+        ? `New session (General). Runs on ${activeProvider().name} in your home folder; move it to a project anytime.`
+        : `New session in ${project ? project.name : ''}. Runs on ${activeProvider().name}; nothing goes to Claude.`;
+    entries.push({ key: 'empty', html: `<div class="empty-hint">${esc(text)}</div>` });
   } else {
-    let blocks = [];
-    try {
-      blocks = pure.groupBlocks(items);
-    } catch {
-      blocks = items.map((it) => ({ kind: 'single', item: it, id: it.id }));
-    }
-    const lastId = blocks.length ? blocks[blocks.length - 1].id : null;
-    for (const b of blocks) {
-      if (b.kind === 'single') html += renderItem(b.item);
-      else html += renderToolGroup(b, !!session.busy && b.id === lastId);
-    }
+    const blocks = isImported ? items.map((item) => ({ kind: 'single', item })) : tools.groupBlocks(items);
+    blocks.forEach((b, i) => {
+      if (b.kind === 'tools') entries.push({ key: b.id, html: renderToolGroup(b, !!session.busy && i === blocks.length - 1) });
+      else if (b.item) entries.push({ key: `${b.item.type}-${b.item.id}`, html: renderItem(b.item) });
+    });
   }
   if (session.busy && !isImported) {
-    html += `<div class="working-row">${spin(false)}<span>Working…</span></div>`;
+    entries.push({ key: 'working', html: `<div class="working-row">${spin(false)}<span>Working…</span></div>` });
   }
-  // Replacing innerHTML collapses #chat-inner and makes the scroller clamp to the top, so
-  // remember the position and put it back: follow the newest message only when the owner is
-  // at the bottom, and keep the reading spot when a fold is opened or closed.
-  if (ui.lastChatKey === session.key && ui.lastChatHtml === html) {
-    updateJumpButton();
-    $('composer-area').classList.toggle('hidden', !!isImported);
+  return entries.filter((e) => e.html);
+}
+
+function showChatLoading() {
+  ui.lastChatKey = null;
+  ui.chatBlocks = patchBlocks($('chat-inner'), [{ key: 'loading', html: LOADING_HTML }], ui.chatBlocks, false);
+}
+
+function renderChat() {
+  if (!S) return;
+  const isImported = !!(S.selection && S.selection.kind === 'claude');
+  const area = $('composer-area');
+  if (area.classList.contains('hidden') !== isImported) {
+    area.classList.toggle('hidden', isImported);
+    resizeTextarea(); // it has no size while hidden
+  }
+  if (!session || session.key !== S.selectionKey) {
+    // The conversation normally follows within a frame; only show the spinner when it doesn't.
+    ui.keepScroll = false;
+    if (!ui.chatLoadingTimer) ui.chatLoadingTimer = setTimeout(showChatLoading, 120);
     return;
   }
+  clearTimeout(ui.chatLoadingTimer);
+  ui.chatLoadingTimer = null;
+  const sameChat = ui.lastChatKey === session.key;
+  if (!sameChat) ui.groupCache.clear();
+  // Only what is new in an open conversation fades in, not a history being opened.
+  const animate = sameChat && !ui.chatBlocks.has('loading');
+  ui.chatBlocks = patchBlocks($('chat-inner'), chatEntries(isImported), ui.chatBlocks, animate);
+  ui.lastChatKey = session.key;
+  // Follow the newest message only when the owner is at the bottom, and keep the reading spot
+  // when a fold is opened or closed.
   const sc = $('chat-scroll');
-  const keepTop = sc.scrollTop;
   const keepSpot = ui.keepScroll;
   ui.keepScroll = false;
-  inner.innerHTML = html;
-  ui.lastChatKey = session.key;
-  ui.lastChatHtml = html;
   if (!keepSpot && (ui.scrollToBottomPending || ui.followBottom)) {
     sc.scrollTop = sc.scrollHeight;
     ui.scrollToBottomPending = false;
     ui.followBottom = true;
   } else {
-    sc.scrollTop = keepTop;
     ui.followBottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80;
   }
   updateJumpButton();
-  $('composer-area').classList.toggle('hidden', !!isImported);
+}
+
+// Open or close one fold in the chat; its content fades in when it opens.
+function toggleFold(set, id, el) {
+  const opening = !set.has(id);
+  if (opening) set.add(id);
+  else set.delete(id);
+  ui.foldVersion += 1;
+  ui.keepScroll = true;
+  const block = el.closest('#chat-inner > *');
+  renderChat();
+  if (!opening || !block) return;
+  const content = [...block.querySelectorAll('[data-fold]')].find((n) => n.getAttribute('data-fold') === id);
+  if (content) content.classList.add('opening');
 }
 
 function updateJumpButton() {
@@ -1074,9 +1117,7 @@ function updateJumpButton() {
   const btn = $('jump-btn');
   if (!sc || !btn) return;
   const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
-  const show = dist > 260;
-  btn.classList.toggle('hidden', !show);
-  btn.innerHTML = icon('arrowDown', 15);
+  btn.classList.toggle('away', dist <= 260);
 }
 
 function wireChat() {
@@ -1090,48 +1131,27 @@ function wireChat() {
     }
     const group = e.target.closest('.tool-headline');
     if (group) {
-      const id = group.getAttribute('data-group');
-      if (ui.openGroups.has(id)) ui.openGroups.delete(id);
-      else ui.openGroups.add(id);
-      ui.keepScroll = true;
-      renderChat();
+      toggleFold(ui.openGroups, group.getAttribute('data-group'), group);
       return;
     }
     const row = e.target.closest('.step-line');
     if (row) {
-      if (row.disabled) return;
-      const id = row.getAttribute('data-row');
-      if (ui.openRows.has(id)) ui.openRows.delete(id);
-      else ui.openRows.add(id);
-      ui.keepScroll = true;
-      renderChat();
+      if (!row.disabled) toggleFold(ui.openRows, row.getAttribute('data-row'), row);
       return;
     }
     const think = e.target.closest('.thinking-toggle');
     if (think) {
-      const id = think.getAttribute('data-thinking-id');
-      if (ui.openThinking.has(id)) ui.openThinking.delete(id);
-      else ui.openThinking.add(id);
-      ui.keepScroll = true;
-      renderChat();
+      toggleFold(ui.openThinking, think.getAttribute('data-thinking-id'), think);
       return;
     }
     const inputTgl = e.target.closest('.user-toggle');
     if (inputTgl) {
-      const id = inputTgl.getAttribute('data-input-toggle');
-      if (ui.expandedInputs.has(id)) ui.expandedInputs.delete(id);
-      else ui.expandedInputs.add(id);
-      ui.keepScroll = true;
-      renderChat();
+      toggleFold(ui.expandedInputs, inputTgl.getAttribute('data-input-toggle'), inputTgl);
       return;
     }
     const tgl = e.target.closest('.tool-single-line');
     if (tgl) {
-      const id = tgl.getAttribute('data-tool-toggle');
-      if (ui.expandedTools.has(id)) ui.expandedTools.delete(id);
-      else ui.expandedTools.add(id);
-      ui.keepScroll = true;
-      renderChat();
+      toggleFold(ui.expandedTools, tgl.getAttribute('data-tool-toggle'), tgl);
       return;
     }
     const copy = e.target.closest('.copy-btn');
@@ -1165,16 +1185,19 @@ function wireChat() {
     if (!ui.ignoreScrollUntil || Date.now() > ui.ignoreScrollUntil) ui.followBottom = dist < 80;
     updateJumpButton();
   });
+  $('jump-btn').innerHTML = icon('arrowDown', 15);
   $('jump-btn').addEventListener('click', () => {
     const sc2 = $('chat-scroll');
-    sc2.scrollTo({ top: sc2.scrollHeight, behavior: 'smooth' });
+    ui.ignoreScrollUntil = Date.now() + 600; // the glide down is not the owner scrolling away
     ui.followBottom = true;
+    sc2.scrollTo({ top: sc2.scrollHeight, behavior: 'smooth' });
   });
   let resizeTimer = null;
   window.addEventListener('resize', () => {
     const el = $('chat-scroll');
     if (!el) return;
     ui.ignoreScrollUntil = Date.now() + 400;
+    resizeTextarea();
     if (ui.followBottom) el.scrollTop = el.scrollHeight;
     updateJumpButton();
     if (resizeTimer) clearTimeout(resizeTimer);
@@ -1255,12 +1278,11 @@ function renderQuestionCard(req) {
       for (const opt of q.options) {
         const chosen = picks.has(opt.label);
         body += `<button type="button" class="q-option ${chosen ? 'selected' : ''}" data-qid="${q.id}" data-label="${esc(opt.label)}">
-          <span class="q-mark ${chosen ? 'on' : ''}">${chosen ? (q.multiSelect ? icon('checkCircle', 16) : icon('checkCircle', 16)) : icon('circle', 16)}</span>
+          <span class="q-mark ${chosen ? 'on' : ''}">${icon(chosen ? 'checkCircle' : 'circle', 16)}</span>
           <span class="q-opt-body"><span class="q-opt-label">${esc(opt.label)}</span>${opt.detail ? `<span class="q-opt-detail">${esc(opt.detail)}</span>` : ''}</span>
         </button>`;
       }
-      const otherVal = st.others[q.id] || '';
-      body += `<input type="text" class="q-other" data-qother="${q.id}" placeholder="Other answer…" value="${esc(otherVal)}" />`;
+      body += `<input type="text" class="q-other" data-qother="${q.id}" placeholder="Other answer…" />`;
       body += `</div>`;
     }
     body += `</div>`;
@@ -1314,62 +1336,65 @@ function updateQuestionSubmitState() {
   if (btn) btn.disabled = !all;
 }
 
-function renderCards() {
-  if (!S) return;
-  const cards = $('cards');
+function cardsHtml() {
   const sel = S.selection;
+  if (!session || session.key !== S.selectionKey) return '';
   if (sel && sel.kind === 'claude') {
-    if (!session || session.key !== S.selectionKey) {
-      cards.innerHTML = '';
-      return;
-    }
     const info = infoForSelection(sel);
     const project = activeProject();
     const size =
       info && info.size > 3000000
         ? `Long conversation (${formatBytes(info.size)}). Continuing resends its history; a New Task is cheaper.`
         : `Continuing copies it into ${project ? project.name : ''}; the original stays untouched.`;
-    cards.innerHTML = `<div class="imported-bar">
+    return `<div class="imported-bar">
       <div class="imported-text"><div class="bold">From Claude Code · read-only</div><div class="secondary small">${esc(size)}</div></div>
       <button type="button" class="primary-btn" data-card="continue-claude">Continue with ${esc(activeProvider().name)}</button>
     </div>`;
-    return;
-  }
-  if (!session || session.key !== S.selectionKey) {
-    cards.innerHTML = '';
-    return;
   }
   let html = '';
+  const pending = session.pending || [];
   const dismissedAt = ui.dismissedGuard.get(S.selectionKey) || 0;
-  if (
-    S.prefs.autoCompact === 'off' &&
-    session.contextUsed > Math.max(300000, dismissedAt + 100000) &&
-    !session.busy &&
-    (session.pending || []).length === 0
-  ) {
+  if (S.prefs.autoCompact === 'off' && session.contextUsed > Math.max(300000, dismissedAt + 100000) && !session.busy && !pending.length) {
     html += renderContextGuard();
   }
-  const pending = session.pending || [];
-  if (pending.length) {
-    const req = pending[0];
-    if (req.toolName === 'AskUserQuestion') html += renderQuestionCard(req);
-    else html += renderApprovalCard(req);
-  }
-  // Replacing innerHTML resets the scroll of the question list and approval detail; keep it
-  // for the same card, but start a different request's card at the top.
-  const prevCard = cards.querySelector('.approval-card');
-  const prevReq = prevCard ? prevCard.getAttribute('data-req-id') : null;
-  const prevQ = cards.querySelector('.question-list');
-  const prevQTop = prevQ ? prevQ.scrollTop : 0;
-  const prevBody = cards.querySelector('.approval-body');
-  const prevBodyTop = prevBody ? prevBody.scrollTop : 0;
+  if (pending.length) html += pending[0].toolName === 'AskUserQuestion' ? renderQuestionCard(pending[0]) : renderApprovalCard(pending[0]);
+  return html;
+}
+
+function renderCards() {
+  if (!S) return;
+  const html = cardsHtml();
+  // Rebuilding a card takes the focus away from an answer being typed.
+  if (html === ui.cardsHtml) return;
+  ui.cardsHtml = html;
+  const cards = $('cards');
+  const reqIdOf = () => {
+    const card = cards.querySelector('.approval-card');
+    return card ? card.getAttribute('data-req-id') : null;
+  };
+  const wasEmpty = !cards.firstElementChild;
+  const prevReq = reqIdOf();
+  const tops = ['.question-list', '.approval-body'].map((q) => [q, (cards.querySelector(q) || {}).scrollTop || 0]);
+  const typing = document.activeElement && document.activeElement.closest('#cards .q-other');
+  const caret = typing && [typing.getAttribute('data-qother'), typing.selectionStart, typing.selectionEnd];
   cards.innerHTML = html;
-  const nextCard = cards.querySelector('.approval-card');
-  if (prevReq && nextCard && nextCard.getAttribute('data-req-id') === prevReq) {
-    const nextQ = cards.querySelector('.question-list');
-    if (nextQ) nextQ.scrollTop = prevQTop;
-    const nextBody = cards.querySelector('.approval-body');
-    if (nextBody) nextBody.scrollTop = prevBodyTop;
+  const req = session && (session.pending || [])[0];
+  cards.querySelectorAll('.q-other').forEach((inp) => {
+    inp.value = questionState(req).others[inp.getAttribute('data-qother')] || '';
+  });
+  if (!wasEmpty && prevReq === reqIdOf()) {
+    // Same card: keep the scroll position and the caret. A new one starts at the top.
+    for (const [q, top] of tops) {
+      const el = cards.querySelector(q);
+      if (el) el.scrollTop = top;
+    }
+    const inp = caret && cards.querySelector(`.q-other[data-qother="${caret[0]}"]`);
+    if (inp) {
+      inp.focus({ preventScroll: true });
+      inp.setSelectionRange(caret[1], caret[2]);
+    }
+  } else if (cards.firstElementChild) {
+    cards.firstElementChild.classList.add('enter');
   }
   updateQuestionSubmitState();
 }
@@ -1471,6 +1496,7 @@ function wireCards() {
         });
       }
     }
+    ui.cardsHtml = cardsHtml(); // the card already shows this; don't rebuild it mid-typing
     updateQuestionSubmitState();
   });
 }
@@ -1510,21 +1536,10 @@ function renderSlashMenu() {
     }
     return;
   }
-  const desc = {
-    compact: 'Summarize the conversation to free context',
-    clear: 'Start a new task',
-    context: 'Show what fills the context',
-    init: 'Create a CLAUDE.md for this project',
-    'code-review': 'Review the current changes',
-    'security-review': 'Security review of pending changes',
-    simplify: 'Clean up the changed code',
-    roundtable: 'Expert panel discussion',
-    pm: 'Project manager check',
-  };
   const html = list
     .map(
       (cmd, i) =>
-        `<button type="button" class="slash-row ${i === 0 ? 'active' : ''}" data-slash="${esc(cmd)}"><span class="slash-cmd mono">/${esc(cmd)}</span><span class="slash-desc">${esc(desc[cmd] || '')}</span></button>`
+        `<button type="button" class="slash-row ${i === 0 ? 'active' : ''}" data-slash="${esc(cmd)}"><span class="slash-cmd mono">/${esc(cmd)}</span><span class="slash-desc">${esc(config.slashDescriptions[cmd] || '')}</span></button>`
     )
     .join('');
   if (ui.slashHtml !== html) {
@@ -1613,7 +1628,6 @@ function renderComposerState() {
       sendBtn.dataset.icon = 'arrowUp';
     }
     sendBtn.title = busy ? 'Queue message (Return)' : 'Send (Return)';
-    sendBtn.classList.remove('busy');
     const empty = composerDraft.trim() === '' && composerAttachments.length === 0;
     sendBtn.classList.toggle('disabled', empty);
     sendBtn.disabled = empty;
@@ -1923,7 +1937,11 @@ async function sendMessage() {
     action('send', { text, attachments: atts }).catch(apiError);
     return;
   }
+  const sentKey = activeKey;
+  const sentDraft = composerDraft;
+  const sentAttachments = composerAttachments;
   const wasBusy = !!session.busy;
+  clearTimeout(ui.saveDraftTimer);
   composerDraft = '';
   composerAttachments = [];
   if (activeKey) {
@@ -1942,14 +1960,14 @@ async function sendMessage() {
   try {
     await action('send', { text, attachments: atts });
   } catch (err) {
+    // Not delivered (the other terminal is unreachable, a file is too large): give it back.
+    if (activeKey === sentKey && composerDraft === '' && !composerAttachments.length) {
+      composerAttachments = sentAttachments;
+      ui.attachments.set(sentKey, sentAttachments.slice());
+      setDraft(sentDraft);
+    }
     apiError(err);
   }
-}
-
-function wireComposerPreloader() {
-  // Attach button icon before the first render.
-  const ab = $('attach-btn');
-  if (ab) ab.innerHTML = icon('paperclip', 16);
 }
 
 // ---------- Inspector ----------
@@ -1959,7 +1977,7 @@ function inspRow(k, v, title) {
 }
 
 function inspSection(title, content) {
-  return `<div class="insp-section"><div class="insp-section-title">${esc(title)}</div>${content}</div>`;
+  return { key: title, html: `<div class="insp-section"><div class="insp-section-title">${esc(title)}</div>${content}</div>` };
 }
 
 function procElapsed(startedAt) {
@@ -1967,9 +1985,17 @@ function procElapsed(startedAt) {
   return durationStr(Math.max(0, Math.floor(ms / 1000)));
 }
 
+function tickProcesses() {
+  document.querySelectorAll('.proc-time').forEach((el) => {
+    const start = Number(el.getAttribute('data-start'));
+    const text = start ? procElapsed(start) : '';
+    if (el.textContent !== text) el.textContent = text;
+  });
+}
+
 function renderProcesses(s) {
   const procs = (s && s.processes) || [];
-  if (!procs.length) return '';
+  if (!procs.length) return null;
   const rows = procs
     .map((p) => {
       const bg = p.kind === 'background';
@@ -1980,7 +2006,7 @@ function renderProcesses(s) {
         : `${label}${sum ? ': ' + sum : ''}`;
       return `<div class="proc-row" title="${esc(title)}">${spin(true)}<span class="proc-name">${esc(label)}</span><span class="proc-sum">${esc(
         sum
-      )}</span><span class="proc-time" data-start="${Number(p.startedAt) || 0}">${esc(procElapsed(p.startedAt))}</span><button type="button" class="proc-stop" data-proc-stop="${esc(p.id)}" title="${bg ? 'Stop this background task' : 'Stop the running tool (stops this turn)'}">${icon('stop', 11)}</button></div>`;
+      )}</span><span class="proc-time" data-start="${Number(p.startedAt) || 0}"></span><button type="button" class="proc-stop" data-proc-stop="${esc(p.id)}" title="${bg ? 'Stop this background task' : 'Stop the running tool (stops this turn)'}">${icon('stop', 11)}</button></div>`;
     })
     .join('');
   return inspSection('Processes', rows);
@@ -1997,13 +2023,13 @@ function renderInspector() {
   const project = activeProject();
   const provider = activeProvider();
   const s = session && session.key === S.selectionKey ? session : null;
-  let html = '';
-  html += inspSection(
+  const sections = [];
+  sections.push(inspSection(
     'Environment',
     inspRow('Folder', project ? basenameAny(project.path) : '', project ? tilde(project.path) : '') +
       inspRow('Provider', provider.name || '') +
       inspRow('Model', String(provider.mainModel || '').replace(/\[1m\]/g, ''))
-  );
+  ));
 
   let usage = '';
   if (String(provider.baseURL || '').includes('api.deepseek.com')) {
@@ -2032,7 +2058,7 @@ function renderInspector() {
     usage += inspRow('Cost (est.)', '¥' + (Number(s.costCNY) || 0).toFixed(2));
     usage += inspRow('Active', durationStr(s.activeSeconds));
   }
-  html += inspSection('Usage', usage);
+  sections.push(inspSection('Usage', usage));
 
   if (s) {
     const used = Number(s.contextUsed) || 0;
@@ -2043,22 +2069,23 @@ function renderInspector() {
       autoLimit = pure.autoCompactAutoLimit(s.contextWindow, s.stepsPerTurn, provider.mainPrice);
     } catch {}
     const cur = S.prefs.autoCompact || 'auto';
-    const opts = AUTO_COMPACT_CHOICES.map(([v, l]) => {
+    const opts = config.autoCompactChoices.map(([v, l]) => {
       const label = v === 'auto' ? `Auto (${Math.floor(autoLimit / 1000)}K)` : l;
       return `<option value="${v}" ${cur === v ? 'selected' : ''}>${esc(label)}</option>`;
     }).join('');
-    html += inspSection(
+    sections.push(inspSection(
       'Context',
       `<div class="ctx-line"><span class="mono-num">${shortNum(used)} / ${shortNum(limit)}</span><span class="secondary">${Math.round(pct)}%</span></div>
       <div class="ctx-bar"><div class="ctx-fill ${pct > 70 ? 'danger' : ''}" style="width:${Math.min(100, Math.max(0, pct))}%"></div></div>
       <button type="button" class="insp-btn" data-insp="compact" ${s.busy || !s.sessionID ? 'disabled' : ''} title="Summarize the conversation so far to free context (same as /compact)">${icon('compress', 14)}<span>${s.compacting ? 'Compacting…' : 'Compact'}</span></button>
       <div class="insp-row"><span class="k">Auto-compact at</span><select id="autocompact-select" title="After a turn, compact when the context is over this size. Auto weighs the cost of compacting against what it saves on later steps, kept between 250K and 400K.">${opts}</select></div>`
-    );
+    ));
   } else {
-    html += inspSection('Context', '');
+    sections.push(inspSection('Context', ''));
   }
 
-  if (s) html += renderProcesses(s);
+  const procs = renderProcesses(s);
+  if (procs) sections.push(procs);
 
   if (s && s.outputs && s.outputs.length) {
     const all = [...s.outputs].reverse();
@@ -2073,14 +2100,12 @@ function renderInspector() {
     if (s.outputs.length > 5) {
       out += `<button type="button" class="link-btn" data-insp="toggle-outputs">${showAll ? 'Show fewer' : `Show all (${s.outputs.length})`}</button>`;
     }
-    html += inspSection('Outputs', out);
+    sections.push(inspSection('Outputs', out));
   }
-  if (ui.inspectorSelKey === S.selectionKey && ui.lastInspectorHtml === html) return;
-  const keepTop = ui.inspectorSelKey === S.selectionKey ? ins.scrollTop : 0;
+  ui.inspBlocks = patchBlocks(ins, sections, ui.inspBlocks, false);
+  tickProcesses();
+  if (ui.inspectorSelKey !== S.selectionKey) ins.scrollTop = 0;
   ui.inspectorSelKey = S.selectionKey;
-  ui.lastInspectorHtml = html;
-  ins.innerHTML = html;
-  ins.scrollTop = keepTop;
 }
 
 function wireInspector() {
@@ -2122,8 +2147,10 @@ function wireInspector() {
 // ---------- Modals: alert, rename, key, FAQ, settings ----------
 
 function openModal(modal) {
+  const fresh = !$('modal-root').firstElementChild;
   ui.modal = modal;
   renderModal();
+  if (fresh) $('modal-root').firstElementChild.classList.add('appear');
 }
 
 function closeModal() {
@@ -2435,8 +2462,7 @@ function wireModals() {
     const m = ui.modal;
     if (!m || m.type !== 'settings') return;
     const t = e.target;
-    if (t.id === 'set-effort') action('setDefaultEffort', t.value).catch(apiError);
-    else if (t.id === 'set-zoom') action('setPref', { key: 'textZoom', value: parseFloat(t.value) }).catch(apiError);
+    if (t.hasAttribute('data-prov-field')) updateSettingsProviderFromDom();
   });
 
   root.addEventListener('change', (e) => {
@@ -2450,13 +2476,6 @@ function wireModals() {
     else if (t.hasAttribute('data-prov-field')) {
       updateSettingsProviderFromDom();
     }
-  });
-
-  root.addEventListener('input', (e) => {
-    const m = ui.modal;
-    if (!m || m.type !== 'settings') return;
-    const t = e.target;
-    if (t && t.hasAttribute('data-prov-field')) updateSettingsProviderFromDom();
   });
 
   root.addEventListener('keydown', (e) => {
@@ -2629,10 +2648,8 @@ function renderSettingsModal() {
   const tab = ui.settingsTab;
   let body = '';
   if (tab === 'general') {
-    const effortOpts = ['quick', 'standard', 'thorough']
-      .map((k) => `<option value="${k}" ${S.prefs.effort === k ? 'selected' : ''}>${EFFORT_LABEL[k]}</option>`)
-      .join('');
-    const zoomOpts = TEXT_ZOOM_STEPS.map((z) => `<option value="${z}" ${Math.abs(z - (Number(S.prefs.textZoom) || 1)) < 0.001 ? 'selected' : ''}>${Math.round(z * 100)}%</option>`).join('');
+    const effortOpts = EFFORTS.map((e) => `<option value="${e.raw}" ${S.prefs.effort === e.raw ? 'selected' : ''}>${esc(e.label)}</option>`).join('');
+    const zoomOpts = config.textZoomSteps.map((z) => `<option value="${z}" ${Math.abs(z - (Number(S.prefs.textZoom) || 1)) < 0.001 ? 'selected' : ''}>${Math.round(z * 100)}%</option>`).join('');
     body = `<div class="settings-general">
       <div class="form-row"><span class="form-label">Effort</span><select id="set-effort">${effortOpts}</select></div>
       <div class="caption">${esc(EFFORT_HELP[S.prefs.effort])} Default for new conversations; each conversation remembers its own.</div>
@@ -2727,19 +2744,12 @@ function wireProviderEditor() {
   }
 }
 
-function openSettings(tab = 'general', keepModal = false) {
+function openSettings(tab = 'general') {
   if (!S) return;
   ui.settingsOpen = true;
   ui.settingsTab = tab;
   ui.settingsAddOpen = false;
-  ui.settingsProviders = JSON.parse(JSON.stringify(S.providers || []));
-  if (!ui.settingsSelected || !ui.settingsProviders.some((p) => p.id === ui.settingsSelected)) {
-    ui.settingsSelected = ui.settingsProviders.some((p) => p.id === S.activeProviderId)
-      ? S.activeProviderId
-      : ui.settingsProviders[0]
-      ? ui.settingsProviders[0].id
-      : null;
-  }
+  syncSettingsProviders();
   openModal({ type: 'settings' });
 }
 
@@ -2784,12 +2794,7 @@ function wireGlobal() {
   document.body.classList.remove('dark');
   setInterval(updateRateBadge, 60000);
   // Keep the Processes elapsed times ticking even when no session update arrives.
-  setInterval(() => {
-    document.querySelectorAll('.proc-time').forEach((el) => {
-      const start = Number(el.getAttribute('data-start'));
-      if (start) el.textContent = procElapsed(start);
-    });
-  }, 1000);
+  setInterval(tickProcesses, 1000);
 }
 
 function handleCommand(cmd) {
@@ -2812,7 +2817,6 @@ wireToolbar();
 wireChat();
 wireCards();
 wireComposer();
-wireComposerPreloader();
 wireInspector();
 wireModals();
 wireGlobal();

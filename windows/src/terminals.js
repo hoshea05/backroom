@@ -60,17 +60,16 @@ const REMOTE_ALLOWED = new Set([
   'editBlocked',
 ]);
 
-// Actions handled by the terminal manager itself rather than by a store handler.
-const TERMINAL_ACTIONS = new Set(['switchTerminal', 'listTerminals', 'setLocalHost']);
-
 const MAX_UPLOAD = 30 * 1024 * 1024;
 
+/** Conversations working on a turn or still running a background command. A new one is stored
+ * under two keys until its file exists, so each is counted once; an idle process does not count. */
 function countRunning(store) {
-  let n = 0;
   const sessions = store && store.sessions;
   if (!sessions || typeof sessions.values !== 'function') return 0;
-  for (const s of sessions.values()) {
-    if (s && (s.busy || s.running)) n += 1;
+  let n = 0;
+  for (const s of new Set(sessions.values())) {
+    if (s && (s.busy || (s.bgTasks || []).some((t) => t.status === 'running'))) n += 1;
   }
   return n;
 }
@@ -123,11 +122,6 @@ class TerminalManager extends EventEmitter {
 
   get isRemote() {
     return this.active !== 'local';
-  }
-
-  setHostStatus(status) {
-    this.hostStatus = { ...this.hostStatus, ...status, port: status.port || this.hostStatus.port || this.port };
-    this.reemit();
   }
 
   decorate(state) {
@@ -271,10 +265,7 @@ class TerminalManager extends EventEmitter {
   async ready() {
     // Send the current snapshot right away, then refresh the machine list in the background.
     this.listTerminals({ fresh: true })
-      .then(() => {
-        const changed = this.list.length > 0;
-        if (changed) this.reemit();
-      })
+      .then(() => this.reemit())
       .catch(() => {});
     if (this.active === 'local') this.store.pushAll();
     else this.reemit();
@@ -382,4 +373,4 @@ class TerminalManager extends EventEmitter {
   }
 }
 
-module.exports = { TerminalManager, countRunning, REMOTE_ALLOWED, LOCAL_ONLY_ACTIONS, TERMINAL_ACTIONS };
+module.exports = { TerminalManager, countRunning, REMOTE_ALLOWED, LOCAL_ONLY_ACTIONS };

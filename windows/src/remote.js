@@ -65,20 +65,6 @@ class RemoteClient extends EventEmitter {
     this.emit('status', { status: next, error: error || null, previous: prev });
   }
 
-  async ping(timeoutMs = 1000) {
-    try {
-      const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), timeoutMs);
-      const res = await this.fetchImpl(`${this.baseUrl}/ping`, { signal: ctl.signal });
-      clearTimeout(timer);
-      if (!res.ok) return null;
-      const json = await res.json();
-      return json && json.app === 'backroom' ? json : null;
-    } catch {
-      return null;
-    }
-  }
-
   start() {
     if (this.started) return;
     this.started = true;
@@ -307,21 +293,16 @@ class RemoteClient extends EventEmitter {
 
   async fetchImage(key, itemID, index, signal, timeoutMs = 120000) {
     const qs = new URLSearchParams({ key, item: itemID, index: String(index) });
-    const timer = setTimeout(() => {
-      try {
-        if (signal) signal.abort();
-      } catch {}
-    }, timeoutMs);
-    if (timer.unref) timer.unref();
+    const timeout = AbortSignal.timeout(timeoutMs);
     try {
-      const res = await this.fetchImpl(`${this.baseUrl}/image?${qs}`, signal ? { signal } : {});
+      const res = await this.fetchImpl(`${this.baseUrl}/image?${qs}`, {
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
       if (!res || !res.ok) return null;
       const buf = Buffer.from(await res.arrayBuffer());
       return buf.length ? buf.toString('base64') : null;
     } catch {
       return null;
-    } finally {
-      clearTimeout(timer);
     }
   }
 
@@ -359,21 +340,17 @@ class RemoteClient extends EventEmitter {
 
   async rpc(name, payload, timeoutMs = 120000) {
     if (this.stopped) throw new Error(`${this.name} is not connected`);
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), timeoutMs);
     let res;
     try {
       res = await this.fetchImpl(`${this.baseUrl}/rpc`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, payload: payload === undefined ? null : payload }),
-        signal: ctl.signal,
+        signal: AbortSignal.timeout(timeoutMs),
       });
-    } catch (err) {
-      clearTimeout(timer);
+    } catch {
       throw new Error(`Cannot reach ${this.name}`);
     }
-    clearTimeout(timer);
     let json = null;
     try {
       json = await res.json();

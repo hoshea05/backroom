@@ -4,6 +4,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { readJson, writeJson } = require('./jsonfile');
 
 function chars(s) {
   return [...String(s || '')];
@@ -21,7 +22,6 @@ function slug(p) {
   }
   return out;
 }
-
 
 function readHistory(file) {
   let data;
@@ -198,33 +198,19 @@ function createSessionIndex(paths) {
   }
 
   function names() {
-    try {
-      const d = JSON.parse(fs.readFileSync(namesFile, 'utf8'));
-      return d && typeof d === 'object' ? d : {};
-    } catch {
-      return {};
-    }
+    return readJson(namesFile, {});
   }
 
   function rename(id, to) {
     const d = { ...names() };
     if (!to || !String(to).trim()) delete d[id];
     else d[id] = String(to);
-    try {
-      fs.mkdirSync(path.dirname(namesFile), { recursive: true });
-      fs.writeFileSync(namesFile, JSON.stringify(d));
-    } catch {
-      // ignore
-    }
+    writeJson(namesFile, d);
   }
 
   function efforts() {
-    try {
-      const d = JSON.parse(fs.readFileSync(effortsFile, 'utf8'));
-      return d && typeof d === 'object' && !Array.isArray(d) ? d : {};
-    } catch {
-      return {};
-    }
+    const d = readJson(effortsFile, {});
+    return Array.isArray(d) ? {} : d;
   }
 
   // Remembers the Effort level chosen in one conversation (shared file name with the Mac line).
@@ -233,42 +219,11 @@ function createSessionIndex(paths) {
     const d = { ...efforts() };
     if (d[id] === raw) return;
     d[id] = String(raw);
-    try {
-      fs.mkdirSync(path.dirname(effortsFile), { recursive: true });
-      fs.writeFileSync(effortsFile, JSON.stringify(d));
-    } catch {
-      // ignore
-    }
-  }
-
-  function messageText(msg, filterHint) {
-    if (!msg) return '';
-    if (typeof msg.content === 'string') return msg.content;
-    if (Array.isArray(msg.content)) {
-      return msg.content
-        .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
-        .map((b) => b.text)
-        .filter((t) => !(filterHint && t.startsWith('<backroom-hint>')))
-        .join(' ');
-    }
-    return '';
+    writeJson(effortsFile, d);
   }
 
   function firstPrompt(file) {
     return scanLines(file, titleFromLine) || null;
-  }
-
-  // Transcript events for showing an old conversation.
-  function history(file) {
-    return readHistory(file);
-  }
-
-  function tail(file, limit = 14000) {
-    return tailFn(file, limit);
-  }
-
-  function excerpt(file, limit = 2500) {
-    return excerptFn(file, limit);
   }
 
   function list(projectPath) {
@@ -321,9 +276,7 @@ function createSessionIndex(paths) {
     rename(s.id, '');
   }
 
-  return { namesFile, effortsFile, folderFor, names, rename, efforts, setEffort, firstPrompt, history, tail, excerpt, list, trash };
+  return { namesFile, effortsFile, folderFor, names, rename, efforts, setEffort, firstPrompt, history: readHistory, tail, excerpt, list, trash };
 }
 
-const tailFn = tail;
-const excerptFn = excerpt;
 module.exports = { slug, createSessionIndex, prefixChars, chars, history: readHistory, tail, excerpt, scanLines };

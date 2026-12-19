@@ -37,20 +37,47 @@ function clientWrite(client, frame) {
 
 // Patch-capable clients fetch user images separately via /image, so their session
 // snapshots carry only the image count/metadata without the (large) base64 bytes.
+// Items are replaced, never edited, so the stripped copy and its JSON are kept per item:
+// a streamed reply re-encodes only the item that grew, not the whole history.
+const strippedItems = new WeakMap();
+const itemTexts = new WeakMap();
+
+function stripItem(item) {
+  if (!item || typeof item !== 'object' || !Array.isArray(item.images) || !item.images.length) return item;
+  let out = strippedItems.get(item);
+  if (!out) {
+    out = { ...item, images: item.images.map((img) => (img && typeof img === 'object' ? { ...img, data: '' } : img)) };
+    strippedItems.set(item, out);
+  }
+  return out;
+}
+
 function stripImageData(payload) {
   if (!payload || typeof payload !== 'object' || !payload.state || typeof payload.state !== 'object') return payload;
-  const items = payload.state.items;
-  if (!Array.isArray(items) || !items.length) return payload;
-  let changed = false;
-  const outItems = items.map((item) => {
-    if (!item || typeof item !== 'object' || !Array.isArray(item.images) || !item.images.length) return item;
-    changed = true;
-    return {
-      ...item,
-      images: item.images.map((img) => (img && typeof img === 'object' ? { ...img, data: '' } : img)),
-    };
-  });
-  return changed ? { ...payload, state: { ...payload.state, items: outItems } } : payload;
+  if (!Array.isArray(payload.state.items)) return payload;
+  return { ...payload, state: { ...payload.state, items: payload.state.items.map(stripItem) } };
+}
+
+function itemText(item) {
+  if (!item || typeof item !== 'object') return canonicalJson(item);
+  let text = itemTexts.get(item);
+  if (text === undefined) {
+    text = canonicalJson(item);
+    itemTexts.set(item, text);
+  }
+  return text;
+}
+
+// The host has no login: it trusts the tailnet. A web page must not get in by pointing its own
+// domain name at this address (DNS rebinding), so only IPs and tailnet names are served.
+function hostAllowed(header) {
+  let name;
+  try {
+    name = new URL('http://' + String(header || '')).hostname.toLowerCase().replace(/\.$/, '');
+  } catch {
+    return false;
+  }
+  return !name.includes('.') || /^\d+\.\d+\.\d+\.\d+$/.test(name) || name.endsWith('.ts.net');
 }
 
 // Item ids are compared as lowercase UUIDs so a controller using uppercase UUIDs still
@@ -133,7 +160,7 @@ function createHost({ store, dispatch, bindAddress, port, info = {}, heartbeatMs
     const items = Array.isArray(payload.state.items) ? payload.state.items : [];
     const { items: _drop, ...meta } = payload.state;
     c.patchKey = payload.key;
-    c.patchItems = items.map(canonicalJson);
+    c.patchItems = items.map(itemText);
     c.patchMeta = canonicalJson(meta);
   }
 
@@ -147,17 +174,17 @@ function createHost({ store, dispatch, bindAddress, port, info = {}, heartbeatMs
       return full();
     }
     const items = Array.isArray(payload.state.items) ? payload.state.items : [];
-    const itemTexts = items.map(canonicalJson);
+    const texts = items.map(itemText);
     const { items: _drop, ...meta } = payload.state;
     const metaText = canonicalJson(meta);
     if (c.patchKey === payload.key && c.patchItems) {
       let from = 0;
-      const n = Math.min(c.patchItems.length, itemTexts.length);
-      while (from < n && c.patchItems[from] === itemTexts[from]) from += 1;
-      if (from === c.patchItems.length && from === itemTexts.length && c.patchMeta === metaText) return null;
-      c.patchItems = itemTexts;
+      const n = Math.min(c.patchItems.length, texts.length);
+      while (from < n && c.patchItems[from] === texts[from]) from += 1;
+      if (from === c.patchItems.length && from === texts.length && c.patchMeta === metaText) return null;
+      c.patchItems = texts;
       c.patchMeta = metaText;
-      const json = `{"key":${JSON.stringify(payload.key)},"state":${metaText},"itemsFrom":${from},"items":[${itemTexts.slice(from).join(',')}]}`;
+      const json = `{"key":${JSON.stringify(payload.key)},"state":${metaText},"itemsFrom":${from},"items":[${texts.slice(from).join(',')}]}`;
       return sseFrame('session', json);
     }
     setPatchBaseline(c, payload);
@@ -286,6 +313,11 @@ function createHost({ store, dispatch, bindAddress, port, info = {}, heartbeatMs
 
   const server = http.createServer(async (req, res) => {
     try {
+      if (!hostAllowed(req.headers.host)) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Host not allowed' }));
+        return;
+      }
       const url = new URL(req.url || '/', 'http://localhost');
       if (req.method === 'GET' && url.pathname === '/ping') {
         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -439,9 +471,7 @@ function createHost({ store, dispatch, bindAddress, port, info = {}, heartbeatMs
       const a = server.address();
       return a && typeof a === 'object' ? a.port : port;
     },
-    resetPatchBaselines,
     resync,
-    broadcast,
     async close() {
       if (closed) return;
       closed = true;
@@ -472,4 +502,4 @@ function createHost({ store, dispatch, bindAddress, port, info = {}, heartbeatMs
   };
 }
 
-module.exports = { createHost, materializeUploads, MAX_BODY };
+module.exports = { createHost, materializeUploads, hostAllowed, MAX_BODY };

@@ -45,11 +45,14 @@ windows/
   preload.js         contextBridge API: actions, state/session events, pure helper functions
   src/
     paths.js         Paths (blocked folders, ~ expansion)
+    jsonfile.js      read/write small JSON files (written through a temp file)
+    sessionview.js   paces session pushes to the window; sends only the changed tail of the items
     models.js        Effort, PermissionMode, Pricing, AutoCompact, AskUserQuestion, ListContinuation, SlashCommands
     providers.js     ProviderStore, KeyStore, Balance, ProviderCall, HandOff, TitleMaker, AutoJudge
     sessions.js      SessionIndex (list, replay history, excerpt/tail, rename/efforts, trash)
     claudeimport.js  ClaudeImport (config links/junctions, conversation assignment, copyForResume)
     tools.js         ToolMeta, StepBuilder rows/headline/live line, DisplayBlock grouping
+                     (also loaded by the window, so no Node modules in it)
     session.js       ClaudeSession: spawns `claude` via cross-spawn, stream-json + partial deltas, approvals
     usage.js         UsageLog and the balance ETA; merges local + peer daily spend into one shared pace
     store.js         AppStore: projects, conversations, sessions, providers, balances

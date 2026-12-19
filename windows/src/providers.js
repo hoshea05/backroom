@@ -5,10 +5,9 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { pricingCost } = require('./models');
+const { EDIT_TOOLS } = require('./models');
+const { readJson, writeJson } = require('./jsonfile');
 const sessions = require('./sessions');
-
-const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 
 function newId() {
   return crypto.randomUUID().toUpperCase();
@@ -95,29 +94,19 @@ class ProviderStore {
   }
 
   load() {
-    try {
-      const list = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      if (Array.isArray(list) && list.length > 0) {
-        return list.map((p) => ({
-          ...p,
-          mainPrice: { ...priceObj(), ...(p.mainPrice || {}) },
-          proPrice: { ...priceObj(), ...(p.proPrice || {}) },
-          offPeakHalfPrice: !!p.offPeakHalfPrice,
-        }));
-      }
-    } catch {
-      // fall through to defaults
-    }
-    return [deepSeek(), ollama()];
+    const saved = readJson(this.file, []);
+    const list = Array.isArray(saved) ? saved.filter((p) => p && typeof p === 'object') : [];
+    if (!list.length) return [deepSeek(), ollama()];
+    return list.map((p) => ({
+      ...p,
+      mainPrice: { ...priceObj(), ...(p.mainPrice || {}) },
+      proPrice: { ...priceObj(), ...(p.proPrice || {}) },
+      offPeakHalfPrice: !!p.offPeakHalfPrice,
+    }));
   }
 
   save(list) {
-    try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(this.file, JSON.stringify(list, null, 2));
-    } catch {
-      // ignore
-    }
+    writeJson(this.file, list, { indent: 2 });
   }
 }
 
@@ -135,21 +124,11 @@ class KeyStore {
   }
 
   load() {
-    try {
-      const d = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      return d && typeof d === 'object' ? d : {};
-    } catch {
-      return {};
-    }
+    return readJson(this.file, {});
   }
 
   save(d) {
-    try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(this.file, JSON.stringify(d, null, 2), { mode: 0o600 });
-    } catch {
-      // ignore
-    }
+    return writeJson(this.file, d, { indent: 2, mode: 0o600 });
   }
 
   readKey(service) {
@@ -174,8 +153,7 @@ class KeyStore {
     try {
       const d = this.load();
       d[service] = this.cipher.encrypt(key);
-      this.save(d);
-      return true;
+      return this.save(d);
     } catch {
       return false;
     }
@@ -409,6 +387,4 @@ module.exports = {
   makeTitle,
   autoJudge,
   insideProject,
-  EDIT_TOOLS,
-  pricingCost,
 };

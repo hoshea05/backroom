@@ -8,8 +8,8 @@
 // one shared calculation whichever machine you look at. Peers never exchange merged totals
 // (that would double count).
 
-const fs = require('fs');
 const path = require('path');
+const { readJson, writeJson } = require('./jsonfile');
 
 function dayKey(date) {
   const y = date.getFullYear();
@@ -51,51 +51,30 @@ class UsageLog {
   }
 
   load() {
-    if (this.cache) return this.cache;
-    try {
-      const d = cleanDays(JSON.parse(fs.readFileSync(this.file, 'utf8')));
-      this.cache = d;
-    } catch {
-      this.cache = {};
-    }
+    if (!this.cache) this.cache = cleanDays(readJson(this.file, {}));
     return this.cache;
   }
 
   save(d) {
     this.cache = d;
-    try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(this.file, JSON.stringify(sortedObject(d), null, 2));
-    } catch {
-      // ignore
-    }
+    writeJson(this.file, sortedObject(d), { indent: 2 });
   }
 
   loadPeers() {
-    if (this.peersCache) return this.peersCache;
-    try {
-      const raw = JSON.parse(fs.readFileSync(this.peersFile, 'utf8'));
+    if (!this.peersCache) {
+      const raw = readJson(this.peersFile, {});
       const out = {};
-      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-        for (const [id, days] of Object.entries(raw)) out[id] = cleanDays(days);
-      }
+      if (!Array.isArray(raw)) for (const [id, days] of Object.entries(raw)) out[id] = cleanDays(days);
       this.peersCache = out;
-    } catch {
-      this.peersCache = {};
     }
     return this.peersCache;
   }
 
   savePeers(peers) {
     this.peersCache = peers;
-    try {
-      fs.mkdirSync(path.dirname(this.peersFile), { recursive: true });
-      const sorted = {};
-      for (const id of Object.keys(peers).sort()) sorted[id] = sortedObject(peers[id]);
-      fs.writeFileSync(this.peersFile, JSON.stringify(sorted, null, 2));
-    } catch {
-      // ignore
-    }
+    const sorted = {};
+    for (const id of Object.keys(peers).sort()) sorted[id] = sortedObject(peers[id]);
+    writeJson(this.peersFile, sorted, { indent: 2 });
   }
 
   // This machine's own daily spend (raw, never merged). Sent in /ping and host state.

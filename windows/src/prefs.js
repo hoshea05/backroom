@@ -1,8 +1,7 @@
 'use strict';
 // Small JSON-backed preference store (the Windows counterpart of UserDefaults / @AppStorage).
 
-const fs = require('fs');
-const path = require('path');
+const { readJson, writeJson } = require('./jsonfile');
 
 const DEFAULTS = {
   effort: 'standard',
@@ -19,13 +18,7 @@ const DEFAULTS = {
 class Prefs {
   constructor(file, overrides = {}) {
     this.file = file;
-    this.data = { ...DEFAULTS, ...overrides };
-    try {
-      const loaded = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (loaded && typeof loaded === 'object') Object.assign(this.data, loaded);
-    } catch {
-      // first run
-    }
+    this.data = { ...DEFAULTS, ...overrides, ...readJson(file, {}) };
   }
 
   get(key) {
@@ -33,17 +26,9 @@ class Prefs {
   }
 
   set(key, value) {
+    if (JSON.stringify(this.data[key]) === JSON.stringify(value)) return;
     this.data[key] = value;
-    this.save();
-  }
-
-  save() {
-    try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(this.file, JSON.stringify(this.data, null, 2));
-    } catch {
-      // ignore write errors like UserDefaults does
-    }
+    writeJson(this.file, this.data, { indent: 2 });
   }
 }
 
