@@ -226,9 +226,10 @@ enum StepBuilder {
 
 /// Consecutive steps fold into one line like Claude's; expanding shows a compact card with
 /// one line per step, and each line opens to its command, output or edit.
-struct ToolGroupView: View {
+struct ToolGroupView: View, Equatable {
     let items: [ChatItem]
     let live: Bool
+    nonisolated static func == (a: ToolGroupView, b: ToolGroupView) -> Bool { a.live == b.live && a.items == b.items }
     @State private var open: Bool
 
     init(items: [ChatItem], live: Bool, open: Bool = false) {
@@ -243,14 +244,13 @@ struct ToolGroupView: View {
         let failed = rows.contains { $0.failed }
         let current = live ? StepBuilder.liveLine(items) : nil
         VStack(alignment: .leading, spacing: 6) {
-            Button { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } } label: {
+            Button { withAnimation(Motion.quick) { open.toggle() } } label: {
                 HStack(spacing: 8) {
                     if current != nil { ChatSpinner() }
                     Text(current ?? StepBuilder.headline(items)).lineLimit(1).truncationMode(.tail)
                     DiffCount(added: added, removed: removed)
                     if failed { Image(systemName: "exclamationmark.circle").foregroundStyle(.red) }
-                    Image(systemName: open ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
+                    Chevron(open: open)
                 }
                 .ui(13)
                 .foregroundStyle(.secondary)
@@ -288,7 +288,7 @@ struct StepRowView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button { if !row.detail.isEmpty { open.toggle() } } label: {
+            Button { if !row.detail.isEmpty { withAnimation(Motion.quick) { open.toggle() } } } label: {
                 HStack(spacing: 8) {
                     if row.running { ChatSpinner() }
                     Text(row.text).lineLimit(1).truncationMode(.middle)
@@ -298,8 +298,7 @@ struct StepRowView: View {
                     }
                     DiffCount(added: row.added, removed: row.removed)
                     if !row.detail.isEmpty {
-                        Image(systemName: open ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+                        Chevron(open: open).foregroundStyle(.tertiary)
                     }
                     Spacer(minLength: 0)
                 }

@@ -95,7 +95,7 @@ enum ClaudeImport {
     static func setOverride(file: String, project: UUID?) {
         var d = overrides()
         d[file] = project?.uuidString ?? ""
-        if let data = try? JSONEncoder().encode(d) { FileManager.default.createFile(atPath: overridesFile, contents: data) }
+        if let data = try? JSONEncoder().encode(d) { SafeFile.write(data, to: overridesFile) }
     }
 
     /// Claude Code conversations that belong to the given projects. Runs off the main thread.
@@ -109,6 +109,7 @@ enum ClaudeImport {
            let c = try? JSONDecoder().decode([String: Entry].self, from: data) { cache = c }
         let blocked = Paths.blockedRoots()
         let manual = overrides()
+        let names = SessionIndex.names()
         let paths = projects.map(\.path)
         var result: [UUID: [SessionInfo]] = [:]
         var newCache: [String: Entry] = [:]
@@ -152,12 +153,12 @@ enum ClaudeImport {
                 guard let target else { continue }
                 let id = String(f.dropLast(6))
                 result[target.id, default: []].append(
-                    SessionInfo(id: id, title: SessionIndex.names()[id] ?? e.title, date: date, file: file,
+                    SessionInfo(id: id, title: names[id] ?? e.title, date: date, file: file,
                                 size: size, cwd: e.cwd, fromClaude: true))
             }
         }
         let enc = JSONEncoder()
-        if let data = try? enc.encode(newCache) { fm.createFile(atPath: cacheFile, contents: data) }
+        if let data = try? enc.encode(newCache) { SafeFile.write(data, to: cacheFile) }
         return result
     }
 
@@ -259,6 +260,6 @@ enum ClaudeImport {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let dst = dir + "/" + s.id + ".jsonl"
         if FileManager.default.fileExists(atPath: dst) { return true }   // already continued once
-        return FileManager.default.createFile(atPath: dst, contents: out)
+        return SafeFile.write(out, to: dst)
     }
 }

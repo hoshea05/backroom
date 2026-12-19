@@ -28,6 +28,16 @@ enum Paths {
     }
 }
 
+/// Saves a file in one step, so a crash cannot leave it cut off.
+enum SafeFile {
+    @discardableResult
+    static func write(_ data: Data, to path: String) -> Bool {
+        let url = URL(fileURLWithPath: path)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        return (try? data.write(to: url, options: .atomic)) != nil
+    }
+}
+
 // MARK: - Projects
 
 struct Project: Identifiable, Codable, Hashable {
@@ -48,8 +58,7 @@ enum ProjectStore {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? enc.encode(list) {
-            try? FileManager.default.createDirectory(atPath: Paths.configDir, withIntermediateDirectories: true)
-            FileManager.default.createFile(atPath: Paths.projectsFile, contents: data)
+            SafeFile.write(data, to: Paths.projectsFile)
         }
     }
 }
@@ -171,7 +180,7 @@ enum PermissionMode: String, CaseIterable, Identifiable {
 
 // MARK: - Chat items
 
-enum ChatItem: Identifiable {
+enum ChatItem: Identifiable, Equatable {
     case user(id: UUID = UUID(), text: String, images: [Data] = [], files: [String] = [])
     case assistant(id: String, text: String)
     case tool(id: String, name: String, summary: String, result: String?, isError: Bool)

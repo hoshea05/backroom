@@ -11,8 +11,8 @@ struct Attachment: Identifiable {
     var mediaType: String = ""
     var fileURL: URL? = nil      // set for non-image files
     var isImage: Bool { fileURL == nil }
-    var thumbnail: NSImage? {
-        if isImage { return NSImage(data: data) }
+    @MainActor var thumbnail: NSImage? {
+        if isImage { return ImageCache.image(data, key: id.uuidString) }
         return fileURL.map { NSWorkspace.shared.icon(forFile: $0.path) }
     }
 

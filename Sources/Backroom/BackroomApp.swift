@@ -254,8 +254,15 @@ final class AppStore: ObservableObject {
         get { remoteMirror?.allowBypass ?? UserDefaults.standard.bool(forKey: "allowBypass") }
         set {
             if remoteMirror != nil { rpcFire("setPref", ["key": "allowBypass", "value": newValue]); return }
-            UserDefaults.standard.set(newValue, forKey: "allowBypass"); objectWillChange.send()
+            UserDefaults.standard.set(newValue, forKey: "allowBypass")
+            if !newValue { endBypass() }
+            objectWillChange.send()
         }
+    }
+    /// Bypass was turned off: new conversations and every open one go back to Auto.
+    private func endBypass() {
+        if localMode == .bypass { modeRaw = PermissionMode.auto.rawValue }
+        for s in sessions.values where s.mode == .bypass { s.setMode(.auto) }
     }
     var autoCompactSetting: String {
         get { remoteMirror?.autoCompact ?? (UserDefaults.standard.string(forKey: AutoCompact.key) ?? "auto") }
@@ -295,7 +302,10 @@ final class AppStore: ObservableObject {
     }
 
     init() {
-        if PermissionMode(rawValue: modeRaw) == nil { modeRaw = PermissionMode.auto.rawValue }
+        if PermissionMode(rawValue: modeRaw) == nil
+            || (localMode == .bypass && !UserDefaults.standard.bool(forKey: "allowBypass")) {
+            modeRaw = PermissionMode.auto.rawValue
+        }
         for p in [Self.general] + localProjects {
             ClaudeImport.linkMemory(projectPath: p.path)
             localSessionLists[p.id] = SessionIndex.list(projectPath: p.path)
@@ -744,14 +754,6 @@ final class AppStore: ObservableObject {
         ProjectStore.save(localProjects)
     }
 
-    func moveProject(_ id: UUID, by offset: Int) {
-        guard remoteMirror == nil, let i = localProjects.firstIndex(where: { $0.id == id }) else { return }
-        let j = i + offset
-        guard localProjects.indices.contains(j) else { return }
-        localProjects.swapAt(i, j)
-        ProjectStore.save(localProjects)
-    }
-
     /// Removes from the list only; the folder and its transcripts stay on disk.
     func removeProject(_ id: UUID) {
         if remoteMirror != nil { rpcFire("removeProject", id.uuidString); return }
@@ -797,6 +799,10 @@ final class AppStore: ObservableObject {
             let res = try? await rpc("addProvider", kind)
             return (res as? String).flatMap(UUID.init(uuidString:))
         }
+        return addProviderLocal(kind)
+    }
+
+    func addProviderLocal(_ kind: String) -> UUID {
         var p: Provider
         switch kind {
         case "deepseek": p = .deepSeek
@@ -805,8 +811,7 @@ final class AppStore: ObservableObject {
         }
         p.id = UUID()
         localProviders.append(p)
-        ProviderStore.save(localProviders)
-        objectWillChange.send()
+        saveProvidersLocal()
         return p.id
     }
 
@@ -815,13 +820,16 @@ final class AppStore: ObservableObject {
             let res = try? await rpc("removeProvider", id.uuidString)
             return (res as? Bool) ?? false
         }
+        return removeProviderLocal(id)
+    }
+
+    func removeProviderLocal(_ id: UUID) -> Bool {
         guard localProviders.count > 1 else { return false }
         localProviders.removeAll { $0.id == id }
-        if activeProviderRaw == id.uuidString || !localProviders.contains(where: { $0.id.uuidString == activeProviderRaw }) {
+        if !localProviders.contains(where: { $0.id.uuidString == activeProviderRaw }) {
             activeProviderRaw = localProviders.first?.id.uuidString ?? ""
         }
-        ProviderStore.save(localProviders)
-        objectWillChange.send()
+        saveProvidersLocal()
         return true
     }
 
@@ -874,6 +882,10 @@ final class AppStore: ObservableObject {
 
     func editBlocked() {
         if remoteMirror != nil { rpcFire("editBlocked", nil); return }
+        editBlockedLocal()
+    }
+
+    func editBlockedLocal() {
         if !FileManager.default.fileExists(atPath: Paths.blockedFile) {
             FileManager.default.createFile(atPath: Paths.blockedFile,
                                            contents: Data("# One folder per line. Backroom never runs inside these.\n".utf8))
@@ -1027,9 +1039,16 @@ final class AppStore: ObservableObject {
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
                 if Task.isCancelled { break }
                 await self?.refreshTerminalList()
+                await self?.resumeHost()
                 self?.pushUsageToRemote()
             }
         }
+    }
+
+    /// Remote access is on but not listening yet, e.g. Tailscale connected after Backroom started.
+    private func resumeHost() async {
+        guard localHostStatus.enabled, !localHostStatus.running, !tailscaleSelfIP.isEmpty else { return }
+        await startHost()
     }
 
     /// While controlling another terminal, send this Mac's raw daily spend to its host so
@@ -1045,7 +1064,7 @@ final class AppStore: ObservableObject {
 
     func refreshTerminalList() async {
         let res = await Tailscale.runStatus()
-        tailscaleError = res.error
+        if tailscaleError != res.error { tailscaleError = res.error }
         let ip = res.selfNode?.ip ?? ""
         tailscaleSelfIP = ip
         if let name = res.selfNode?.name, !name.isEmpty { tailscaleSelfName = name }
@@ -1084,11 +1103,13 @@ final class AppStore: ObservableObject {
             list.append(TerminalInfo(id: activeTerminalID, name: terminalClient?.name ?? activeTerminalID, os: "",
                                      ip: activeTerminalID, isSelf: false, online: false, available: false, running: 0))
         }
-        terminalList = list
+        // Assigning redraws the window, so only when something changed (this runs every 15 s).
+        if terminalList != list { terminalList = list }
     }
 
+    /// Conversations at work. A new one is listed under two keys, so count each object once.
     func localRunningCount() -> Int {
-        sessions.values.filter { $0.busy || $0.running }.count
+        Set(sessions.values.filter(\.isWorking).map(ObjectIdentifier.init)).count
     }
 
     /// Toolbar selector action: refresh the list, then switch (asking first if a local task runs).
@@ -1213,7 +1234,7 @@ final class AppStore: ObservableObject {
             guard let ip = st.selfNode?.ip, !ip.isEmpty else {
                 status.running = false
                 status.error = st.error ?? "Tailscale is not connected"
-                localHostStatus = status
+                if localHostStatus != status { localHostStatus = status }
                 return
             }
             let counter = RunningCounter()
@@ -1254,7 +1275,7 @@ final class AppStore: ObservableObject {
             status.error = error.localizedDescription
         }
         guard generation == hostGeneration else { return }
-        localHostStatus = status
+        if localHostStatus != status { localHostStatus = status }
         if status.running { scheduleHostState() }
     }
 
@@ -1278,7 +1299,7 @@ final class AppStore: ObservableObject {
     func resyncHostSession() {
         guard let host = terminalHost, host.isRunning else { return }
         host.resetPatchBaselines()
-        host.broadcast(event: "session", json: hostActiveSessionPayload())
+        host.broadcast(event: "session", json: hostActiveSessionPayload(inlineImages: host.needsInlineImages))
     }
 
     /// Used by the headless self-test to host a real AppStore without Tailscale.
@@ -1303,6 +1324,8 @@ final class AppStore: ObservableObject {
 
     func scheduleHostState() {
         guard let host = terminalHost, host.isRunning else { return }
+        runningCounter?.set(localRunningCount())
+        guard host.hasClients else { return }
         // A plain throttle (not a debounce): while updates keep arriving faster than the
         // window, a pending item still fires on time with the latest state instead of being
         // cancelled and rescheduled forever.
@@ -1311,14 +1334,12 @@ final class AppStore: ObservableObject {
             guard let self else { return }
             self.hostStateWork = nil
             guard let host = self.terminalHost, host.isRunning else { return }
-            self.runningCounter?.set(self.localRunningCount())
             host.broadcast(event: "state", json: self.encodeStateForHost())
             // A new selection gets its session snapshot right away (like the Windows host).
-            let payload = self.hostActiveSessionPayload()
-            let key = payload["key"] as? String ?? ""
+            let key = SelectionJSON.key(self.localSelection) as? String ?? ""
             if key != self.lastHostSessionKey {
                 self.lastHostSessionKey = key
-                host.broadcast(event: "session", json: payload)
+                host.broadcast(event: "session", json: self.hostActiveSessionPayload(inlineImages: host.needsInlineImages))
             }
         }
         hostStateWork = work
@@ -1328,6 +1349,8 @@ final class AppStore: ObservableObject {
 
     func scheduleHostSession(_ s: ClaudeSession) {
         guard let host = terminalHost, host.isRunning else { return }
+        runningCounter?.set(localRunningCount())
+        guard host.hasClients else { return }
         guard let sel = localSelection, sessions[sel] === s else { return }
         guard hostSessionWork == nil else { return }
         let work = DispatchWorkItem { [weak self] in
@@ -1337,7 +1360,7 @@ final class AppStore: ObservableObject {
             // The selection may have moved on while this item waited; never push a snapshot
             // for a different conversation than the state event announced.
             guard self.localSelection == sel else { return }
-            host.broadcast(event: "session", json: self.hostActiveSessionPayload())
+            host.broadcast(event: "session", json: self.hostActiveSessionPayload(inlineImages: host.needsInlineImages))
         }
         hostSessionWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)

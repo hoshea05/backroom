@@ -39,7 +39,7 @@ enum SessionIndex {
     static func rename(_ id: String, to title: String) {
         var d = names()
         d[id] = title.trimmingCharacters(in: .whitespaces).isEmpty ? nil : title
-        if let data = try? JSONEncoder().encode(d) { FileManager.default.createFile(atPath: namesFile, contents: data) }
+        if let data = try? JSONEncoder().encode(d) { SafeFile.write(data, to: namesFile) }
     }
 
     static func efforts() -> [String: String] {
@@ -54,8 +54,7 @@ enum SessionIndex {
         var d = efforts()
         guard d[id] != effort.rawValue else { return }
         d[id] = effort.rawValue
-        try? FileManager.default.createDirectory(atPath: Paths.configDir, withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(d) { FileManager.default.createFile(atPath: effortsFile, contents: data) }
+        if let data = try? JSONEncoder().encode(d) { SafeFile.write(data, to: effortsFile) }
     }
 
     static func list(projectPath: String) -> [SessionInfo] {
@@ -166,21 +165,26 @@ enum SessionIndex {
         scanLines(path, title(fromLine:))
     }
 
+    /// "User: …" / "Assistant: …" for one transcript event; nil when it has no readable text.
+    private static func spoken(_ o: [String: Any], max: Int) -> String? {
+        guard let msg = o["message"] as? [String: Any] else { return nil }
+        var text = ""
+        if let s = msg["content"] as? String { text = s }
+        else if let arr = msg["content"] as? [[String: Any]] {
+            text = arr.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
+                .filter { !$0.hasPrefix("<") }.joined(separator: " ")
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty || text.hasPrefix("<") { return nil }
+        return (o["type"] as? String == "user" ? "User: " : "Assistant: ") + String(text.prefix(max))
+    }
+
     /// The latest messages (newest last), used to hand a long conversation to a fresh session.
     static func tail(_ path: String, limit: Int = 14000) -> String {
         var parts: [String] = []
         var size = 0
         for o in history(path).reversed() {
-            guard let msg = o["message"] as? [String: Any] else { continue }
-            var text = ""
-            if let s = msg["content"] as? String { text = s }
-            else if let arr = msg["content"] as? [[String: Any]] {
-                text = arr.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
-                    .filter { !$0.hasPrefix("<") }.joined(separator: " ")
-            }
-            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.isEmpty || text.hasPrefix("<") { continue }
-            let line = (o["type"] as? String == "user" ? "User: " : "Assistant: ") + String(text.prefix(1500))
+            guard let line = spoken(o, max: 1500) else { continue }
             parts.append(line)
             size += line.count
             if size > limit { break }
@@ -192,16 +196,8 @@ enum SessionIndex {
     static func excerpt(_ path: String, limit: Int = 2500) -> String {
         var out = ""
         for o in history(path) {
-            guard let msg = o["message"] as? [String: Any] else { continue }
-            var text = ""
-            if let s = msg["content"] as? String { text = s }
-            else if let arr = msg["content"] as? [[String: Any]] {
-                text = arr.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
-                    .filter { !$0.hasPrefix("<") }.joined(separator: " ")
-            }
-            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.isEmpty || text.hasPrefix("<") { continue }
-            out += (o["type"] as? String == "user" ? "User: " : "Assistant: ") + String(text.prefix(600)) + "\n"
+            guard let line = spoken(o, max: 600) else { continue }
+            out += line + "\n"
             if out.count > limit { break }
         }
         return String(out.prefix(limit))

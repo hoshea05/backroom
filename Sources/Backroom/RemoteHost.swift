@@ -121,8 +121,9 @@ final class RemoteHost {
         private func closeOnQueue() {
             guard !closed else { return }
             closed = true
-            Darwin.close(fd)
+            // Unregister first: once closed, the number can belong to a new connection.
             onClose?()
+            Darwin.close(fd)
         }
     }
 
@@ -138,6 +139,8 @@ final class RemoteHost {
     private let connQueue = DispatchQueue(label: "io.github.backroom.host.conn", attributes: .concurrent)
     private let acceptQueue = DispatchQueue(label: "io.github.backroom.host.accept")
     private var clients: [Int32: Client] = [:]
+    /// Subscribers whose first snapshot is still being prepared.
+    private var connecting = 0
     private var listenFD: Int32 = -1
     private var source: DispatchSourceRead?
     private var timer: DispatchSourceTimer?
@@ -257,6 +260,20 @@ final class RemoteHost {
 
     // MARK: Broadcast
 
+    /// Nobody connected (or connecting): the app need not prepare snapshots at all.
+    var hasClients: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return connecting > 0 || !clients.isEmpty
+    }
+
+    /// Older clients (no `?patch=1`) need image bytes inside the snapshot.
+    var needsInlineImages: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return clients.values.contains { !$0.patchCapable }
+    }
+
     func broadcast(event: String, json: Any) {
         lock.lock()
         let conns = Array(clients.values)
@@ -308,6 +325,12 @@ final class RemoteHost {
         if stopped { return false }
         clients[fd] = client
         return true
+    }
+
+    private func doneConnecting() {
+        lock.lock()
+        connecting -= 1
+        lock.unlock()
     }
 
     private func removeClient(_ fd: Int32) {
@@ -428,12 +451,20 @@ final class RemoteHost {
             setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, socklen_t(MemoryLayout<Int32>.size))
             var tv = timeval(tv_sec: 5, tv_usec: 0)
             setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+            // A connection that never sends its request must not hold a thread forever.
+            var rtv = timeval(tv_sec: 30, tv_usec: 0)
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &rtv, socklen_t(MemoryLayout<timeval>.size))
             connQueue.async { [weak self] in self?.handle(fd) }
         }
     }
 
     private func handle(_ fd: Int32) {
         guard let req = readRequest(fd) else {
+            Darwin.close(fd)
+            return
+        }
+        guard Self.hostAllowed(req.headers["host"]) else {
+            respond(fd, status: 403, reason: "Forbidden", json: ["error": "Host not allowed"])
             Darwin.close(fd)
             return
         }
@@ -469,6 +500,16 @@ final class RemoteHost {
         Darwin.close(fd)
     }
 
+    /// The host has no login: it trusts the tailnet. A web page must not get in by pointing its
+    /// own domain name at this address (DNS rebinding), so only IPs and tailnet names are served.
+    static func hostAllowed(_ header: String?) -> Bool {
+        guard let header, var name = URLComponents(string: "http://" + header)?.host?.lowercased(), !name.isEmpty
+        else { return false }
+        if name.hasSuffix(".") { name.removeLast() }
+        return !name.contains(".") || name.hasSuffix(".ts.net")
+            || name.range(of: #"^\d+\.\d+\.\d+\.\d+$"#, options: .regularExpression) != nil
+    }
+
     private func serveEvents(_ fd: Int32, patchCapable: Bool, gzip: Bool) {
         // Chunked encoding: URLSession (the Mac client) only streams a body as events
         // arrive when its length is framed; Node fetch (the Windows client) reads it too.
@@ -484,14 +525,19 @@ final class RemoteHost {
             Darwin.close(fd)
             return
         }
+        lock.lock()
+        connecting += 1
+        lock.unlock()
         let client = Client(fd: fd, patchCapable: patchCapable, gzip: gzip,
                             onClose: { [weak self] in self?.removeClient(fd) })
         client.write(Data(": connected\n\n".utf8))
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self else { client.close(); return }
             let state = await self.stateFn()
             let session = await self.sessionFn()
-            guard self.registerClient(client, fd: fd) else {
+            let registered = self.registerClient(client, fd: fd)
+            self.doneConnecting()
+            guard registered else {
                 client.close()
                 return
             }
@@ -578,7 +624,7 @@ final class RemoteHost {
         let name = String(describing: obj["name"] as? String ?? "")
         let payload = obj["payload"]
         Task { [weak self] in
-            guard let self else { return }
+            guard let self else { Darwin.close(fd); return }
             do {
                 let result = try await self.dispatch(name, payload)
                 let body: [String: Any] = ["ok": true, "result": result ?? NSNull()]

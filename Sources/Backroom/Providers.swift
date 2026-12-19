@@ -87,7 +87,7 @@ enum ProviderStore {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? enc.encode(list) {
-            FileManager.default.createFile(atPath: file, contents: data)
+            SafeFile.write(data, to: file)
         }
     }
 }
@@ -95,12 +95,30 @@ enum ProviderStore {
 /// Keys live in the login Keychain, written and read through /usr/bin/security so the
 /// apiKeyHelper (also /usr/bin/security) can read them without extra prompts.
 enum KeyStore {
+    /// Asking starts a system program, so the answer is kept for a while (a missing key only
+    /// briefly, in case it is added outside Backroom).
     static func hasKey(_ service: String) -> Bool {
-        run(["find-generic-password", "-s", service]) == 0
+        lock.lock()
+        let known = cache[service]
+        lock.unlock()
+        if let known, Date().timeIntervalSince(known.at) < (known.has ? 300 : 5) { return known.has }
+        let has = run(["find-generic-password", "-s", service]) == 0
+        lock.lock()
+        cache[service] = (has, Date())
+        lock.unlock()
+        return has
     }
+
+    private static let lock = NSLock()
+    private static var cache: [String: (has: Bool, at: Date)] = [:]
 
     @discardableResult
     static func save(_ key: String, service: String) -> Bool {
+        defer {
+            lock.lock()
+            cache[service] = nil
+            lock.unlock()
+        }
         // Remove every older item with this service (any account), so readers get the new key.
         var guardCount = 0
         while run(["delete-generic-password", "-s", service]) == 0 && guardCount < 10 { guardCount += 1 }

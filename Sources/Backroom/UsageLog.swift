@@ -41,8 +41,7 @@ enum UsageLog {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? enc.encode(d) else { return }
-        try? FileManager.default.createDirectory(atPath: Paths.configDir, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: file, contents: data)
+        SafeFile.write(data, to: file)
     }
 
     private static func loadPeersUnlocked() -> [String: [String: Double]] {
@@ -61,8 +60,7 @@ enum UsageLog {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? enc.encode(d) else { return }
-        try? FileManager.default.createDirectory(atPath: Paths.configDir, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: peersFile, contents: data)
+        SafeFile.write(data, to: peersFile)
     }
 
     /// This machine's own daily spend (raw, never merged). Sent in /ping and host state.

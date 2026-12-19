@@ -14,12 +14,37 @@ enum AutoJudge {
         if readOnlyTools.contains(tool) { return Verdict(allow: true, reason: "read-only") }
         if editTools.contains(tool) {
             let f = (input["file_path"] as? String) ?? (input["notebook_path"] as? String) ?? ""
-            let inside = f.hasPrefix(project + "/") && project != Paths.home
-            return inside ? Verdict(allow: true, reason: "edit inside the project")
-                          : Verdict(allow: false, reason: "edits a file outside the project")
+            return insideProject(f, project: project) ? Verdict(allow: true, reason: "edit inside the project")
+                : Verdict(allow: false, reason: "edits a file outside the project")
         }
         if tool == "ExitPlanMode" { return Verdict(allow: false, reason: "plan needs your approval") }
         return await ask(tool: tool, input: input, project: project, provider: provider)
+    }
+
+    /// True when the file really is under the project: ".." and links are followed first, so a
+    /// path that only starts with the project folder does not count. The home folder is no project.
+    static func insideProject(_ file: String, project: String) -> Bool {
+        guard file.hasPrefix("/"), !project.isEmpty else { return false }
+        let root = realPath(project)
+        return root != realPath(Paths.home) && realPath(file).hasPrefix(root + "/")
+    }
+
+    /// The path with "..", "." and links resolved; parts that do not exist yet are kept.
+    private static func realPath(_ path: String) -> String {
+        var parts: [String] = []
+        for c in path.split(separator: "/") where c != "." {
+            if c == ".." { _ = parts.popLast() } else { parts.append(String(c)) }
+        }
+        var missing: [String] = []
+        while true {
+            if let real = realpath("/" + parts.joined(separator: "/"), nil) {
+                defer { free(real) }
+                let base = String(cString: real)
+                return missing.isEmpty ? base : (base == "/" ? "" : base) + "/" + missing.reversed().joined(separator: "/")
+            }
+            guard let last = parts.popLast() else { return path }
+            missing.append(last)
+        }
     }
 
     private static func ask(tool: String, input: [String: Any], project: String, provider: Provider) async -> Verdict {

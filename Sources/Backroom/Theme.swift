@@ -170,6 +170,35 @@ struct WindowTheme: NSViewRepresentable {
     }
 }
 
+/// One short motion for folds, cards and the jump button; none with System Settings →
+/// Accessibility → Reduce motion.
+enum Motion {
+    static var quick: Animation? {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeOut(duration: 0.15)
+    }
+}
+
+/// Fold arrow that turns instead of switching pictures.
+struct Chevron: View {
+    let open: Bool
+    var size: CGFloat = 9
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: size, weight: .semibold))
+            .rotationEffect(.degrees(open ? 90 : 0))
+    }
+}
+
+/// Fades a card in when it appears, without animating the layout around it.
+struct FadeIn: ViewModifier {
+    @State private var shown = false
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .onAppear { withAnimation(Motion.quick) { shown = true } }
+    }
+}
+
 enum ChatLayout {
     /// Max width of messages and the input bar; wider windows get side margins.
     static let width: CGFloat = 760

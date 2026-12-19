@@ -5,6 +5,29 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Changed
+- Long conversations stay responsive: typing no longer lays out the whole history, finished
+  messages are skipped while a reply streams, pictures are decoded once, and an old
+  conversation is shown in one go.
+- With Remote access on, nothing is prepared for other machines while none is connected, and
+  pictures are no longer packed into every update.
+- Folds open with a short fade and a turning arrow, and approval and question cards fade in.
+  Follows the system's **Reduce motion** setting.
+### Fixed
+- Turning off **Allow bypass permissions** now switches every open conversation, and the
+  default for new ones, back to Auto; before, they kept running everything without asking.
+- Auto mode no longer takes a path such as `project/../elsewhere`, or a link out of the
+  project, for an edit inside the project.
+- Approval cards that Claude Code withdrew, or that belong to a stopped turn, go away instead
+  of blocking the queue, and an Auto check that finishes after a stop is ignored.
+- A message that could not be sent stays in the input instead of being lost.
+- Backroom no longer risks quitting when it writes to a Claude Code that has just exited.
+- Changing Effort no longer leaves old background commands listed as running, and
+  "Compacting…" no longer sticks when Claude Code exits while compacting.
+- Remote access starts by itself when Tailscale connects after Backroom, and web pages can no
+  longer reach it through their own domain name (DNS rebinding).
+- The count of running tasks no longer counts a new conversation twice or includes idle ones.
+- Settings, projects and titles are saved in one step, so a crash cannot leave a cut-off file.
 
 ## [0.3.0] - 2026-12-18
 ### Added

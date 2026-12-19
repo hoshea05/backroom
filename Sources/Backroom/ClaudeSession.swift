@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import Combine
 
 /// A message typed while a reply is running; it waits above the composer and sends next.
 /// The id is a string so a remote terminal's queue ids round-trip unchanged (case-sensitive).
@@ -41,7 +42,13 @@ private struct BackgroundTask {
 /// translates its events into chat items and permission requests.
 @MainActor
 final class ClaudeSession: ObservableObject {
-    @Published var items: [ChatItem] = []
+    /// Not @Published: that copies the whole array on every change. Edits happen in place and
+    /// announce themselves here; loading an old conversation announces once at the end.
+    var items: [ChatItem] = [] {
+        didSet { if !replaying { itemsChanged() } }
+    }
+    /// Fires after `items` changed (the chat uses it to follow a streaming reply).
+    let itemsDidChange = PassthroughSubject<Void, Never>()
     @Published var pending: [PermissionRequest] = []
     @Published var queue: [QueuedMessage] = []
     @Published var busy = false
@@ -107,6 +114,10 @@ final class ClaudeSession: ObservableObject {
     static let live = NSHashTable<ClaudeSession>.weakObjects()
     private var stdin: FileHandle?
     private var buffer = Data()
+    /// Counts started processes, so late output of a replaced one is ignored.
+    private var runID = 0
+    /// Auto mode checks still waiting for a verdict (request ids).
+    private var judging: Set<String> = []
     private var lastUsage: [String: [String: Any]] = [:]
     private var startedEffort: Effort?
 
@@ -149,9 +160,17 @@ final class ClaudeSession: ObservableObject {
     /// Show an old conversation from its transcript.
     private var replaying = false
 
+    private func itemsChanged() {
+        objectWillChange.send()
+        itemsDidChange.send()
+    }
+
     private func replay(_ events: [[String: Any]]) {
         replaying = true
-        defer { replaying = false }
+        defer {
+            replaying = false
+            itemsChanged()
+        }
         for o in events {
             if o["type"] as? String == "user", let msg = o["message"] as? [String: Any] {
                 var text = ""
@@ -240,38 +259,49 @@ final class ClaudeSession: ObservableObject {
         p.standardOutput = outPipe
         p.standardError = errPipe
 
+        runID += 1
+        let run = runID
+        buffer.removeAll()
+        // The main queue keeps the pieces in order. An empty read is the end of the output; the
+        // handler has to be removed then, or it keeps firing.
         outPipe.fileHandleForReading.readabilityHandler = { [weak self] h in
             let data = h.availableData
-            Task { @MainActor in self?.consume(data) }
-        }
-        errPipe.fileHandleForReading.readabilityHandler = { [weak self] h in
-            let data = h.availableData
-            guard !data.isEmpty, let s = String(data: data, encoding: .utf8) else { return }
-            let line = s.trimmingCharacters(in: .whitespacesAndNewlines)
-            // Known harmless warning for non-Claude model names.
-            if line.isEmpty || line.contains("unrecognized_model") { return }
-            Task { @MainActor in self?.items.append(.note(text: line)) }
-        }
-        p.terminationHandler = { [weak self] proc in
-            Task { @MainActor in
-                guard let self else { return }
-                self.running = false
-                self.busy = false
-                self.interrupted = false
-                self.process = nil
-                self.stdin = nil
-                self.pending.removeAll()
-                self.finishRunningTools()
-                self.bgTasks = []
-                self.backgroundRequested = []
-                self.flushStreamItems()
-                self.streamMid = nil
-                self.streamBlocks.removeAll()
-                if proc.terminationStatus != 0 && proc.terminationReason != .uncaughtSignal {
-                    self.items.append(.note(text: "Session ended (exit \(proc.terminationStatus))."))
+            if data.isEmpty { h.readabilityHandler = nil; return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.runID == run else { return }
+                    self.consume(data)
                 }
             }
         }
+        errPipe.fileHandleForReading.readabilityHandler = { [weak self] h in
+            let data = h.availableData
+            if data.isEmpty { h.readabilityHandler = nil; return }
+            guard let s = String(data: data, encoding: .utf8) else { return }
+            let line = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Known harmless warning for non-Claude model names.
+            if line.isEmpty || line.contains("unrecognized_model") { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.runID == run else { return }
+                    self.items.append(.note(text: line))
+                }
+            }
+        }
+        p.terminationHandler = { [weak self] proc in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    // Stopped or replaced on purpose: already cleaned up.
+                    guard let self, self.process === proc else { return }
+                    self.endRun()
+                    if proc.terminationStatus != 0 && proc.terminationReason != .uncaughtSignal {
+                        self.items.append(.note(text: "Session ended (exit \(proc.terminationStatus))."))
+                    }
+                }
+            }
+        }
+        // Writing to a Claude Code that just exited must fail, not kill the app with SIGPIPE.
+        _ = fcntl(inPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         do {
             try p.run()
             process = p
@@ -286,60 +316,78 @@ final class ClaudeSession: ObservableObject {
     }
 
     func stop() {
-        if remoteBridge != nil { return }
-        process?.terminate()
+        guard remoteBridge == nil, let p = process else { return }
+        endRun()
+        p.terminate()
+    }
+
+    /// The process is gone: nothing it was doing can still be running, waiting for an answer
+    /// or compacting.
+    private func endRun() {
+        process = nil
+        stdin = nil
+        running = false
+        busy = false
+        interrupted = false
+        compacting = false
+        compactTurn = false
+        turnStart = nil
+        pending.removeAll()
+        judging.removeAll()
+        flushStreamItems()
+        streamMid = nil
+        streamBlocks.removeAll()
+        finishRunningTools()
+        bgTasks = []
     }
 
     /// Settings changed: restart on the same session so the next turn uses them.
     func ensure(effort: Effort, provider: Provider) {
         if running, effort == startedEffort, provider == startedProvider { return }
-        if running {
-            process?.terminationHandler = nil
-            process?.terminate()
-            process = nil
-            running = false
-        }
+        stop()
         start(effort: effort, provider: provider, resume: sessionID)
     }
 
     // MARK: Send
 
-    func send(_ text: String, images: [Attachment] = [], effort: Effort, provider: Provider) {
-        if let rb = remoteBridge {
-            rb.send(text: text, attachments: images)
-            return
-        }
+    /// Returns false when the message was not sent, so the caller can keep the text. A remote
+    /// terminal answers later: `onFailed` runs if it never got there.
+    @discardableResult
+    func send(_ text: String, images: [Attachment] = [], effort: Effort, provider: Provider,
+              onFailed: (() -> Void)? = nil) -> Bool {
+        if let rb = remoteBridge { return rb.send(text: text, attachments: images, onFailed: onFailed) }
         if busy {
             enqueue(text, images: images)
-            return
+            return true
         }
         interrupted = false
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !images.isEmpty else { return }
+        guard !trimmed.isEmpty || !images.isEmpty else { return false }
         ensure(effort: effort, provider: provider)
-        guard running else { return }
+        guard running else { return false }
         let pics = images.filter(\.isImage)
         let files = images.compactMap(\.fileURL).map(\.path)
-        items.append(.user(text: trimmed, images: pics.map(\.data), files: files))
         var prompt = trimmed
         if !files.isEmpty {
             prompt += (prompt.isEmpty ? "" : "\n\n") + "Attached files (read them with the Read tool):\n"
                 + files.map { "- " + $0 }.joined(separator: "\n")
         }
-        if pics.isEmpty {
-            write(["type": "user", "message": ["role": "user", "content": prompt]])
-        } else {
+        var content: Any = prompt
+        if !pics.isEmpty {
             var blocks: [[String: Any]] = pics.map {
                 ["type": "image", "source": ["type": "base64", "media_type": $0.mediaType,
                                              "data": $0.data.base64EncodedString()]]
             }
             if !prompt.isEmpty { blocks.append(["type": "text", "text": prompt]) }
-            write(["type": "user", "message": ["role": "user", "content": blocks]])
+            content = blocks
         }
+        guard write(["type": "user", "message": ["role": "user", "content": content] as [String: Any]]) else { return false }
+        items.append(.user(text: trimmed, images: pics.map(\.data), files: files))
         if trimmed == "/compact" { compacting = true; compactTurn = true }
         busy = true
         turnStart = Date()
         stepIDs = []
+        return true
     }
 
     // MARK: Queue
@@ -566,7 +614,7 @@ final class ClaudeSession: ObservableObject {
             if type == "text" {
                 let itemID = "a-" + mid
                 var base = ""
-                if let i = items.firstIndex(where: { $0.id == itemID }), case .assistant(_, let old) = items[i] {
+                if let i = items.lastIndex(where: { $0.id == itemID }), case .assistant(_, let old) = items[i] {
                     base = old
                 } else {
                     items.append(.assistant(id: mid, text: ""))
@@ -575,7 +623,7 @@ final class ClaudeSession: ObservableObject {
             } else if type == "thinking" {
                 let itemID = "k-" + mid
                 var base = ""
-                if let i = items.firstIndex(where: { $0.id == itemID }), case .thinking(_, let old, _) = items[i] {
+                if let i = items.lastIndex(where: { $0.id == itemID }), case .thinking(_, let old, _) = items[i] {
                     base = old.isEmpty ? "" : old + "\n\n"
                 } else {
                     items.append(.thinking(id: mid, text: "", seconds: 0))
@@ -613,7 +661,7 @@ final class ClaudeSession: ObservableObject {
         for idx in sorted {
             guard let b = streamBlocks[idx] else { continue }
             if b.finalized && idx < abandonedFrom { continue }
-            guard let i = items.firstIndex(where: { $0.id == b.itemID }) else { continue }
+            guard let i = items.lastIndex(where: { $0.id == b.itemID }) else { continue }
             var base = b.base
             if b.kind == "thinking", base.hasSuffix("\n\n") { base = String(base.dropLast(2)) }
             if base.isEmpty {
@@ -629,7 +677,10 @@ final class ClaudeSession: ObservableObject {
     private func scheduleStreamFlush() {
         guard !streamFlushScheduled else { return }
         streamFlushScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
+        // A long reply is parsed again on every refresh, so it refreshes a little less often.
+        let length = streamBlocks.values.reduce(0) { max($0, $1.text.utf8.count) }
+        let delay = length < 8_000 ? 0.04 : (length < 30_000 ? 0.08 : 0.15)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
                 self.streamFlushScheduled = false
@@ -640,7 +691,7 @@ final class ClaudeSession: ObservableObject {
 
     private func flushStreamItems() {
         for (_, block) in streamBlocks where !block.finalized && !block.text.isEmpty {
-            guard let i = items.firstIndex(where: { $0.id == block.itemID }) else { continue }
+            guard let i = items.lastIndex(where: { $0.id == block.itemID }) else { continue }
             switch items[i] {
             case .assistant:
                 items[i] = .assistant(id: block.mid, text: block.base + block.text)
@@ -710,7 +761,7 @@ final class ClaudeSession: ObservableObject {
                         streamBlocks[idx]?.finalized = true
                         streamBlocks[idx]?.text = t
                         let secs = max(1, Date().timeIntervalSince(sb.startedAt))
-                        if let i = items.firstIndex(where: { $0.id == sb.itemID }),
+                        if let i = items.lastIndex(where: { $0.id == sb.itemID }),
                            case .thinking(_, _, let oldSecs) = items[i] {
                             items[i] = .thinking(id: mid, text: sb.base + t, seconds: oldSecs + (replaying ? 0 : secs))
                         } else {
@@ -718,7 +769,7 @@ final class ClaudeSession: ObservableObject {
                         }
                     } else {
                         let secs = max(1, Date().timeIntervalSince(lastEvent))
-                        if let i = items.firstIndex(where: { $0.id == "k-" + mid }),
+                        if let i = items.lastIndex(where: { $0.id == "k-" + mid }),
                            case .thinking(_, let old, let s) = items[i] {
                             items[i] = .thinking(id: mid, text: old + "\n\n" + t, seconds: s + secs)
                         } else {
@@ -731,13 +782,13 @@ final class ClaudeSession: ObservableObject {
                     if let (idx, sb) = takeStreamBlock(mid: mid, kind: "text") {
                         streamBlocks[idx]?.finalized = true
                         streamBlocks[idx]?.text = t
-                        if let i = items.firstIndex(where: { $0.id == sb.itemID }),
+                        if let i = items.lastIndex(where: { $0.id == sb.itemID }),
                            case .assistant = items[i] {
                             items[i] = .assistant(id: mid, text: sb.base + t)
                         } else {
                             items.append(.assistant(id: mid, text: sb.base + t))
                         }
-                    } else if let i = items.firstIndex(where: { $0.id == "a-" + mid }),
+                    } else if let i = items.lastIndex(where: { $0.id == "a-" + mid }),
                               case .assistant(_, let old) = items[i] {
                         items[i] = .assistant(id: mid, text: old + t)
                     } else {
@@ -783,7 +834,7 @@ final class ClaudeSession: ObservableObject {
                 let tid = (block["tool_use_id"] as? String) ?? ""
                 let isErr = (block["is_error"] as? Bool) ?? false
                 let text = Self.text(of: block["content"])
-                if let i = items.firstIndex(where: { $0.id == "t-" + tid }),
+                if let i = items.lastIndex(where: { $0.id == "t-" + tid }),
                    case .tool(let id, let name, let summary, _, _) = items[i] {
                     items[i] = .tool(id: id, name: name, summary: summary,
                                      result: String(text.prefix(4000)), isError: isErr)
@@ -795,8 +846,13 @@ final class ClaudeSession: ObservableObject {
                     }
                 }
             }
+        case "control_cancel_request":
+            // Claude Code withdrew a request (e.g. the turn was stopped): nothing to answer.
+            guard let rid = o["request_id"] as? String else { return }
+            judging.remove(rid)
+            if pending.contains(where: { $0.id == rid }) { pending.removeAll { $0.id == rid } }
         case "control_request":
-            guard let rid = o["request_id"] as? String,
+            guard running, let rid = o["request_id"] as? String,
                   let req = o["request"] as? [String: Any],
                   req["subtype"] as? String == "can_use_tool" else { return }
             let name = (req["tool_name"] as? String) ?? "tool"
@@ -814,8 +870,11 @@ final class ClaudeSession: ObservableObject {
             if mode == .auto {
                 let dict = input as? [String: Any] ?? [:]
                 let path = project.path, prov = provider
+                judging.insert(rid)
                 Task { @MainActor in
                     let v = await AutoJudge.judge(tool: name, input: dict, project: path, provider: prov)
+                    // Stopped, withdrawn or restarted while the check ran: the verdict is void.
+                    guard self.judging.remove(rid) != nil else { return }
                     if v.allow {
                         self.write(["type": "control_response",
                                     "response": ["subtype": "success", "request_id": rid,
@@ -851,8 +910,11 @@ final class ClaudeSession: ObservableObject {
             var paused = false
             var compactScheduled = false
             if wasInterrupted {
-                // Interrupted on purpose (Stop); queued messages wait instead of running at once.
+                // Interrupted on purpose (Stop); queued messages wait instead of running at once,
+                // and nothing from the stopped turn still needs an answer.
                 paused = true
+                pending.removeAll()
+                judging.removeAll()
             } else if (o["is_error"] as? Bool) == true {
                 items.append(.note(text: "Error: " + ((o["result"] as? String) ?? "unknown")))
                 paused = true
@@ -869,6 +931,9 @@ final class ClaudeSession: ObservableObject {
     }
 
     // MARK: Processes
+
+    /// Working on a turn, or a background command is still going.
+    var isWorking: Bool { busy || bgTasks.contains { $0.status == "running" } }
 
     /// What is running right now in this conversation: live tools/subagents and background shells.
     var processes: [RunningProcess] {
@@ -892,11 +957,15 @@ final class ClaudeSession: ObservableObject {
 
     /// Tools still running when a turn ended are no longer active.
     private func finishRunningTools() {
-        for i in items.indices {
-            if case .tool(let id, let name, let summary, nil, let isError) = items[i] {
-                items[i] = .tool(id: id, name: name, summary: summary, result: "", isError: isError)
+        var list = items
+        var changed = false
+        for i in list.indices {
+            if case .tool(let id, let name, let summary, nil, let isError) = list[i] {
+                list[i] = .tool(id: id, name: name, summary: summary, result: "", isError: isError)
+                changed = true
             }
         }
+        if changed { items = list }
         toolStart.removeAll()
         backgroundRequested.removeAll()
     }

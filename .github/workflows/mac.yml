@@ -1,0 +1,38 @@
+name: Mac CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['mac/**']
+    paths:
+      - 'Sources/**'
+      - 'Package.*'
+      - 'assets/**'
+      - 'scripts/**'
+      - '.github/workflows/mac.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift build
+      - name: Headless self-tests
+        timeout-minutes: 5
+        run: |
+          status=0
+          for t in PROTOCOL STREAM APPLY_STATE SAFETY; do
+            echo "== $t"
+            env BACKROOM_SELFTEST_DIR="$(mktemp -d)" "BACKROOM_SELFTEST_$t=1" .build/debug/Backroom || status=1
+          done
+          exit $status
+      - run: ./scripts/build-app.sh --dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backroom-macos
+          path: dist/Backroom-*-mac.dmg
+          if-no-files-found: error

@@ -327,14 +327,15 @@ extension ToolMeta.Kind {
 
 extension ClaudeSession {
     /// This session as the Windows state/session JSON shape other Backrooms expect.
-    func hostSnapshot() -> [String: Any] {
+    /// `inlineImages: false` leaves out the image bytes (current clients fetch them from `/image`).
+    func hostSnapshot(inlineImages: Bool = true) -> [String: Any] {
         var itemsOut: [[String: Any]] = []
         for item in items {
             switch item {
             case .user(let id, let text, let images, let files):
                 itemsOut.append([
                     "type": "user", "id": id.uuidString, "text": text,
-                    "images": images.map { ["mediaType": "image/png", "data": $0.base64EncodedString()] },
+                    "images": images.map { ["mediaType": "image/png", "data": inlineImages ? $0.base64EncodedString() : ""] },
                     "files": files,
                 ])
             case .assistant(let id, let text):
@@ -556,7 +557,7 @@ final class RemoteSessionBridge {
         self.onError = onError
     }
 
-    func fire(_ name: String, _ payload: Any?) {
+    func fire(_ name: String, _ payload: Any?, onFailed: (() -> Void)? = nil) {
         let rpc = self.rpc
         let onError = self.onError
         Task {
@@ -564,6 +565,7 @@ final class RemoteSessionBridge {
                 _ = try await rpc(name, payload)
             } catch {
                 onError((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+                onFailed?()
             }
         }
     }
@@ -597,12 +599,16 @@ final class RemoteSessionBridge {
         return out
     }
 
-    func send(text: String, attachments: [Attachment]) {
+    /// False when an attachment cannot be sent; `onFailed` runs if the other terminal refuses
+    /// the message or cannot be reached.
+    func send(text: String, attachments: [Attachment], onFailed: (() -> Void)? = nil) -> Bool {
         do {
             let encoded = try uploads(attachments)
-            fire("send", ["text": text, "attachments": encoded])
+            fire("send", ["text": text, "attachments": encoded], onFailed: onFailed)
+            return true
         } catch {
             onError((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            return false
         }
     }
 }
@@ -670,10 +676,10 @@ extension AppStore {
     }
 
     /// { key, state } for the active local session (what `/events` sends as `session`).
-    func hostActiveSessionPayload() -> [String: Any] {
+    func hostActiveSessionPayload(inlineImages: Bool = true) -> [String: Any] {
         guard let sel = localSelection else { return ["key": NSNull(), "state": NSNull()] }
         let s = localSessionFor(sel)
-        return ["key": SelectionJSON.key(sel), "state": s?.hostSnapshot() ?? NSNull()]
+        return ["key": SelectionJSON.key(sel), "state": s?.hostSnapshot(inlineImages: inlineImages) ?? NSNull()]
     }
 
     func continueFreshActiveLocal() async -> Bool {
@@ -785,8 +791,8 @@ extension AppStore {
             let provider = localActiveProvider
             if provider.needsKey && !KeyStore.hasKey(provider.keychainService) {
                 s.items.append(.note(text: "No API key for \(provider.name). Add it in Settings → Providers."))
-            } else {
-                s.send(text, images: atts, effort: s.effort, provider: provider)
+            } else if !s.send(text, images: atts, effort: s.effort, provider: provider) {
+                throw BridgeError("The message could not be sent on \(hostName())")
             }
             return NSNull()
         case "removeQueued":
@@ -896,26 +902,9 @@ extension AppStore {
             }
             return NSNull()
         case "addProvider":
-            let kind = (payload as? String) ?? "custom"
-            var template: Provider
-            switch kind {
-            case "deepseek": template = .deepSeek
-            case "ollama": template = .ollama
-            default: template = .custom()
-            }
-            template.id = UUID()
-            localProviders.append(template)
-            saveProvidersLocal()
-            objectWillChange.send()
-            return template.id.uuidString
+            return addProviderLocal((payload as? String) ?? "custom").uuidString
         case "removeProvider":
-            guard localProviders.count > 1, let id = (payload as? String).flatMap(UUID.init(uuidString:)) else { return false }
-            localProviders.removeAll { $0.id == id }
-            saveProvidersLocal()
-            if activeProviderRaw == id.uuidString || !localProviders.contains(where: { $0.id.uuidString == activeProviderRaw }) {
-                activeProviderRaw = localProviders.first?.id.uuidString ?? ""
-            }
-            objectWillChange.send()
+            guard let id = (payload as? String).flatMap(UUID.init(uuidString:)), removeProviderLocal(id) else { return false }
             Task { await refreshBalanceLocal() }
             return true
         case "saveKey":
@@ -938,11 +927,7 @@ extension AppStore {
             NSWorkspace.shared.open(URL(fileURLWithPath: Paths.configDir))
             return NSNull()
         case "editBlocked":
-            if !FileManager.default.fileExists(atPath: Paths.blockedFile) {
-                FileManager.default.createFile(atPath: Paths.blockedFile,
-                                               contents: Data("# One folder per line. Backroom never runs inside these.\n".utf8))
-            }
-            NSWorkspace.shared.open(URL(fileURLWithPath: Paths.blockedFile))
+            editBlockedLocal()
             return NSNull()
         case "openPath":
             let path = (payload as? String) ?? ""
