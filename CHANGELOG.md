@@ -5,6 +5,8 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+
+## [0.3.1] - 2026-12-19
 ### Changed
 - Long conversations stay smooth while a reply streams: the window receives and redraws only
   what changed instead of the whole history on every update (840-item test chat: about 60 ms
