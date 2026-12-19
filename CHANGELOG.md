@@ -5,6 +5,8 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+
+## [0.3.1] - 2026-12-19
 ### Changed
 - Long conversations stay responsive: typing no longer lays out the whole history, finished
   messages are skipped while a reply streams, pictures are decoded once, and an old
