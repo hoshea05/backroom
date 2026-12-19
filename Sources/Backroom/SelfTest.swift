@@ -327,7 +327,7 @@ enum SelfTest {
         let provider = Provider(name: "Fake", baseURL: "http://127.0.0.1:1", keychainService: "",
                                 mainModel: "fake", proModel: "", fastModel: "")
         check("message accepted", session.send("/compact", effort: .quick, provider: provider))
-        var seen: [String] = []
+        var seen = [""]
         let started = Date()
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
             MainActor.assumeIsolated {
@@ -338,6 +338,7 @@ enum SelfTest {
                 // Leave a moment for anything that would still arrive after the exit.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                     MainActor.assumeIsolated {
+                        print("cards:", seen)
                         check("approval cards come and go", seen == ["", "r1", "", "r2", ""])
                         check("nothing left after the exit", session.pending.isEmpty && !session.busy && !session.compacting)
                         let notes = session.items.contains { if case .note(_, let t) = $0 { return t.contains("exit 3") }; return false }

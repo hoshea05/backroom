@@ -13,6 +13,7 @@ never rewritten.
   pictures are no longer packed into every update.
 - Folds open with a short fade and a turning arrow, and approval and question cards fade in.
   Follows the system's **Reduce motion** setting.
+- Every push to a Mac branch is now built and self-tested on GitHub, with a DMG to download.
 ### Fixed
 - Turning off **Allow bypass permissions** now switches every open conversation, and the
   default for new ones, back to Auto; before, they kept running everything without asking.
