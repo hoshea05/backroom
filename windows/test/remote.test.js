@@ -347,10 +347,12 @@ test('terminals: unreachable host and missing host errors are reported', async (
 
 test('usage: daily spend is shared across terminals (ping, state and push)', async () => {
   const { UsageLog } = require('../src/usage');
-  const now = new Date();
-  const todayKey = localDayKey(now);
+  // Yesterday: with spend from today only, there is no pace in the first hour of the day.
+  const day = new Date();
+  day.setDate(day.getDate() - 1);
+  const key = localDayKey(day);
   const remoteUsage = new UsageLog(tmpDir());
-  remoteUsage.add(3, now);
+  remoteUsage.add(3, day);
   const pushed = [];
   const remoteStore = fakeStore({ machine: 'remote' });
   remoteStore.usageLog = remoteUsage;
@@ -374,7 +376,7 @@ test('usage: daily spend is shared across terminals (ping, state and push)', asy
   const bound = await host.start();
 
   const localUsage = new UsageLog(tmpDir());
-  localUsage.add(1, now);
+  localUsage.add(1, day);
   const localStore = fakeStore({ machine: 'local' });
   localStore.usageLog = localUsage;
   const fakeTs = {
@@ -399,7 +401,7 @@ test('usage: daily spend is shared across terminals (ping, state and push)', asy
   try {
     // The ping poll learns the peer's raw daily spend; the shared pace sums both machines.
     await manager.listTerminals();
-    assert.deepEqual(localUsage.combinedDays(), { [todayKey]: 4 });
+    assert.deepEqual(localUsage.combinedDays(), { [key]: 4 });
     // Viewing the remote terminal merges its usable state and advertises the combined pace.
     await manager.switch({ id: '127.0.0.1', force: true });
     const shown = states[states.length - 1];
@@ -409,8 +411,8 @@ test('usage: daily spend is shared across terminals (ping, state and push)', asy
     // This PC pushes its own raw daily spend, so the remote host's pace includes it too.
     assert.equal(pushed.length, 1);
     assert.equal(pushed[0].id, '100.64.0.1');
-    assert.deepEqual(pushed[0].days, { [todayKey]: 1 });
-    assert.deepEqual(remoteUsage.combinedDays(), { [todayKey]: 4 });
+    assert.deepEqual(pushed[0].days, { [key]: 1 });
+    assert.deepEqual(remoteUsage.combinedDays(), { [key]: 4 });
   } finally {
     manager.stop();
     await host.close();
