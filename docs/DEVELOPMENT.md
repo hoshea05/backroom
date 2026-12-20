@@ -1,7 +1,8 @@
 # Development
 
 Rules for anyone changing Backroom, people and coding agents alike (including agents
-running inside Backroom on this repo).
+running inside Backroom on this repo). This is the only full copy; `docs/DEVELOPMENT.md` on each
+line holds that line's build and check steps.
 
 ## Repository branches
 - **`main`** — the repository front page: `README.md`, `docs/`, `LICENSE` and the release
@@ -21,51 +22,32 @@ separate branch groups.
 `git show origin/win/dev:<path>` or `git show origin/mac/dev:<path>`, to see how it solved
 something.
 
-**Check the other line's changelog every time.** At the start of each session and before a
-new task, check `git show origin/win/dev:CHANGELOG.md` (Windows line: `origin/mac/dev`) for
-bug fixes or changes the other line made since the last check. At the owner's next message,
-remind them of anything new and ask whether to sync it to this line (re-implement it on your
-line's dev branch; never merge or cherry-pick).
+**Compare the two changelogs before a release, not before every task.** When a release is being
+prepared, read the other line's `## [Unreleased]` section and list for the owner what one line
+has and the other lacks.
 
-**Writing across lines is off by default.** An ordinary "go ahead" (for example on a Mac
-task) does not count as permission to touch a Windows branch, and the other way round.
+**Write to your own line by default.** Work on both lines when the owner's request names both
+(for example "do it on both"); that request covers the edits, commits and pushes it needs.
+A go-ahead for one line alone does not cover the other.
 - Never merge, rebase or cherry-pick one line onto the other, and never open cross-branch
-  pull requests (PR #1 stays unmerged).
-- Do not commit, push, rename or delete anything on the other line's branch without the
-  owner's explicit permission for that exact action. Before doing it, tell the owner which
-  branch and files you will change and wait for a clear yes; that confirmation must exist in
-  the conversation — never assume it.
-- To bring a change over, read the other line's commit and re-implement it in your own line's
-  code and docs. Shared files (`README.md`, `CHANGELOG.md`, `docs/`) are maintained
-  independently on each line.
-- Push only to your own line's branch. Never force-push or delete a shared branch.
-
-Repository protection covers `mac/**` and `win/**`: force-push and deletion are blocked for
-everyone.
+  pull requests. To bring a change over, read the other line's commit and re-implement it.
+- `README.md`, `CHANGELOG.md` and `docs/ARCHITECTURE.md` are kept separately on each line.
+- Never force-push or delete `main`, `win/dev` or `mac/dev`; the repository blocks both.
+- Feature branches (`win/<name>`, `mac/<name>`) are temporary. One merged by pull request is
+  deleted by GitHub; delete any other once all its commits are in the line's dev branch.
 
 ## Build and check
-macOS (on `mac/dev`):
-```sh
-swift build                        # debug build
-./scripts/build-app.sh             # release app in dist/
-./scripts/build-app.sh --dmg       # release app + dist/Backroom-<VERSION>-mac.dmg
-```
-Headless self-tests live in `Sources/Backroom/SelfTest.swift` (run the debug binary with
-`BACKROOM_SELFTEST_DIR=<empty dir>` plus the variables listed there). Run the ones that cover
-what you changed before committing.
-
-Windows (Electron, in `windows/`):
-```sh
-cd windows && npm ci
-npm test            # Node tests: core logic + session protocol against a fake claude
-npm run smoke       # Electron end-to-end UI check (needs a desktop session)
-npm run dist        # Windows Setup installer in windows/release (CI: Windows CI workflow)
-```
+Each line documents its own steps:
+[macOS](https://github.com/hoshea05/backroom/blob/mac/dev/docs/DEVELOPMENT.md),
+[Windows](https://github.com/hoshea05/backroom/blob/win/dev/docs/DEVELOPMENT.md).
+Every push to `mac/**` or `win/**` that changes the app is also built and tested on GitHub, with
+an installer to download from the run.
 
 ## Commits: few and complete
 - **One commit per finished task**, not per step. A task is one owner request, or a group of
   small fixes that belong together. Work in progress stays uncommitted until it builds and
-  has been checked.
+  has been checked. (A Mac change written without a Mac may go to a `mac/<name>` branch first,
+  so GitHub can build it.)
 - The commit carries everything for that task: code, docs, and its line under
   `## [Unreleased]` in `CHANGELOG.md`.
 - Found a mistake before pushing? Amend the commit instead of adding a fix-up commit.
@@ -73,7 +55,7 @@ npm run dist        # Windows Setup installer in windows/release (CI: Windows CI
   Commits are authored by the owner; no AI attribution lines.
 - Small tasks go straight to your line's dev branch (`mac/dev` or `win/dev`). A milestone
   (many files, several days) gets one `<line>/<name>` feature branch and one pull request
-  into that line's dev branch; delete the branch after merging.
+  into that line's dev branch.
 - Releases are published from `main` (see below); `main` holds no app code.
 
 ## Versions and releases
@@ -89,8 +71,9 @@ npm run dist        # Windows Setup installer in windows/release (CI: Windows CI
      matching `Release vX.Y.Z` commit with its own changelog and `version` in
      `windows/package.json`. Both lines must have the same version before tagging.
   2. On `main`, tag the current commit and push the tag:
-     `git tag vX.Y.Z main && git push origin vX.Y.Z`. Starting a release (pushing a tag) is
-     an outward action: do it only on the owner's explicit go-ahead.
+     `git tag vX.Y.Z main && git push origin vX.Y.Z`. A release needs the owner's
+     explicit go-ahead. "Release X.Y.Z" covers all of it: the version commits on both lines,
+     their pushes and the tag.
   3. The `Release` workflow on `main` (`.github/workflows/release.yml`) builds the macOS app
      from `mac/dev` and the Windows installer from `win/dev`, then publishes **one GitHub
      Release** `vX.Y.Z` titled `Backroom vX.Y.Z` with one installer per platform

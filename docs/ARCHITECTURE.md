@@ -1,42 +1,8 @@
 # Architecture
 
-```
-Backroom.app (SwiftUI)
-  └─ one `claude` process per project, started with
-       CLAUDE_CONFIG_DIR=~/.claude-ds   (DeepSeek endpoint, own settings)
-       -p --input-format stream-json --output-format stream-json --verbose
-       --permission-prompt-tool stdio   (approvals come back to the app)
-       --append-system-prompt <review protocol>     (Standard and Thorough)
-       --settings <provider json>       (base URL, models, key helper of the active provider)
-       --model <main model>             (a resumed conversation would keep its old model)
-       --resume <session id>            (continue a saved conversation)
-```
+The two apps are separate code lines, each with its own notes:
+- [macOS](https://github.com/hoshea05/backroom/blob/mac/dev/docs/ARCHITECTURE.md) (SwiftUI)
+- [Windows](https://github.com/hoshea05/backroom/blob/win/dev/docs/ARCHITECTURE.md) (Electron)
 
-- `ClaudeSession.swift`: process lifecycle, writes user turns and `control_response`s to
-  stdin, parses stdout events: `system/init` (session id), `assistant` (text, tool_use),
-  `user` (tool_result), `control_request/can_use_tool` (approval), `result` (usage → cost).
-- `Models.swift`: projects, Effort levels and their review protocol, pricing, blocked-folder check.
-- `ContentView.swift`: sidebar, chat, approval bar, toolbar (level, thinking, New Task), settings.
-- `Providers.swift`: provider profiles (`~/.claude-ds/backroom-providers.json`); keys in the
-  login Keychain via `/usr/bin/security`, read by Claude Code's `apiKeyHelper`.
-- `SessionIndex.swift`: lists past conversations from Claude Code's transcripts
-  (`~/.claude-ds/projects/<slug>/*.jsonl`), custom titles, replay, move to Trash.
-- `ClaudeImport.swift`: links ~/.claude config and memory; assigns Claude Code conversations
-  to projects (cwd inside the project, or ≥3 mentions of the project path in the assistant's
-  own text and tool inputs; injected memory/rules are ignored; anything touching a blocked
-  folder is hidden; results cached in `backroom-claude-index.json`, manual moves in
-  `backroom-claude-assign.json`); `copyForResume` keeps only user/assistant/system/summary lines,
-  re-joins `parentUuid` links over dropped lines, and replaces block types the DeepSeek
-  endpoint rejects (e.g. `tool_reference`) with a text note.
-- `SettingsView.swift`: General and Providers tabs.
-- `SelfTest.swift`: headless pipeline check used during development
-  (`BACKROOM_SELFTEST_DIR=<empty dir> .build/debug/Backroom`).
-
-Changing Effort or provider restarts the process on the same session, so the next
-turn uses the new setting without losing the conversation.
-
-## Known limits (v0.1)
-- `modelUsage` in `result` is treated as cumulative per process; cost is an estimate.
-- Subagent activity shows as ↳ tool rows of the main conversation.
-- General runs in the home folder; moving a conversation moves its transcript file.
-- Markdown rendering is inline-only (no tables or headings yet).
+Both start the `claude` command line tool with their own settings folder (`~/.claude-ds`), talk
+to it over its JSON stream, and speak the same remote protocol, so either can control the other.
