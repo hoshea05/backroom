@@ -10,7 +10,8 @@ const REPORTING = `WORKING STYLE (set by the owner in the Backroom app):
 const COMMON = REPORTING + "\n" + `REVIEW MODE (set by the owner in the Backroom app). For any task that changes files:
 - First read the project's CLAUDE.md, CLAUDE.local.md and the docs they point to. Follow documented scripts step by step.
 - Run the project's own build/test command after changes and report the real output.
-- Before git push, app uploads or any other outward action, stop and ask the owner.
+- Before git push, app uploads or any other outward action, stop and ask the owner, unless the owner's
+  own global CLAUDE.md allows that exact action without asking.
 - Reviewer subagents get the plan or diff plus the relevant rules, review independently, and report only concrete problems.
 - Finish with a short table: each review finding, verdict (fixed / rejected with reason).
 Run every step of this mode for ANY task that writes or edits files, however small it looks.
