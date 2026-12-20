@@ -11,7 +11,7 @@ Claude Code already is a great harness (permissions, tools, skills, project `CLA
 subagents), and DeepSeek officially supports it through an Anthropic-compatible endpoint, so
 Backroom reuses it instead of reinventing it.
 
-## Features (v0.1)
+## Features
 - **Sidebar like the Claude app:** General (conversations not tied to a project) and your
   projects, each with its conversations underneath. **New Session** starts in General; drag a
   conversation onto a project (or right-click → Move to). Drag projects to reorder; Delete key
