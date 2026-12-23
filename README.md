@@ -12,11 +12,21 @@ subagents), and DeepSeek officially supports it through an Anthropic-compatible 
 Backroom reuses it instead of reinventing it.
 
 ## Features
-- **Sidebar like the Claude app:** General (conversations not tied to a project) and your
-  projects, each with its conversations underneath. **New Session** starts in General; drag a
-  conversation onto a project (or right-click → Move to). Drag projects to reorder; Delete key
-  removes a conversation (Backroom ones go to the Trash, Claude ones are hidden).
-  New conversations get a short AI title after the first answer; right-click →
+- **Projects are pages:** the project picker in the top left corner (⇧⌘P, or ⌘1–⌘9) turns the
+  whole window to a project: its team, its tasks, its conversations. Old conversations are folded
+  under **History**. General holds conversations not tied to a project; right-click one → Move to.
+  Drag projects in the picker to reorder them; Delete key removes a conversation (Backroom ones go
+  to the Trash, Claude ones are hidden).
+- **Triage** introduces a new project: it reads it, asks a few questions and proposes sub-agents
+  (such as a reviewer) and what they must know. You accept it before it is used.
+- **Tasks:** **New** (⌘N) gives an agent its own git worktree and branch, so several work at once
+  and your project folder stays as it is.
+- **Changes** (⇧⌘D) shows what a task changed, file by file. Click a line to comment on it and send
+  all comments to the agent. **Merge** puts the task on its base branch as one commit (needs git
+  2.38 or later; nothing is pushed); **Discard** closes it and keeps its branch.
+- **Side chat** (⌘; or `/btw`): ask about a conversation, also while Claude works, without adding to
+  it. Claude answers from what it already knows and uses no tools.
+- **Titles:** new conversations get a short AI title after the first answer; right-click →
   **Summarize Title** / **Summarize All Titles** for older ones.
 - **Effort** (thinking depth follows it):
 
@@ -45,11 +55,11 @@ Backroom reuses it instead of reinventing it.
   Settings → Providers (the toolbar slot is the terminal selector).
 - **FAQ** (⌘?) explains
   the Effort levels with the active provider's model names.
-- **Claude-style input:** Return sends (while a reply is running, it queues the message instead:
-  queued messages sit above the input and send one after another, with Resume / Clear after a
-  Stop or error), Shift+Return adds a line (Return while typing with an
+- **Claude-style input:** Return sends. While Claude works, the message is read after the current
+  step of the same turn; ⌘↩ or **Send now** does not wait. Commands such as `/compact` run at the
+  end of the turn. Shift+Return adds a line (Return while typing with an
   input method only confirms the text), `/` shows commands
-  (skills, `/compact`, `/clear`…), Esc stops, ⌘N starts a new session.
+  (skills, `/compact`, `/clear`…), Esc stops, ⌘N starts new work, ⇧⌘N a new session in General.
 - **Info panel** (right): folder, provider, model, DeepSeek balance, session tokens, cache hit,
   cost estimate, active time, context used with a **Compact** button and an **Auto-compact at** setting (Auto picks 250K–400K
   from how many steps your turns take), running tools / background commands with elapsed time,

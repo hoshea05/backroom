@@ -27,6 +27,22 @@ enum SelfTest {
             runStreamTest(dir)
             return
         }
+        if env["BACKROOM_SELFTEST_MERGE"] != nil {
+            runMergeTest(dir)
+            return
+        }
+        if env["BACKROOM_SELFTEST_QUEUE"] != nil {
+            runQueueTest(dir)
+            return
+        }
+        if env["BACKROOM_SELFTEST_TEAM"] != nil {
+            runTeamTest(dir)
+            return
+        }
+        if env["BACKROOM_SELFTEST_TASKS"] != nil {
+            runTasksTest(dir)
+            return
+        }
         if env["BACKROOM_SELFTEST_SAFETY"] != nil {
             runSafetyTest(dir)
             return
@@ -201,6 +217,7 @@ enum SelfTest {
         let script = dir + "/fake-claude-stream.sh"
         let body = #"""
         #!/bin/sh
+        [ "$1" = "--help" ] && exit 0
         read line
         echo '{"type":"system","subtype":"init","session_id":"11111111-2222-3333-4444-555555555555","slash_commands":[]}'
         sleep 0.1
@@ -213,7 +230,8 @@ enum SelfTest {
         echo '{"type":"stream_event","event":{"type":"content_block_stop","index":0}}'
         echo '{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}}'
         echo '{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Hello"}}}'
-        sleep 0.15
+        # The rest comes only once the first piece is on screen (or it never was: fail).
+        n=0; while [ ! -e "$0.seen" ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n+1)); done
         echo '{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":", "}}}'
         sleep 0.15
         echo '{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"world"}}}'
@@ -244,7 +262,10 @@ enum SelfTest {
                     default: break
                     }
                 }
-                if !assistant.isEmpty, seen.last != assistant { seen.append(assistant) }
+                if !assistant.isEmpty, seen.last != assistant {
+                    seen.append(assistant)
+                    FileManager.default.createFile(atPath: script + ".seen", contents: nil)
+                }
                 if (!session.busy && Date().timeIntervalSince(started) > 0.3) || Date().timeIntervalSince(started) > 8 {
                     let finalAssistant = session.items.compactMap { if case .assistant(_, let t) = $0 { return t } else { return nil } }.joined()
                     let finalThinking = session.items.compactMap { if case .thinking(_, let t, _) = $0 { return t } else { return nil } }.joined()
@@ -348,6 +369,572 @@ enum SelfTest {
                     }
                 }
             }
+        }
+    }
+
+    // MARK: Tasks
+
+    /// Tasks end to end in throwaway repositories, with a fake `claude` that writes into the folder
+    /// it was started in: two tasks change one file at the same time, one is closed with unsaved
+    /// work and reopened, and the project folder must stay exactly as it was.
+    private static func runTasksTest(_ dir: String) {
+        let path = ClaudeSession.loginPath
+        let fm = FileManager.default
+        var failed: [String] = []
+        func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
+            print(ok ? "ok  " : "FAIL", name, ok ? "" : detail())
+            if !ok { failed.append(name) }
+        }
+        func finish() -> Never {
+            print("TASKS:", failed.isEmpty ? "PASS" : "FAIL " + failed.joined(separator: "; "))
+            exit(failed.isEmpty ? 0 : 1)
+        }
+        let root = URL(fileURLWithPath: dir).resolvingSymlinksInPath().path
+        let main = root + "/proj"
+        @discardableResult func git(_ args: String..., at: String? = nil) -> String {
+            let r = GitWorktree.run(["-c", "user.name=t", "-c", "user.email=t@t"] + args, in: at ?? main, path: path)
+            if !r.ok { print("git", args.joined(separator: " "), "->", r.message) }
+            return r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        func read(_ p: String) -> String { (try? String(contentsOfFile: p, encoding: .utf8)) ?? "(missing)" }
+        func write(_ text: String, _ p: String) { try? text.write(toFile: p, atomically: true, encoding: .utf8) }
+
+        // Commands that reach past a task's own worktree.
+        for c in ["git stash", "git stash pop", "cd x && git -C /a/b stash", "git worktree add ../x", "git config user.name x",
+                  "git branch -D other", "git branch --delete other", "git -c a.b=c branch -f main HEAD", "git gc"] {
+            check("asks: \(c)", GitWorktree.sharedRepoRisk(c) != nil)
+        }
+        for c in ["git status", "git stash list", "git worktree list", "git config --get user.name", "git branch",
+                  "git branch --show-current", "git commit -am 'stash the config'", "git add -A && git diff", "npm run config"] {
+            check("no question: \(c)", GitWorktree.sharedRepoRisk(c) == nil, GitWorktree.sharedRepoRisk(c) ?? "")
+        }
+
+        try? fm.createDirectory(atPath: main, withIntermediateDirectories: true)
+        check("a plain folder is refused", (try? GitWorktree.inspect(main, path: path)) == nil)
+        git("init", "-q", "-b", "trunk")
+        check("a repository without commits is refused", (try? GitWorktree.inspect(main, path: path)) == nil)
+        write("one\n", main + "/a.txt")
+        write(".env\nbuild/\n", main + "/.gitignore")
+        git("add", "-A"); git("commit", "-q", "-m", "first")
+        write("KEY=1", main + "/.env")
+        write("private", main + "/CLAUDE.local.md")   // not ignored: must not be copied
+        write("owner's edit\n", main + "/a.txt")
+        guard let repo = try? GitWorktree.inspect(main, path: path) else { check("inspect", false); finish() }
+        check("repository", repo.current == "trunk" && repo.branches == ["trunk"] && repo.subdir.isEmpty && repo.changed == 2, "\(repo)")
+        let before = git("status", "--porcelain") + git("rev-parse", "HEAD")
+
+        // Answers --help, says what it was started with, writes one file and ends the turn.
+        let script = root + "/fake-claude-task.sh"
+        write(#"""
+        #!/bin/sh
+        if [ "$1" = "--help" ]; then echo "  --system-prompt-snapshot <on|off>"; exit 0; fi
+        printf '%s\n' "$@" > ../args-$(basename "$PWD").txt
+        echo '{"type":"system","subtype":"init","session_id":"SESSION-'$(basename "$PWD")'","slash_commands":[]}'
+        while read line; do
+          echo "from $(basename "$PWD")" > a.txt
+          echo new > new.txt
+          case "$line" in *slow*) sleep 30;; esac
+          echo '{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":1}}}'
+          echo '{"type":"result","subtype":"success","is_error":false,"modelUsage":{}}'
+        done
+        """#, script)
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script)
+        setenv("BACKROOM_CLAUDE_PATH", script, 1)
+        ClaudeFlags.probe(script, path: path)
+        check("reads the options of Claude Code", ClaudeFlags.promptSnapshot)
+
+        let store = AppStore()
+        let provider = Provider(name: "Fake", baseURL: "http://127.0.0.1:1", keychainService: "",
+                                mainModel: "fake", proModel: "", fastModel: "")
+        store.localProviders = [provider]
+        var project = Project(name: "Proj ü", path: main)
+        project.setupCommand = "echo ready > build.log; mkdir -p build"
+        store.localProjects = [project]
+        func wait(_ what: String, _ seconds: Double = 15, _ until: () -> Bool) async {
+            let start = Date()
+            while !until(), Date().timeIntervalSince(start) < seconds { try? await Task.sleep(nanoseconds: 50_000_000) }
+            check(what, until())
+        }
+        func create(_ request: String) -> UUID? {
+            let error = store.createTask(in: project, repo: repo, request: request, base: "trunk", effort: .thorough, taken: [])
+            check("create \(request)", error == nil, error ?? "")
+            return store.localTasks.last?.id
+        }
+        Task { @MainActor in
+            guard let one = create("first"), let two = create("second") else { finish() }
+            await wait("both tasks finish a turn") {
+                [one, two].allSatisfy { store.task($0)?.conversations.count == 1 && store.task($0)?.wasRunning == false
+                    && store.task($0)?.phase == .active }
+            }
+            guard let a = store.task(one), let b = store.task(two) else { finish() }
+            let nameA = (a.worktree as NSString).lastPathComponent, nameB = (b.worktree as NSString).lastPathComponent
+            check("each task has its own file", read(a.worktree + "/a.txt") == "from \(nameA)\n" && read(b.worktree + "/a.txt") == "from \(nameB)\n")
+            check("project folder untouched", git("status", "--porcelain") + git("rev-parse", "HEAD") == before
+                  && read(main + "/a.txt") == "owner's edit\n")
+            check("ignored local file copied", read(a.worktree + "/.env") == "KEY=1")
+            check("file git would commit not copied", !fm.fileExists(atPath: a.worktree + "/CLAUDE.local.md"))
+            check("setup command ran", read(a.worktree + "/build.log") == "ready\n")
+            let args = read((a.worktree as NSString).deletingLastPathComponent + "/args-\(nameA).txt")
+            check("agent knows its worktree", args.contains("TASK WORKTREE") && args.contains(a.branch) && args.contains("Mode THOROUGH"))
+            check("prompt follows Effort", args.contains("--system-prompt-snapshot\noff"))
+            check("unread only when not open", store.task(one)?.unread == true && store.task(two)?.unread == false)
+            check("hidden from other machines", store.hostActiveSessionPayload()["key"] is NSNull
+                  && store.localActiveSessionForDispatch() == nil)
+
+            // Restart: the record is on disk and knows a turn that never ended.
+            store.taskSession(one)?.send("slow", effort: .quick, provider: provider)
+            await wait("working") { store.task(one).map { store.taskState($0) } == .working }
+            check("saved tasks survive", TaskStore.load().count == 2)
+            check("a cut-off turn is interrupted", TaskStore.load().first { $0.id == one }.map { TaskState.of($0, working: false, waiting: false) } == .interrupted)
+
+            await store.discardTask(one)
+            check("discarded", store.task(one)?.phase == .discarded && !fm.fileExists(atPath: a.worktree), store.notice ?? "")
+            check("unsaved work is on the branch", git("show", a.branch + ":new.txt") == "new")
+            check("ignored files are not", git("ls-tree", "--name-only", a.branch).contains(".env") == false)
+            await store.reopenTask(one)
+            check("reopened with its work", store.task(one)?.phase == .active && read(a.worktree + "/new.txt") == "new\n", store.notice ?? "")
+            check("same conversation", store.taskSession(one)?.sessionID == "SESSION-\(nameA)")
+
+            // The folder is deleted behind Backroom's back: nothing may run somewhere else.
+            await store.taskSession(two)?.stopAndWait()
+            try? fm.removeItem(atPath: b.worktree)
+            check("refuses without the worktree", store.taskSession(two)?.send("x", effort: .quick, provider: provider) == false)
+            await store.reopenTask(two)
+            check("made again from its branch", GitWorktree.isWorktree(b.worktree), store.notice ?? "")
+
+            // Work on a detached HEAD (a stopped rebase) must end up on a branch too.
+            git("checkout", "-q", "--detach", at: b.worktree)
+            write("detached", b.worktree + "/d.txt")
+            await store.discardTask(two)
+            check("detached work is saved", store.task(two).map { git("show", $0.branch + ":d.txt") } == "detached", store.notice ?? "")
+
+            // A failing setup command, then on without it.
+            store.localProjects[0].setupCommand = "echo broken; exit 3"
+            guard let three = create("third") else { finish() }
+            await wait("setup failure is reported") { store.task(three)?.setupError?.contains("exit 3") == true }
+            check("setup output is shown", store.taskSetupLog[three]?.contains("broken") == true)
+            store.setUpTask(three, skipCommand: true)
+            await wait("starts without the command") { store.task(three)?.conversations.count == 1 && store.task(three)?.wasRunning == false }
+
+            // Closing while the setup command still runs stops it.
+            store.localProjects[0].setupCommand = "sleep 60; echo late > late.txt"
+            guard let four = create("fourth"), let d = store.task(four) else { finish() }
+            await wait("setup runs") { GitWorktree.isWorktree(d.worktree) }
+            let start = Date()
+            await store.discardTask(four)
+            check("discard stops the setup", store.task(four)?.phase == .discarded && Date().timeIntervalSince(start) < 20, store.notice ?? "")
+
+            store.removeProjectLocal(project.id)
+            check("a project with open tasks stays", store.localProjects.count == 1 && store.notice != nil)
+            check("project folder untouched at the end", git("status", "--porcelain") + git("rev-parse", "HEAD") == before)
+            for t in store.localTasks { await store.taskSession(t.id)?.stopAndWait() }
+
+            // A file this version cannot read is kept, not overwritten.
+            write("[{\"broken\":1}]", TaskStore.file)
+            check("unreadable list is set aside", TaskStore.load().isEmpty
+                  && ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).contains { $0.hasPrefix("backroom-tasks.json.unreadable") })
+            finish()
+        }
+    }
+
+    // MARK: Changes and merging
+
+    /// What a task changed, and putting it on the base branch: with git's awkward file names and
+    /// line endings, uncommitted work in the project folder, and a conflict the agent resolves.
+    private static func runMergeTest(_ dir: String) {
+        let path = ClaudeSession.loginPath
+        let fm = FileManager.default
+        var failed: [String] = []
+        func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
+            print(ok ? "ok  " : "FAIL", name, ok ? "" : detail())
+            if !ok { failed.append(name) }
+        }
+        func finish() -> Never {
+            print("MERGE:", failed.isEmpty ? "PASS" : "FAIL " + failed.joined(separator: "; "))
+            exit(failed.isEmpty ? 0 : 1)
+        }
+        let root = URL(fileURLWithPath: dir).resolvingSymlinksInPath().path
+        let main = root + "/proj"
+        @discardableResult func git(_ args: String..., at: String? = nil) -> String {
+            let r = GitWorktree.run(["-c", "user.name=t", "-c", "user.email=t@t"] + args, in: at ?? main, path: path)
+            if !r.ok { print("git", args.joined(separator: " "), "->", r.message) }
+            return r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        func read(_ p: String) -> String { (try? String(contentsOfFile: p, encoding: .utf8)) ?? "(missing)" }
+        func write(_ text: String, _ p: String) { try? text.write(toFile: p, atomically: true, encoding: .utf8) }
+
+        try? fm.createDirectory(atPath: main, withIntermediateDirectories: true)
+        git("init", "-q", "-b", "main")
+        write((1...30).map { "line \($0)" }.joined(separator: "\n") + "\n", main + "/a.txt")
+        write("x\r\n-- y\r\nz\r\n", main + "/crlf.txt")
+        write((1...20).map { "same \($0)" }.joined(separator: "\n"), main + "/old name.txt")
+        write("mine\n", main + "/mine.txt")
+        git("add", "-A"); git("commit", "-q", "-m", "first")
+        let store = AppStore()
+        store.localProviders = [Provider(name: "Fake", baseURL: "http://127.0.0.1:1", keychainService: "",
+                                         mainModel: "fake", proModel: "", fastModel: "")]
+        let project = Project(name: "proj", path: main)
+        store.localProjects = [project]
+        func add(_ name: String) -> WorkTask? {
+            var t = WorkTask(projectID: project.id, title: "Title " + name, request: name, projectPath: main, repo: main, subdir: "",
+                             baseBranch: "main", branch: "backroom/" + name, worktree: root + "/wt/" + name, effort: "standard")
+            t.phase = .active
+            guard let commit = try? GitWorktree.add(t.worktree, branch: t.branch, base: "main", repo: main, path: path) else { return nil }
+            t.baseCommit = commit
+            store.localTasks.append(t)
+            return t
+        }
+        func merge(_ t: WorkTask) async -> String {
+            do {
+                switch try await store.mergeTask(t.id, message: t.title) {
+                case .merged: return "merged"
+                case .nothing: return "nothing"
+                case .conflicts(let f): return "conflicts " + f.joined(separator: ",")
+                }
+            } catch { return "error " + error.localizedDescription }
+        }
+        guard let a = add("a"), let b = add("b"), let c = add("c") else { check("worktrees", false); finish() }
+        Task { @MainActor in
+            // One commit by the agent, the rest not committed.
+            write(read(a.worktree + "/a.txt").replacingOccurrences(of: "line 2\n", with: "LINE 2\n"), a.worktree + "/a.txt")
+            git("commit", "-qam", "step", at: a.worktree)
+            write(read(a.worktree + "/a.txt").replacingOccurrences(of: "line 29\n", with: "line 29\nline 29b\n"), a.worktree + "/a.txt")
+            write("x\r\nz\r\n", a.worktree + "/crlf.txt")
+            write("neu\n", a.worktree + "/ü new.txt")
+            write("", a.worktree + "/empty.txt")
+            try? fm.moveItem(atPath: a.worktree + "/old name.txt", toPath: a.worktree + "/renamed.txt")
+            let status = git("status", "--porcelain", at: a.worktree)
+            await store.loadChanges(a.id)
+            let changes = store.taskChanges[a.id] ?? TaskChanges()
+            func file(_ p: String) -> TaskChanges.File? { changes.files.first { $0.path == p } }
+            check("all files", Set(changes.files.map(\.path)) == ["a.txt", "crlf.txt", "ü new.txt", "empty.txt", "renamed.txt"], "\(changes.files.map(\.path))")
+            check("counts", changes.added == 3 && changes.deleted == 2, "+\(changes.added) -\(changes.deleted)")
+            check("line numbers", file("a.txt")?.lines.first { $0.text == "line 29b" }?.new == 30
+                  && file("a.txt")?.lines.first { $0.text == "line 2" }?.old == 2
+                  && file("a.txt")?.lines.filter { $0.kind == .gap }.count == 1, "\(file("a.txt")?.lines ?? [])")
+            check("windows line ends", file("crlf.txt")?.lines.map(\.text) == ["x", "-- y", "z"], "\(file("crlf.txt")?.lines ?? [])")
+            check("kinds of change", file("renamed.txt")?.oldPath == "old name.txt" && file("renamed.txt")?.status == .renamed
+                  && file("ü new.txt")?.status == .added && file("empty.txt")?.status == .added)
+            check("the agent's staging area is untouched", git("status", "--porcelain", at: a.worktree) == status)
+
+            // Uncommitted work in the project folder is never overwritten.
+            write("owner\n", main + "/a.txt")
+            let before = git("rev-parse", "HEAD")
+            let refused = await merge(a)
+            check("refuses over uncommitted work", refused.contains("Nothing was merged") && git("rev-parse", "HEAD") == before
+                  && read(main + "/a.txt") == "owner\n" && store.task(a.id)?.phase == .active, refused)
+            git("checkout", "-q", "--", "a.txt")
+            write("still mine\n", main + "/mine.txt")
+            let first = await merge(a)
+            check("merges", first == "merged" && store.task(a.id)?.phase == .merged, first)
+            check("as one commit", git("rev-list", "--count", "HEAD") == "2" && git("log", "-1", "--format=%s") == "Title a"
+                  && store.task(a.id)?.mergedCommit == git("rev-parse", "HEAD"))
+            check("the project folder has it", read(main + "/a.txt").contains("LINE 2\n") && read(main + "/ü new.txt") == "neu\n"
+                  && !fm.fileExists(atPath: main + "/old name.txt"))
+            check("other uncommitted work stays", read(main + "/mine.txt") == "still mine\n" && git("diff", "--name-only") == "mine.txt")
+            check("folder gone, branch kept", !fm.fileExists(atPath: a.worktree) && GitWorktree.branchExists(a.branch, in: main, path: path))
+            check("saved", TaskStore.load().first { $0.id == a.id }?.phase == .merged)
+
+            // The other task changed the same line.
+            write(read(b.worktree + "/a.txt").replacingOccurrences(of: "line 2\n", with: "two\n"), b.worktree + "/a.txt")
+            let conflict = await merge(b)
+            check("conflict is reported", conflict == "conflicts a.txt" && git("rev-list", "--count", "HEAD") == "2"
+                  && store.task(b.id)?.phase == .active, conflict)
+            _ = GitWorktree.run(["-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "main"], in: b.worktree, path: path)
+            let half = await merge(b)
+            check("not in the middle of a conflict", half.contains("not resolved"), half)
+            write(read(main + "/a.txt").replacingOccurrences(of: "LINE 2\n", with: "LINE two\n"), b.worktree + "/a.txt")
+            git("add", "-A", at: b.worktree); git("commit", "-q", "-m", "resolved", at: b.worktree)
+            await store.loadChanges(b.id)
+            check("only its own changes remain", store.taskChanges[b.id]?.files.map(\.path) == ["a.txt"] && store.taskChanges[b.id]?.added == 1,
+                  "\(store.taskChanges[b.id]?.files.map(\.path) ?? [])")
+            // The base branch is not open anywhere.
+            git("commit", "-qam", "owner's"); git("checkout", "-q", "-b", "elsewhere")
+            let second = await merge(b)
+            check("merges into a branch that is not open", second == "merged" && git("show", "main:a.txt").contains("LINE two")
+                  && git("show", "main:mine.txt") == "still mine" && git("branch", "--show-current") == "elsewhere"
+                  && git("status", "--porcelain").isEmpty, second)
+            let nothing = await merge(c)
+            check("nothing to merge", nothing == "nothing" && store.task(c.id)?.phase == .active, nothing)
+
+            let text = LineComment.message([LineComment(path: "a.txt", line: 2, removed: false, code: "  LINE two", text: "why?\nsay so")])
+            check("comments name file and line", text.hasSuffix("- a.txt:2 `LINE two`\n  why?\n  say so"), text)
+            finish()
+        }
+    }
+
+    // MARK: Triage and the project's team
+
+    /// Triage introduces a project: its proposal is read, used only once accepted, and then given
+    /// to the project's conversations. The fake `claude` writes the file it was told to write.
+    private static func runTeamTest(_ dir: String) {
+        let fm = FileManager.default
+        var failed: [String] = []
+        func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
+            print(ok ? "ok  " : "FAIL", name, ok ? "" : detail())
+            if !ok { failed.append(name) }
+        }
+        func wait(_ what: String, _ until: () -> Bool) async {
+            let start = Date()
+            while !until(), Date().timeIntervalSince(start) < 15 { try? await Task.sleep(nanoseconds: 50_000_000) }
+            check(what, until())
+        }
+        let main = dir + "/proj"
+        try? fm.createDirectory(atPath: main, withIntermediateDirectories: true)
+        let script = dir + "/fake-claude-team.sh"
+        let body = #"""
+        #!/bin/sh
+        printf '%s\n' "$@" > ../args.txt
+        draft=$(grep -o '/.*draft\.json$' ../args.txt | head -1)
+        echo '{"type":"system","subtype":"init","session_id":"S'$$'","slash_commands":[]}'
+        while read line; do
+          case "$line" in
+          *"fix it"*|*"Get to know"*)
+            echo '{"summary":"A game.","notes":"No network.","check":"make test","setupCommand":"make deps","baseBranch":"","roles":[{"name":"Rules Checker","description":"Checks the rules","prompt":"Read RULES.md.","tools":["Read"]},{"name":"coder","description":"x","prompt":"y"}]}' > "$draft";;
+          *break*) echo '{"roles":' > "$draft";;
+          *delegate*)
+            echo '{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","id":"tool1","name":"Agent","input":{"description":"check it","subagent_type":"rules-checker","prompt":"p"}}],"usage":{"input_tokens":1}}}'
+            sleep 2
+            echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tool1","content":"fine"}]}}';;
+          esac
+          echo '{"type":"result","subtype":"success","is_error":false,"modelUsage":{}}'
+        done
+        """#
+        try? body.write(toFile: script, atomically: true, encoding: .utf8)
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script)
+        setenv("BACKROOM_CLAUDE_PATH", script, 1)
+        ClaudeFlags.probe("/bin/echo", path: "/bin:/usr/bin")
+        check("no --agents for an old Claude Code", !ClaudeFlags.agents)
+        let help = dir + "/help.sh"
+        try? "#!/bin/sh\necho '  --agents <json>  x'\n".write(toFile: help, atomically: true, encoding: .utf8)
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: help)
+        ClaudeFlags.probe(help, path: "/bin:/usr/bin")
+        check("--agents is known", ClaudeFlags.agents)
+
+        let store = AppStore()
+        let provider = Provider(name: "Fake", baseURL: "http://127.0.0.1:1", keychainService: "",
+                                mainModel: "fake", proModel: "", fastModel: "")
+        store.localProviders = [provider]
+        let project = Project(name: "Game", path: main)
+        store.localProjects = [project]
+        let id = project.id
+        func args() -> String { (try? String(contentsOfFile: dir + "/args.txt", encoding: .utf8)) ?? "" }
+
+        Task { @MainActor in
+            store.loadTeam(id)
+            store.openProject(id)
+            check("a project opens on its page", store.localSelection == .home(project: id) && store.page == id)
+            check("a new project needs Triage", store.needsTriage(project))
+            check("other machines see no page", store.hostActiveSessionPayload()["key"] is NSNull)
+            store.startNew(in: id)
+            check("new work is a page", store.localSelection == .compose(project: id, role: .coder))
+
+            store.openTriage(id)
+            await wait("Triage proposes a setup") { store.teamDrafts[id]?.team != nil }
+            let draft = store.teamDrafts[id]?.team
+            check("names are cleaned, own roles left out", draft?.roles.map(\.name) == ["rules-checker"], "\(String(describing: draft))")
+            check("Triage has its own rules", args().contains("ROLE: TRIAGE") && !args().contains("REVIEW MODE"))
+            check("nothing is used before it is accepted", store.teams[id] == nil && store.localProjects[0].setupCommand == nil
+                  && store.agentSetup(id, role: .coder) == AgentSetup())
+            check("the conversation is kept", store.localProjects[0].triageSession != nil && store.triageSelection(id) != nil)
+
+            let file = TeamStore.draftFile(id)
+            let mine = await AutoJudge.judge(tool: "Write", input: ["file_path": file], project: main, provider: provider, allowedFile: file)
+            let other = await AutoJudge.judge(tool: "Write", input: ["file_path": main + "/a"], project: main, provider: provider, allowedFile: file)
+            check("Triage may write only its proposal", mine.allow && !other.allow)
+
+            store.openTriage(id, message: "break")
+            await wait("an unreadable proposal is reported") { store.teamDrafts[id]?.error != nil }
+            store.acceptDraft(id)
+            check("and cannot be accepted", store.teams[id] == nil)
+            store.openTriage(id, message: "fix it")
+            await wait("and can be repaired") { store.teamDrafts[id]?.team != nil }
+
+            store.acceptDraft(id)
+            check("accepted", store.teams[id]?.roles.count == 1 && store.teamDrafts[id] == nil
+                  && store.localProjects[0].setupCommand == "make deps" && !store.needsTriage(store.localProjects[0]))
+            let checker = WorkTask.Role(rawValue: "rules-checker")
+            check("a role knows who it is", checker.label == "Rules checker"
+                  && store.agentSetup(id, role: checker).prompt?.contains("You work as this project's Rules checker: Read RULES.md.") == true)
+
+            store.newTaskLocal(in: id)
+            guard let sel = store.localSelection, let s = store.localSessionFor(sel) else { check("chat", false); exit(1) }
+            s.send("delegate", effort: .quick, provider: provider)
+            await wait("the sub-agent shows as working") { store.workingCount(checker, in: id) == 1 }
+            check("the chat has the project's team", args().contains("--agents\n") && args().contains("rules-checker") && args().contains("A game."))
+            await wait("and is idle afterwards") { !s.busy && store.workingCount(checker, in: id) == 0 }
+
+            // Old conversations are folded away; the open one and Triage's are not among them.
+            let triage = store.localProjects[0].triageSession ?? ""
+            store.localSessionLists[id] = ["old", "older", triage].map { SessionInfo(id: $0, title: $0, date: Date(), file: dir + "/" + $0) }
+            store.localClaudeLists[id] = []
+            store.openProject(id)
+            store.localSessionLists[id] = ["old", "older", triage].map { SessionInfo(id: $0, title: $0, date: Date(), file: dir + "/" + $0) }
+            check("history holds old conversations", store.history(in: id).count == 2 && store.openChats(in: id).isEmpty)
+            store.localSelection = .session(project: id, id: "old")
+            check("an opened one leaves it", store.history(in: id).map(\.id) == ["older"] && store.openChats(in: id).map(\.id) == ["old"])
+
+            // Sub-agents the repository brings along count as a team.
+            try? fm.createDirectory(atPath: main + "/.claude/agents", withIntermediateDirectories: true)
+            try? "---\nname: tester\ndescription: \"Runs tests\"\n---\nx".write(toFile: main + "/.claude/agents/t.md", atomically: true, encoding: .utf8)
+            store.loadTeam(id)
+            check("the repository's own sub-agents show", store.roles(in: id).map(\.name) == ["rules-checker", "tester"])
+
+            for s in store.sessions.values { await s.stopAndWait() }
+            print("TEAM:", failed.isEmpty ? "PASS" : "FAIL " + failed.joined(separator: "; "))
+            exit(failed.isEmpty ? 0 : 1)
+        }
+    }
+
+    // MARK: Messages while working, and what runs
+
+    /// Replays what Claude Code 2.1.357 writes when a message arrives during a turn and when
+    /// sub-agents run in the background.
+    private static func runQueueTest(_ dir: String) {
+        let script = dir + "/fake-claude-queue.sh"
+        let body = #"""
+        #!/bin/sh
+        if [ "$1" = "--help" ]; then echo "  --replay-user-messages  x"; exit 0; fi
+        say() { printf '%s\n' "$1"; }
+        id() { printf '%s' "$1" | sed -E 's/.*"(uuid|message_uuid)":"([^"]*)".*/\2/'; }
+        while read -r line; do
+          case "$line" in
+          *side_question*)
+            r=$(printf '%s' "$line" | sed -E 's/.*"request_id":"([^"]*)".*/\1/')
+            case "$line" in
+            *'"response":"first answer"'*) a='second answer';;
+            *) a='first answer';;
+            esac
+            case "$line" in
+            *refuse*) say '{"type":"control_response","response":{"subtype":"error","request_id":"'"$r"'","error":"not now"}}';;
+            *) say '{"type":"control_response","response":{"subtype":"success","request_id":"'"$r"'","response":{"response":"'"$a"'","synthetic":false}}}';;
+            esac;;
+          *background_tasks*)
+            say '{"type":"system","subtype":"task_updated","task_id":"b1","patch":{"is_backgrounded":true}}'
+            say '{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_bash","description":"build","start_time":1798028325297}]}'
+            say '{"type":"user","message":{"role":"user","content":[{"tool_use_id":"t1","type":"tool_result","content":"Command was manually backgrounded by user with ID: b1. Output is being written to: /tmp/b1.output. You will be notified"}]}}'
+            say '{"type":"user","uuid":"'"$u"'","isReplay":true,"message":{"role":"user","content":"steer"}}'
+            say '{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"steered"}],"usage":{"input_tokens":1}}}'
+            say '{"type":"result","subtype":"success","is_error":false,"modelUsage":{}}';;
+          *cancel_async_message*) say '{"type":"command_lifecycle","command_uuid":"'"$(id "$line")"'","state":"cancelled"}';;
+          *interrupt*)
+            say '{"type":"result","subtype":"error_during_execution","is_error":true,"modelUsage":{}}'
+            say '{"type":"system","subtype":"init","session_id":"Q"}'
+            say '{"type":"user","uuid":"'"$u"'","isReplay":true,"message":{"role":"user","content":"x"}}'
+            say '{"type":"assistant","message":{"id":"m5","content":[{"type":"text","text":"redirected"}],"usage":{"input_tokens":1}}}'
+            say '{"type":"result","subtype":"success","is_error":false,"modelUsage":{}}';;
+          *steer*) u=$(id "$line"); say '{"type":"command_lifecycle","command_uuid":"'"$u"'","state":"queued"}';;
+          *agents*)
+            say '{"type":"system","subtype":"init","session_id":"Q"}'
+            say '{"type":"assistant","message":{"id":"m3","content":[{"type":"tool_use","id":"t2","name":"Agent","input":{"description":"check the diff","subagent_type":"reviewer","prompt":"p"}}],"usage":{"input_tokens":1}}}'
+            say '{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1","task_type":"local_agent","subagent_type":"reviewer","description":"check the diff","start_time":1798028325297}]}'
+            say '{"type":"system","subtype":"task_started","task_id":"a1","tool_use_id":"t2","is_backgrounded":true,"prompt":"Read the diff"}'
+            say '{"type":"user","message":{"role":"user","content":[{"tool_use_id":"t2","type":"tool_result","content":"Async agent launched successfully."}]}}'
+            say '{"type":"system","subtype":"task_progress","task_id":"a1","tool_use_id":"t2","description":"Reading Rules.swift"}'
+            say '{"type":"result","subtype":"success","is_error":false,"modelUsage":{}}'
+            sleep 2
+            say '{"type":"system","subtype":"task_notification","task_id":"a1","status":"completed"}'
+            say '{"type":"system","subtype":"background_tasks_changed","tasks":[]}'
+            say '{"type":"system","subtype":"init","session_id":"Q"}'
+            sleep 1
+            say '{"type":"assistant","message":{"id":"m4","content":[{"type":"text","text":"reviewed"}],"usage":{"input_tokens":1}}}'
+            say '{"type":"result","subtype":"success","is_error":false,"modelUsage":{}}';;
+          *work*)
+            say '{"type":"system","subtype":"init","session_id":"Q"}'
+            say '{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"make","description":"build"}}],"usage":{"input_tokens":1}}}'
+            say '{"type":"system","subtype":"task_started","task_id":"b1","tool_use_id":"t1","is_backgrounded":false}';;
+          *write*) say '{"type":"system","subtype":"init","session_id":"Q"}';;
+          esac
+        done
+        """#
+        try? body.write(toFile: script, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script)
+        setenv("BACKROOM_CLAUDE_PATH", script, 1)
+        var failed: [String] = []
+        func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
+            print(ok ? "ok  " : "FAIL", name, ok ? "" : detail())
+            if !ok { failed.append(name) }
+        }
+        func wait(_ what: String, _ until: () -> Bool) async {
+            let start = Date()
+            while !until(), Date().timeIntervalSince(start) < 10 { try? await Task.sleep(nanoseconds: 30_000_000) }
+            check(what, until())
+        }
+        ClaudeFlags.probe(script, path: "/bin:/usr/bin")
+        check("messages can be sent during a turn", ClaudeFlags.replayMessages)
+        let saved = dir + "/saved.jsonl"
+        try? #"""
+        {"type":"user","message":{"role":"user","content":"work"}}
+        {"type":"attachment","attachment":{"type":"queued_command","prompt":"steer","commandMode":"prompt"}}
+        {"type":"attachment","attachment":{"type":"queued_command","prompt":"<task-notification>","commandMode":"task-notification"}}
+        """#.write(toFile: saved, atomically: true, encoding: .utf8)
+        check("a message read during a turn is in the saved chat",
+              SessionIndex.history(saved).compactMap { ($0["message"] as? [String: Any])?["content"] as? String } == ["work", "steer"])
+        let provider = Provider(name: "Fake", baseURL: "http://127.0.0.1:1", keychainService: "",
+                                mainModel: "fake", proModel: "", fastModel: "")
+        let s = ClaudeSession(project: Project(name: "queue", path: dir))
+        func send(_ t: String) { s.send(t, effort: .quick, provider: provider) }
+        func texts() -> [String] {
+            s.items.compactMap {
+                if case .user(_, let t, _, _) = $0 { return "> " + t }
+                if case .assistant(_, let t) = $0 { return t }
+                return nil
+            }
+        }
+        Task { @MainActor in
+            send("work")
+            await wait("a running command shows") { s.processes.map(\.summary) == ["build"] && s.processes.first?.request == "$ make" }
+            send("steer")
+            check("a message goes out during the turn", s.queue.first?.handedOver == true && texts() == ["> work"])
+            send("/compact")
+            check("a command waits for the turn's end", s.queue.last?.handedOver == false)
+            s.removeQueued(s.queue[1].id)
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            s.sendQueuedNow()
+            await wait("sent now, the command goes on in the background") { !s.busy && s.queue.isEmpty }
+            check("the chat has it where Claude read it", texts() == ["> work", "> steer", "steered"], "\(texts())")
+            check("the command is still listed, once", s.processes.map(\.id) == ["bg-b1"] && s.processes[0].outputPath == "/tmp/b1.output"
+                  && !s.isThinking, "\(s.processes)")
+
+            send("agents")
+            await wait("a sub-agent stays listed after its call returned") {
+                !s.busy && s.processes.map(\.name) == ["Reviewer"] && s.processes[0].detail == "Reading Rules.swift"
+            }
+            check("and counts as work", s.isThinking && s.activeRole == "reviewer" && s.processes.first?.request == "Read the diff")
+            await wait("Claude Code's own turn shows as busy") { s.busy && s.processes.isEmpty }
+            await wait("and ends") { !s.busy && !s.isThinking && texts().last == "reviewed" }
+
+            send("write")
+            await wait("busy") { s.busy }
+            send("steer")
+            guard let id = s.queue.first?.id else { check("queued", false); exit(1) }
+            s.removeQueued(id)
+            await wait("a message can be taken back") { s.queue.isEmpty }
+            check("and is not in the chat", texts().last == "> write")
+            send("steer again")
+            s.sendQueuedNow()
+            await wait("a reply is cut short for a message") { !s.busy && texts().suffix(2) == ["> steer again", "redirected"] }
+            check("without an error", !s.items.contains { if case .note(_, let t) = $0 { return t.hasPrefix("Error") }; return false })
+
+            let before = texts()
+            s.askSide("what is this?", provider: provider)
+            await wait("a side question is answered") { s.side.first?.answer == "first answer" }
+            s.askSide("and that?", provider: provider)
+            await wait("a follow-up knows the first one") { s.side.last?.answer == "second answer" }
+            s.askSide("refuse", provider: provider)
+            await wait("a refused one says why") { s.side.last?.error == "not now" }
+            check("the conversation does not change", texts() == before && !s.busy)
+            s.stop()
+            s.askSide("again", provider: provider)
+            await wait("starts Claude Code when needed") { s.side.last?.answer == "second answer" }
+
+            send("write")
+            await wait("busy again") { s.busy }
+            send("steer")
+            s.stop()
+            check("a message is kept when Claude Code ends", s.queue.count == 1 && s.queue[0].handedOver == false)
+            print("QUEUE:", failed.isEmpty ? "PASS" : "FAIL " + failed.joined(separator: "; "))
+            exit(failed.isEmpty ? 0 : 1)
         }
     }
 

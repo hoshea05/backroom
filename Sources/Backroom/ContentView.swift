@@ -11,10 +11,12 @@ struct ContentView: View {
     enum RenameTarget: Identifiable {
         case project(UUID)
         case session(SessionInfo, UUID)
+        case task(UUID)
         var id: String {
             switch self {
             case .project(let p): return "p" + p.uuidString
             case .session(let s, _): return "s" + s.id
+            case .task(let t): return "t" + t.uuidString
             }
         }
     }
@@ -25,7 +27,15 @@ struct ContentView: View {
         NavigationSplitView {
             SidebarView(alert: $alert, renaming: $renaming, renameText: $renameText)
         } detail: {
-            if let sel = store.selection, let project = store.project(sel.projectID),
+            if store.isRemote, store.remotePage != nil, let p = store.project(store.page) {
+                RemoteProjectPage(project: p).id(p.id)
+            } else if !store.isRemote, case .task(_, let id) = store.selection, let task = store.task(id) {
+                TaskPane(task: task).id(id)
+            } else if !store.isRemote, case .home(let id) = store.selection, let p = store.project(id) {
+                ProjectPage(project: p).id(id)
+            } else if !store.isRemote, case .compose(let id, let role) = store.selection, let p = store.project(id) {
+                NewWorkPage(project: p, role: role).id(store.selection)
+            } else if let sel = store.selection, !sel.localOnly, let project = store.project(sel.projectID),
                let session = store.session(for: sel) {
                 if case .claude = sel, let info = store.info(for: sel) {
                     ImportedView(session: session, info: info, project: project) {
@@ -52,6 +62,7 @@ struct ContentView: View {
                 switch renaming {
                 case .project(let id): store.renameProject(id, to: renameText)
                 case .session(let s, let pid): store.rename(s, in: pid, to: renameText)
+                case .task(let id): store.renameTask(id, to: renameText)
                 case nil: break
                 }
                 renaming = nil
@@ -60,6 +71,9 @@ struct ContentView: View {
         }
         .alert(store.remoteAlert ?? "", isPresented: Binding(get: { store.remoteAlert != nil }, set: { if !$0 { store.remoteAlert = nil } })) {
             Button("OK") { store.remoteAlert = nil }
+        }
+        .alert(store.notice ?? "", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) {
+            Button("OK") { store.notice = nil }
         }
         .alert("Switch terminal", isPresented: Binding(get: { store.pendingSwitch != nil }, set: { if !$0 { store.pendingSwitch = nil } }), presenting: store.pendingSwitch) { p in
             Button("Cancel", role: .cancel) { store.pendingSwitch = nil }
@@ -76,6 +90,8 @@ struct ChatView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var session: ClaudeSession
     let project: Project
+    /// The task this conversation works on, shown above it.
+    var taskID: UUID? = nil
     @State private var draft = ""
     @State private var inputHeight: CGFloat = 30
     @State private var attachments: [Attachment] = []
@@ -84,18 +100,27 @@ struct ChatView: View {
     @State private var slashIndex = 0
     @State private var follow = ScrollFollow()
     @State private var remoteDraftKey: String?
+    @State private var showChanges = false
+    @State private var showSide = false
     @AppStorage("showInspector") private var showInspector = true
 
     private var theme: AppTheme { .of(colorScheme) }
 
     var body: some View {
         VStack(spacing: 0) {
-            ChatTranscript(session: session, project: project, providerName: store.activeProvider.name,
-                           follow: follow)
-            Divider()
-            if session.contextUsed > ContextGuard.threshold, !session.busy, session.pending.isEmpty {
-                ContextGuard(session: session, project: project)
+            if let taskID, let task = store.task(taskID) {
+                TaskHeader(task: task, showChanges: $showChanges)
+                Divider()
+            } else if session.role == .triage {
+                TriageHeader(project: project)
+                Divider()
             }
+            if showChanges, let taskID, let task = store.task(taskID) {
+                ChangesView(task: task) { showChanges = false }
+            } else {
+                conversation
+            }
+            // Also while looking at the changes: the agent waits for the answer.
             if let req = session.pending.first {
                 Group {
                     if req.toolName == "AskUserQuestion" {
@@ -107,12 +132,18 @@ struct ChatView: View {
                 .modifier(FadeIn())
                 .id(req.id)
             }
-            composer
+            if !showChanges { composer }
         }
         .background(ThemedBackground(theme: theme))
         .inspector(isPresented: $showInspector) {
-            InspectorView(session: session, project: project)
-                .inspectorColumnWidth(min: 220, ideal: 260, max: 340)
+            Group {
+                if showSide {
+                    SideChatView(session: session) { showSide = false }
+                } else {
+                    InspectorView(session: session, project: project)
+                }
+            }
+            .inspectorColumnWidth(min: 220, ideal: 260, max: 480)
         }
         .onAppear {
             draft = session.draft
@@ -147,18 +178,34 @@ struct ChatView: View {
                 if store.activeProvider.offPeakHalfPrice { RateBadge() }
                 FAQToolbarButton()
                 Button {
-                    store.newTask(in: project.id)
+                    store.startNew(in: project.id)
                 } label: {
-                    Label("New Session", systemImage: "square.and.pencil")
+                    Label("New", systemImage: "square.and.pencil")
                 }
-                .help("Start a fresh conversation in this project")
+                .help("New work in this project")
+                if !store.isRemote {
+                    Button { openSide(!(showSide && showInspector)) } label: {
+                        Label("Side chat", systemImage: "bubble.left.and.text.bubble.right")
+                    }
+                    .keyboardShortcut(";", modifiers: .command)
+                    .help("Ask something on the side, without adding to this conversation (⌘;)")
+                }
                 Button {
-                    showInspector.toggle()
+                    if showSide, showInspector { showSide = false } else { showInspector.toggle() }
                 } label: {
                     Label("Info", systemImage: "sidebar.right")
                 }
                 .help("Show or hide the info panel")
             }
+        }
+    }
+
+    @ViewBuilder private var conversation: some View {
+        ChatTranscript(session: session, project: project, providerName: store.activeProvider.name,
+                       follow: follow)
+        Divider()
+        if session.contextUsed > ContextGuard.threshold, !session.busy, session.pending.isEmpty {
+            ContextGuard(session: session, project: project)
         }
     }
 
@@ -222,6 +269,7 @@ struct ChatView: View {
                     ComposerField(text: $draft, height: $inputHeight, focusToken: focusToken,
                                   textColor: NSColor(theme.composerText), fontSize: 14 * textZoom,
                                   onSend: send,
+                                  onSendNow: sendNow,
                                   onAttach: { attachments.append($0) },
                                   onEscape: { if session.busy && session.pending.isEmpty { session.interrupt() } },
                                   onComposing: { composing = $0 })
@@ -257,7 +305,7 @@ struct ChatView: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(empty ? theme.secondary.opacity(0.5) : theme.accent)
                     .disabled(empty)
-                    .help(session.busy ? "Queue message (Return)" : "Send (Return)")
+                    .help(session.busy ? "Send while it works (Return), or without waiting for the current step (⌘↩)" : "Send (Return)")
                 }
             }
             .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 6)
@@ -274,8 +322,15 @@ struct ChatView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 if session.busy {
-                    Text("Queued · sends after this turn")
+                    let read = session.queue.contains(where: \.handedOver)
+                    Text(read ? "Queued · read after the current step" : "Queued · sends after this turn")
                         .ui(12).foregroundStyle(.secondary)
+                    if read {
+                        Spacer(minLength: 8)
+                        Button("Send now") { session.sendQueuedNow() }
+                            .buttonStyle(.borderless)
+                            .help("Do not wait (⌘↩). A running command goes on in the background; a reply being written is cut short.")
+                    }
                 } else {
                     Text("\(session.queue.count) queued · paused")
                         .ui(12).foregroundStyle(.secondary)
@@ -340,6 +395,16 @@ struct ChatView: View {
         return true
     }
 
+    private func openSide(_ open: Bool) {
+        showSide = open
+        if open { showInspector = true }
+    }
+
+    private func sendNow() {
+        send()
+        if session.busy, !session.queue.isEmpty { session.sendQueuedNow() }
+    }
+
     private func send() {
         // Return with the slash menu open picks the first command.
         if let first = suggestions.first, draft != "/" + first,
@@ -348,7 +413,22 @@ struct ChatView: View {
             return
         }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text == "/clear" { draft = ""; store.newTask(in: project.id); return }
+        if text == "/clear" {
+            draft = ""
+            // A fresh session would leave the task and work in the project folder.
+            if session.task != nil {
+                session.items.append(.note(text: "A task keeps one conversation. Use /compact to shorten it, or create a new task."))
+            } else {
+                store.newTask(in: project.id)
+            }
+            return
+        }
+        if text == "/btw" || text.hasPrefix("/btw "), !store.isRemote {
+            draft = ""
+            openSide(true)
+            session.askSide(String(text.dropFirst(4)), provider: store.activeProvider)
+            return
+        }
         guard !text.isEmpty || !attachments.isEmpty, !session.loading else { return }
         let provider = store.activeProvider
         // Local key check only; on a remote terminal the host checks and notes a missing key.
@@ -840,7 +920,7 @@ struct ImportedView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("From Claude Code · read-only").bold()
                     Text(info.size > 3_000_000
-                         ? "Long conversation (\(ByteCountFormatter.string(fromByteCount: Int64(info.size), countStyle: .file))). Continuing resends its history; a New Task is cheaper."
+                         ? "Long conversation (\(ByteCountFormatter.string(fromByteCount: Int64(info.size), countStyle: .file))). Continuing resends its history; a new session is cheaper."
                          : "Continuing copies it into \(project.name); the original stays untouched.")
                         .ui(12).foregroundStyle(.secondary)
                 }

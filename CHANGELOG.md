@@ -5,9 +5,49 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Added
+- Projects are pages: the project picker in the top left corner (⇧⌘P, or ⌘1–⌘9) turns the whole
+  window to a project, with its team, tasks and conversations. **New** (⌘N) is a page of its own.
+- Triage: a project nobody set up yet starts with an introduction. Triage reads it, asks a few
+  questions and proposes its sub-agents, what every agent must know, and how to prepare a task.
+  Nothing is used before you accept it, and your project's files are not changed.
+- Roles: a project's page and the sidebar show who is on the team and who is at work, also when a
+  task hands over to a sub-agent. A task can be given to a role. Sub-agents in the project's
+  `.claude/agents` show too.
+- Tasks: **New** in a project gives an agent its own copy of the code, a git worktree on its own
+  branch, so several tasks can change the same files at once and your project folder stays as it is. A task keeps its conversation, shows whether it is working,
+  needs you or was interrupted, and can be continued after a restart. An optional setup command
+  per project (such as `npm ci`) prepares each new copy.
+- Discarding a task commits what is left to its branch and removes the copy; the branch stays and
+  the task can be reopened.
+- Changes (⇧⌘D): what a task changed, file by file, with the numbers in its header. Click a line to
+  comment on it; all comments go to the agent as one message.
+- Merge: puts a task on its base branch as one commit and closes it. Nothing is pushed, uncommitted
+  work in the project folder is never overwritten, and on a conflict nothing changes and the agent
+  can resolve it. Needs git 2.38 or later.
+- Side chat (⌘; or `/btw`): ask about a conversation, also while Claude works, without adding to it.
+  Only on this Mac, not for conversations on other machines.
+- In a task, Auto asks before git commands that reach other tasks, such as `git stash`,
+  `git worktree` or deleting a branch.
+- Messages while Claude works: Return hands a message over at once and Claude reads it after its
+  current step, in the same turn. **Send now** (⌘↩) does not wait: a running command or sub-agent
+  goes on in the background, and a reply being written is cut short. Needs a Claude Code with
+  `--replay-user-messages`; otherwise messages wait for the turn's end as before.
+- Info panel: a click on something running shows the whole command or request, with its live
+  output or a sub-agent's steps.
 ### Changed
+- **Stop** with messages queued now sends them next, like Claude Code.
+- Old conversations are folded away under **History**; only the ones in use have a row.
+- Backroom opens on the page of the project used last.
 - Standard and Thorough no longer stop before a push that your own global `CLAUDE.md` allows
   without asking; every other outward action is still asked.
+### Fixed
+- Info panel: sub-agents no longer vanish from the running list right after they start, commands
+  that ended in the background no longer stay in it, and long names are no longer cut to one line.
+  The list is now at the top.
+- A conversation that goes on by itself, after background work ended, shows as working.
+- Changing Effort in an existing conversation now also changes its working rules. Before, Claude
+  Code kept the rules the conversation had started with; only the thinking depth changed.
 
 ## [0.3.1] - 2026-12-19
 ### Changed

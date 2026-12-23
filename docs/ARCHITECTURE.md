@@ -2,13 +2,15 @@
 
 ```
 Backroom.app (SwiftUI)
-  └─ one `claude` process per project, started with
+  └─ one `claude` process per open conversation, started with
        CLAUDE_CONFIG_DIR=~/.claude-ds   (DeepSeek endpoint, own settings)
        -p --input-format stream-json --output-format stream-json --verbose
        --permission-prompt-tool stdio   (approvals come back to the app)
-       --append-system-prompt <review protocol>     (Standard and Thorough)
+       --append-system-prompt <Effort protocol, plus the worktree rules in a task>
+       --system-prompt-snapshot off     (if known: a resumed conversation would keep its old prompt)
        --settings <provider json>       (base URL, models, key helper of the active provider)
        --model <main model>             (a resumed conversation would keep its old model)
+       --agents <json>                  (the project's sub-agents, if it has a setup)
        --resume <session id>            (continue a saved conversation)
 ```
 
@@ -51,8 +53,36 @@ Backroom.app (SwiftUI)
   session proxy (ClaudeSession forwarding actions over RPC) and the host RPC handlers.
   AppStore keeps this Mac's local data separate from the remote mirror, so switching back to
   this Mac restores everything immediately and the host keeps serving local state.
+- `GitWorktree.swift`: every git command behind tasks (inspect, add, copy ignored local files,
+  close) and the check for commands that reach past a task. It never forces a removal or deletes a
+  branch.
+- `GitChanges.swift`: a task's changes (read through an index of its own, so the agent's staging area
+  is not touched) and merging: `git merge-tree` combines both sides without a checkout, the result
+  becomes one commit, and `git merge --ff-only` brings it into the project folder, which git refuses
+  when it would overwrite uncommitted work. `ChangesView.swift`: the page for both.
+- `SideChat.swift`: questions next to a conversation, over the control request `side_question`.
+- `TaskStore.swift`: the task record (`~/.claude-ds/backroom-tasks.json`), its states and the
+  worktree rules given to the agent. Worktrees are in `~/.backroom/worktrees/<project>/<MMdd-xxxx>`
+  on the branch `backroom/<MMdd-xxxx>`.
+- `TaskActions.swift`: AppStore's task actions: create, set up, continue, merge, discard, reopen. A
+  task's conversation is a `ClaudeSession` whose project path is the worktree.
+- `ProjectTeam.swift`: a project's setup (summary, notes, check, sub-agents) in
+  `~/.backroom/projects/<id>/setup.json`, Triage's proposal in `draft.json` beside it, and Triage's
+  prompt. The setup is given to every conversation of the project through the system prompt and
+  `--agents`, so the repository gets no files and every worktree has it.
+- `TeamActions.swift`: AppStore's pages (`Selection.home`, `.compose`), history, roles at work, and
+  Triage. `ProjectPage.swift`: project page, page for new work. `Sidebar.swift`: project picker and
+  the project's list.
+- `TaskView.swift`: task page and header. `ClaudeFlags.swift`: which newer options the
+  installed Claude Code knows.
 - `SelfTest.swift`: headless pipeline check used during development
   (`BACKROOM_SELFTEST_DIR=<empty dir> .build/debug/Backroom`).
+
+Messages during a turn are written to stdin right away with a `uuid`; Claude Code echoes one
+(`isReplay`) when the model gets it, which moves it from the queue into the chat. **Send now** uses
+the control requests `background_tasks` (a command is running) or `interrupt`; taking a message back
+uses `cancel_async_message`. What runs comes from the `background_tasks_changed` and `task_*` system
+events, because sub-agents run in the background by default and their tool call returns at once.
 
 Changing Effort or provider restarts the process on the same session, so the next
 turn uses the new setting without losing the conversation.
@@ -61,4 +91,7 @@ turn uses the new setting without losing the conversation.
 - `modelUsage` in `result` is treated as cumulative per process; cost is an estimate.
 - Subagent activity shows as ↳ tool rows of the main conversation.
 - General runs in the home folder; moving a conversation moves its transcript file.
+- Tasks are local: other machines do not see them, and cannot send while one is open here.
+- Side chats are kept until Backroom quits.
+- Tasks need a git repository with a commit and without submodules.
 - Markdown rendering is inline-only (no tables or headings yet).

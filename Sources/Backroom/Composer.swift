@@ -37,6 +37,8 @@ struct ComposerField: NSViewRepresentable {
     var textColor: NSColor = .labelColor
     var fontSize: CGFloat = 14
     var onSend: () -> Void
+    /// ⌘↩: send without waiting for the current step.
+    var onSendNow: () -> Void = {}
     var onAttach: (Attachment) -> Void
     var onEscape: () -> Void
     var onComposing: (Bool) -> Void = { _ in }
@@ -244,6 +246,11 @@ final class ComposerTextView: NSTextView {
             paste(nil)
             return true
         }
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           event.charactersIgnoringModifiers == "\r", window?.firstResponder === self, !hasMarkedText() {
+            owner?.parent.onSendNow()
+            return true
+        }
         return super.performKeyEquivalent(with: event)
     }
 
@@ -314,6 +321,7 @@ enum SlashCommands {
     static let descriptions: [String: String] = [
         "compact": "Summarize the conversation to free context",
         "clear": "Start a new task",
+        "btw": "Ask in the side chat, next to the conversation",
         "context": "Show what fills the context",
         "init": "Create a CLAUDE.md for this project",
         "code-review": "Review the current changes",
@@ -330,7 +338,7 @@ enum SlashCommands {
     static func suggestions(for draft: String) -> [String] {
         guard draft.hasPrefix("/"), !draft.contains(" "), !draft.contains("\n") else { return [] }
         let q = draft.dropFirst().lowercased()
-        let all = (known + ["clear"]).filter { !hidden.contains($0) }
+        let all = (known + ["clear", "btw"]).filter { !hidden.contains($0) }
         var seen = Set<String>()
         return all.filter { seen.insert($0).inserted && (q.isEmpty || $0.lowercased().hasPrefix(q) || $0.lowercased().contains(q)) }
             .prefix(8).map { $0 }

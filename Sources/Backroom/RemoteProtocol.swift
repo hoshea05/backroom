@@ -183,6 +183,8 @@ enum SelectionJSON {
             return ["kind": "session", "projectId": project.uuidString, "id": id]
         case .claude(let project, let file):
             return ["kind": "claude", "projectId": project.uuidString, "file": file]
+        case .task, .home, .compose:
+            return NSNull()   // tasks and project pages are not part of the remote protocol yet
         }
     }
 
@@ -212,6 +214,8 @@ enum SelectionJSON {
             return "s:\(project.uuidString):\(id)"
         case .claude(let project, let file):
             return "c:\(project.uuidString):\(file)"
+        case .task, .home, .compose:
+            return NSNull()
         }
     }
 
@@ -369,7 +373,7 @@ extension ClaudeSession {
             [
                 "id": q.id, "text": q.text,
                 "attachments": q.attachments.map { ["name": $0.name, "isImage": $0.isImage] },
-                "queuedAt": JSONHelp.ms(q.queuedAt),
+                "queuedAt": JSONHelp.ms(q.queuedAt), "handedOver": q.handedOver,
             ]
         }
         let processesOut: [[String: Any]] = processes.map { p in
@@ -377,6 +381,7 @@ extension ClaudeSession {
                 "id": p.id, "kind": p.kind == .background ? "background" : "tool", "name": p.name,
                 "summary": p.summary, "startedAt": JSONHelp.ms(p.startedAt),
                 "outputPath": p.outputPath, "taskId": p.taskId,
+                "detail": p.detail, "request": p.request, "steps": p.steps,
             ]
         }
         return [
@@ -501,7 +506,8 @@ extension ClaudeSession {
                 id: JSONHelp.str(d["id"]) ?? UUID().uuidString,
                 text: JSONHelp.str(d["text"]) ?? "",
                 attachments: atts,
-                queuedAt: JSONHelp.date(d["queuedAt"]) ?? Date()))
+                queuedAt: JSONHelp.date(d["queuedAt"]) ?? Date(),
+                handedOver: JSONHelp.bool(d["handedOver"])))
         }
         queue = newQueue
 
@@ -516,7 +522,10 @@ extension ClaudeSession {
                     summary: JSONHelp.str(d["summary"]) ?? "",
                     startedAt: JSONHelp.date(d["startedAt"]) ?? Date(),
                     outputPath: JSONHelp.str(d["outputPath"]) ?? "",
-                    taskId: JSONHelp.str(d["taskId"]) ?? "")
+                    taskId: JSONHelp.str(d["taskId"]) ?? "",
+                    detail: JSONHelp.str(d["detail"]) ?? "",
+                    request: JSONHelp.str(d["request"]) ?? "",
+                    steps: ((d["steps"] as? [Any]) ?? []).compactMap { $0 as? String })
             }
         }
         remoteProcesses = newProcesses
@@ -677,13 +686,14 @@ extension AppStore {
 
     /// { key, state } for the active local session (what `/events` sends as `session`).
     func hostActiveSessionPayload(inlineImages: Bool = true) -> [String: Any] {
-        guard let sel = localSelection else { return ["key": NSNull(), "state": NSNull()] }
+        // A task or project page open on this Mac shows as "nothing selected" on another machine.
+        guard let sel = localSelection, !sel.localOnly else { return ["key": NSNull(), "state": NSNull()] }
         let s = localSessionFor(sel)
         return ["key": SelectionJSON.key(sel), "state": s?.hostSnapshot(inlineImages: inlineImages) ?? NSNull()]
     }
 
     func continueFreshActiveLocal() async -> Bool {
-        guard let sel = localSelection, let s = localSessionFor(sel), let project = localProject(sel.projectID) else { return false }
+        guard let sel = localSelection, !sel.localOnly, let s = localSessionFor(sel), let project = localProject(sel.projectID) else { return false }
         return await continueFreshLocal(from: s, project: project)
     }
 
@@ -785,7 +795,10 @@ extension AppStore {
         case "continueFresh":
             return await continueFreshActiveLocal()
         case "send":
-            guard let s = localActiveSessionForDispatch() else { return NSNull() }
+            guard let s = localActiveSessionForDispatch() else {
+                if localSelection?.localOnly == true { throw BridgeError("\(hostName()) has no conversation open. Pick one first.") }
+                return NSNull()
+            }
             let text = JSONHelp.str(p?["text"]) ?? ""
             let atts = materializeUploads(payload)
             let provider = localActiveProvider
@@ -800,6 +813,9 @@ extension AppStore {
             return NSNull()
         case "resumeQueue":
             _ = localActiveSessionForDispatch()?.resumeQueue()
+            return NSNull()
+        case "sendQueuedNow":
+            localActiveSessionForDispatch()?.sendQueuedNow()
             return NSNull()
         case "clearQueue":
             localActiveSessionForDispatch()?.clearQueue()

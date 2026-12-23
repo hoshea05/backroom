@@ -29,8 +29,19 @@ struct BackroomApp: App {
                 Divider()
             }
             CommandGroup(replacing: .newItem) {
-                Button("New Session") { store.newTask(in: AppStore.general.id) }
+                Button("New…") { store.startNew(in: store.page) }
                     .keyboardShortcut("n", modifiers: .command)
+                Button("New Session in General") { store.newTask(in: AppStore.general.id) }
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+            }
+            CommandMenu("Project") {
+                Button("Switch Project…") { store.pickingProject = true }
+                    .keyboardShortcut("p", modifiers: [.command, .shift])
+                Divider()
+                ForEach(Array(store.allProjects.prefix(9).enumerated()), id: \.element.id) { i, p in
+                    Button(p.name) { store.openProject(p.id) }
+                        .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
+                }
             }
             CommandGroup(replacing: .help) {
                 OpenFAQButton()
@@ -79,12 +90,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { SelfTest.run(dir: dir) }
             return
         }
+        if let claude = MainActor.assumeIsolated({ ClaudeSession.claudePath() }) {
+            DispatchQueue.global(qos: .userInitiated).async {
+                ClaudeFlags.probe(claude, path: ClaudeSession.loginPath)
+            }
+        }
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
     }
     /// Stop Claude Code when the app quits, so nothing keeps working (or spending) unseen.
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
+            AppStore.current?.stopTaskSetups()
             for s in ClaudeSession.live.allObjects { s.stop() }
             AppStore.current?.shutdown()
         }
@@ -93,15 +110,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
 
-/// Sidebar row identity: a fresh task, a saved Backroom conversation, or a Claude Code one.
+/// What the window shows: a fresh session, a saved Backroom conversation, a Claude Code one, a task,
+/// or a project's own page and its page for new work.
 enum Selection: Hashable {
     case newTask(project: UUID, token: UUID)
     case session(project: UUID, id: String)
     case claude(project: UUID, file: String)
+    case task(project: UUID, id: UUID)
+    case home(project: UUID)
+    case compose(project: UUID, role: WorkTask.Role)
 
     var projectID: UUID {
         switch self {
-        case .newTask(let p, _), .session(let p, _), .claude(let p, _): return p
+        case .newTask(let p, _), .session(let p, _), .claude(let p, _), .task(let p, _), .home(let p), .compose(let p, _): return p
+        }
+    }
+    var isTask: Bool { if case .task = self { return true }; return false }
+    /// Not a conversation other machines can show.
+    var localOnly: Bool {
+        switch self {
+        case .task, .home, .compose: return true
+        case .newTask, .session, .claude: return false
         }
     }
 }
@@ -119,7 +148,13 @@ final class AppStore: ObservableObject {
     @Published var localSessionLists: [UUID: [SessionInfo]] = [:]
     @Published var localClaudeLists: [UUID: [SessionInfo]] = [:]
     @Published var localSelection: Selection? {
-        didSet { if let p = localSelection?.projectID, !localExpanded.contains(p) { localExpanded.insert(p) } }
+        didSet {
+            if let p = localSelection?.projectID {
+                if !localExpanded.contains(p) { localExpanded.insert(p) }
+                if lastProject != p.uuidString { lastProject = p.uuidString }
+            }
+            if case .task(_, let id) = localSelection { markTaskRead(id) }
+        }
     }
     @Published var localExpanded: Set<UUID> = []
     /// Session ids whose title is being summarized right now.
@@ -128,6 +163,41 @@ final class AppStore: ObservableObject {
     @AppStorage("permMode") var modeRaw = PermissionMode.auto.rawValue
     @AppStorage("activeProvider") var activeProviderRaw = ""
     var sessions: [Selection: ClaudeSession] = [:]
+    // Tasks (see TaskActions.swift). Always this Mac's own; another terminal's are not shown.
+    @Published var localTasks: [WorkTask] = TaskStore.load()
+    @Published var taskStates: [UUID: TaskState] = [:]
+    /// Latest output of a running or failed setup command.
+    @Published var taskSetupLog: [UUID: String] = [:]
+    /// Tasks being closed or reopened right now.
+    @Published var taskBusy: Set<UUID> = []
+    /// What each open task changed so far.
+    @Published var taskChanges: [UUID: TaskChanges] = [:]
+    /// Remarks on a task's changes that were not sent yet.
+    @Published var taskComments: [UUID: [LineComment]] = [:]
+    /// The task whose merge is being confirmed.
+    @Published var mergingTask: UUID?
+    /// The project picker at the top of the sidebar is open.
+    @Published var pickingProject = false
+    /// One message for the owner, shown as an alert.
+    @Published var notice: String?
+    var taskSetups: [UUID: TaskSetup] = [:]
+    // Projects as pages (see TeamActions.swift).
+    @AppStorage("lastProject") var lastProject = ""
+    /// Project picked in the sidebar while another machine is shown, until something is opened there.
+    @Published var remotePage: UUID?
+    @Published var teams: [UUID: ProjectTeam] = [:]
+    @Published var teamDrafts: [UUID: TeamDraft] = [:]
+    /// Sub-agents found in the projects' own `.claude/agents`.
+    @Published var ownAgents: [UUID: [TeamRole]] = [:]
+    /// New conversations that belong to Triage.
+    var triageTokens: Set<UUID> = []
+    /// Conversations used since launch; they stay out of the history.
+    @Published var recentChats: Set<String> = []
+    /// Bumped when a conversation starts, ends, waits, or hands over to a sub-agent.
+    @Published private var activity = 0
+    private var lastActivity: [ObjectIdentifier: String] = [:]
+    /// Unsent text on the page for new work.
+    var composeDrafts: [UUID: String] = [:]
     /// Sidebar-listing watchers for freshly started sessions (keyed by session object).
     private var listingWatch: [ObjectIdentifier: Task<Void, Never>] = [:]
     var localBalances: [UUID: BalanceInfo] = [:]
@@ -193,10 +263,13 @@ final class AppStore: ObservableObject {
     func project(_ id: UUID) -> Project? { allProjects.first { $0.id == id } }
 
     var selection: Selection? {
-        get { remoteMirror?.selection ?? localSelection }
+        // Nothing selected over there must not fall back to what this Mac has open.
+        get { remoteMirror.map(\.selection) ?? localSelection }
         set {
             guard let newValue else { return }
             if remoteMirror != nil {
+                if newValue.localOnly { remotePage = newValue.projectID; return }
+                remotePage = nil
                 if remoteMirror?.selection != newValue { rpcFire("select", SelectionJSON.encode(newValue)) }
             } else {
                 localSelection = newValue
@@ -311,8 +384,10 @@ final class AppStore: ObservableObject {
             localSessionLists[p.id] = SessionIndex.list(projectPath: p.path)
         }
         localExpanded.insert(Self.general.id)
-        if let first = localProjects.first { localExpanded.insert(first.id) }
-        localSelection = .newTask(project: localProjects.first?.id ?? Self.general.id, token: UUID())
+        for p in localProjects { loadTeam(p.id) }
+        // Start on the page of the project used last.
+        let start = localProjects.first { $0.id.uuidString == lastProject } ?? localProjects.first
+        localSelection = start.map { .home(project: $0.id) } ?? .newTask(project: Self.general.id, token: UUID())
         reloadClaudeLocal()
         AppStore.current = self
         hostStateSink = objectWillChange.sink { [weak self] _ in
@@ -368,6 +443,10 @@ final class AppStore: ObservableObject {
         switch sel {
         case .newTask:
             s = ClaudeSession(project: project)
+        case .task(_, let id):
+            return taskSession(id)
+        case .home, .compose:
+            return nil
         case .session(_, let id):
             s = ClaudeSession(project: project, resume: localSessionLists[project.id]?.first { $0.id == id }, background: true)
         case .claude(_, let file):
@@ -385,9 +464,24 @@ final class AppStore: ObservableObject {
             if let id = s.sessionID { SessionIndex.setEffort(e, for: id) }
             self.objectWillChange.send()
         }
+        let triage = isTriage(sel)
+        if triage {
+            s.role = .triage
+            s.allowedFile = TeamStore.draftFile(project.id)
+        }
+        s.agentSetup = { [weak self] in self?.agentSetup(project.id, role: triage ? .triage : .coder) ?? AgentSetup() }
+        s.onTurnStart = { [weak self, weak s] in
+            if let id = s?.sessionID { self?.recentChats.insert(id) }
+        }
         s.onSessionID = { [weak self, weak s] sid in
             guard let self, let s else { return }
             SessionIndex.setEffort(s.effort, for: sid)
+            self.recentChats.insert(sid)
+            if triage, let i = self.localProjects.firstIndex(where: { $0.id == project.id }),
+               self.localProjects[i].triageSession != sid {
+                self.localProjects[i].triageSession = sid
+                ProjectStore.save(self.localProjects)
+            }
             let key = Selection.session(project: project.id, id: sid)
             if self.sessions[key] == nil {
                 self.sessions[key] = s
@@ -399,6 +493,7 @@ final class AppStore: ObservableObject {
         s.onTurnEnd = { [weak self, weak s] in
             guard let self else { return }
             self.refresh(project.id)
+            if triage { self.loadTeam(project.id); return }
             // Give new conversations a short AI title after their first answer.
             if let id = s?.sessionID, SessionIndex.names()[id] == nil,
                let info = self.localSessionLists[project.id]?.first(where: { $0.id == id }) {
@@ -417,12 +512,30 @@ final class AppStore: ObservableObject {
             if provider.needsKey && !KeyStore.hasKey(provider.keychainService) { return nil }
             return (effort: s?.effort ?? self.localEffort, provider: provider)
         }
+        attach(s, to: sel)
+        return s
+    }
+
+    /// Keeps a live conversation under its row and passes its changes on.
+    func attach(_ s: ClaudeSession, to sel: Selection) {
         sessions[sel] = s
         sessionSinks[ObjectIdentifier(s)] = s.objectWillChange.sink { [weak self, weak s] _ in
             guard let s else { return }
-            Task { @MainActor in self?.scheduleHostSession(s) }
+            Task { @MainActor in
+                self?.scheduleHostSession(s)
+                if case .task(_, let id) = sel { self?.refreshTaskState(id) }
+                self?.noteActivity(s)
+            }
         }
-        return s
+    }
+
+    /// Conversations change many times a second; the sidebar only hears about what it shows.
+    private func noteActivity(_ s: ClaudeSession) {
+        let now = "\(s.pending.isEmpty)|\(s.isThinking)|\(s.activeRole ?? "")"
+        if lastActivity[ObjectIdentifier(s)] != now {
+            lastActivity[ObjectIdentifier(s)] = now
+            activity += 1
+        }
     }
 
     func remoteProxySession() -> ClaudeSession {
@@ -442,7 +555,7 @@ final class AppStore: ObservableObject {
     }
 
     func localActiveSessionForDispatch() -> ClaudeSession? {
-        guard let sel = localSelection else { return nil }
+        guard let sel = localSelection, !sel.localOnly else { return nil }
         return localSessionFor(sel)
     }
 
@@ -450,7 +563,7 @@ final class AppStore: ObservableObject {
         switch sel {
         case .session(let p, let id): return sessionLists[p]?.first { $0.id == id }
         case .claude(let p, let file): return claudeLists[p]?.first { $0.file == file }
-        case .newTask: return nil
+        case .newTask, .task, .home, .compose: return nil
         }
     }
 
@@ -474,7 +587,7 @@ final class AppStore: ObservableObject {
     }
 
     func newTask(in projectID: UUID) {
-        if remoteMirror != nil { rpcFire("newTask", projectID.uuidString); return }
+        if remoteMirror != nil { remotePage = nil; rpcFire("newTask", projectID.uuidString); return }
         newTaskLocal(in: projectID)
     }
 
@@ -718,7 +831,13 @@ final class AppStore: ObservableObject {
         panel.canChooseFiles = false
         panel.prompt = "Add Project"
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
-        return addProjectPathLocal(url.path)
+        let error = addProjectPathLocal(url.path)
+        // Turn to it, also when it was in the list already.
+        let path = url.standardizedFileURL.path
+        if error == nil, let p = localProjects.first(where: { URL(fileURLWithPath: $0.path).standardizedFileURL.path == path }) {
+            openProject(p.id)
+        }
+        return error
     }
 
     func addProjectPathLocal(_ rawPath: String) -> String? {
@@ -734,6 +853,7 @@ final class AppStore: ObservableObject {
         ProjectStore.save(localProjects)
         ClaudeImport.linkMemory(projectPath: p.path)
         localSessionLists[p.id] = SessionIndex.list(projectPath: p.path)
+        loadTeam(p.id)
         newTaskLocal(in: p.id)
         reloadClaudeLocal()
         return nil
@@ -761,6 +881,14 @@ final class AppStore: ObservableObject {
     }
 
     func removeProjectLocal(_ id: UUID) {
+        // Its worktrees would stay behind with no way to reach them from the app.
+        let open = localTasks.filter { $0.projectID == id && $0.isOpen }.count
+        if open > 0 {
+            notice = "This project has \(open) open task\(open == 1 ? "" : "s"). Discard \(open == 1 ? "it" : "them") first."
+            return
+        }
+        localTasks.removeAll { $0.projectID == id }
+        TaskStore.save(localTasks)
         for (key, s) in sessions where key.projectID == id { s.stop(); sessions[key] = nil }
         localProjects.removeAll { $0.id == id }
         localSessionLists[id] = nil
@@ -1351,7 +1479,7 @@ final class AppStore: ObservableObject {
         guard let host = terminalHost, host.isRunning else { return }
         runningCounter?.set(localRunningCount())
         guard host.hasClients else { return }
-        guard let sel = localSelection, sessions[sel] === s else { return }
+        guard let sel = localSelection, !sel.localOnly, sessions[sel] === s else { return }
         guard hostSessionWork == nil else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
