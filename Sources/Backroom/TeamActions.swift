@@ -34,7 +34,7 @@ extension AppStore {
     /// State of a conversation that is open in the background; nil when nothing happens there.
     func chatState(_ sel: Selection) -> TaskState? {
         guard !isRemote, let s = sessions[sel] else { return nil }
-        return s.pending.isEmpty ? (s.isWorking ? .working : nil) : .needsYou
+        return s.pending.isEmpty ? (s.isThinking ? .working : nil) : .needsYou
     }
 
     /// The most urgent thing in a project, for its tile.

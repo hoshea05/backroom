@@ -37,6 +37,8 @@ struct ComposerField: NSViewRepresentable {
     var textColor: NSColor = .labelColor
     var fontSize: CGFloat = 14
     var onSend: () -> Void
+    /// ⌘↩: send without waiting for the current step.
+    var onSendNow: () -> Void = {}
     var onAttach: (Attachment) -> Void
     var onEscape: () -> Void
     var onComposing: (Bool) -> Void = { _ in }
@@ -242,6 +244,11 @@ final class ComposerTextView: NSTextView {
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
            event.charactersIgnoringModifiers == "v", window?.firstResponder === self {
             paste(nil)
+            return true
+        }
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           event.charactersIgnoringModifiers == "\r", window?.firstResponder === self, !hasMarkedText() {
+            owner?.parent.onSendNow()
             return true
         }
         return super.performKeyEquivalent(with: event)

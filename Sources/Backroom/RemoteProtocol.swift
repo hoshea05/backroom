@@ -373,7 +373,7 @@ extension ClaudeSession {
             [
                 "id": q.id, "text": q.text,
                 "attachments": q.attachments.map { ["name": $0.name, "isImage": $0.isImage] },
-                "queuedAt": JSONHelp.ms(q.queuedAt),
+                "queuedAt": JSONHelp.ms(q.queuedAt), "handedOver": q.handedOver,
             ]
         }
         let processesOut: [[String: Any]] = processes.map { p in
@@ -381,6 +381,7 @@ extension ClaudeSession {
                 "id": p.id, "kind": p.kind == .background ? "background" : "tool", "name": p.name,
                 "summary": p.summary, "startedAt": JSONHelp.ms(p.startedAt),
                 "outputPath": p.outputPath, "taskId": p.taskId,
+                "detail": p.detail, "request": p.request, "steps": p.steps,
             ]
         }
         return [
@@ -505,7 +506,8 @@ extension ClaudeSession {
                 id: JSONHelp.str(d["id"]) ?? UUID().uuidString,
                 text: JSONHelp.str(d["text"]) ?? "",
                 attachments: atts,
-                queuedAt: JSONHelp.date(d["queuedAt"]) ?? Date()))
+                queuedAt: JSONHelp.date(d["queuedAt"]) ?? Date(),
+                handedOver: JSONHelp.bool(d["handedOver"])))
         }
         queue = newQueue
 
@@ -520,7 +522,10 @@ extension ClaudeSession {
                     summary: JSONHelp.str(d["summary"]) ?? "",
                     startedAt: JSONHelp.date(d["startedAt"]) ?? Date(),
                     outputPath: JSONHelp.str(d["outputPath"]) ?? "",
-                    taskId: JSONHelp.str(d["taskId"]) ?? "")
+                    taskId: JSONHelp.str(d["taskId"]) ?? "",
+                    detail: JSONHelp.str(d["detail"]) ?? "",
+                    request: JSONHelp.str(d["request"]) ?? "",
+                    steps: ((d["steps"] as? [Any]) ?? []).compactMap { $0 as? String })
             }
         }
         remoteProcesses = newProcesses
@@ -808,6 +813,9 @@ extension AppStore {
             return NSNull()
         case "resumeQueue":
             _ = localActiveSessionForDispatch()?.resumeQueue()
+            return NSNull()
+        case "sendQueuedNow":
+            localActiveSessionForDispatch()?.sendQueuedNow()
             return NSNull()
         case "clearQueue":
             localActiveSessionForDispatch()?.clearQueue()

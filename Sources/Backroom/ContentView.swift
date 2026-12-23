@@ -245,6 +245,7 @@ struct ChatView: View {
                     ComposerField(text: $draft, height: $inputHeight, focusToken: focusToken,
                                   textColor: NSColor(theme.composerText), fontSize: 14 * textZoom,
                                   onSend: send,
+                                  onSendNow: sendNow,
                                   onAttach: { attachments.append($0) },
                                   onEscape: { if session.busy && session.pending.isEmpty { session.interrupt() } },
                                   onComposing: { composing = $0 })
@@ -280,7 +281,7 @@ struct ChatView: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(empty ? theme.secondary.opacity(0.5) : theme.accent)
                     .disabled(empty)
-                    .help(session.busy ? "Queue message (Return)" : "Send (Return)")
+                    .help(session.busy ? "Send while it works (Return), or without waiting for the current step (⌘↩)" : "Send (Return)")
                 }
             }
             .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 6)
@@ -297,8 +298,15 @@ struct ChatView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 if session.busy {
-                    Text("Queued · sends after this turn")
+                    let read = session.queue.contains(where: \.handedOver)
+                    Text(read ? "Queued · read after the current step" : "Queued · sends after this turn")
                         .ui(12).foregroundStyle(.secondary)
+                    if read {
+                        Spacer(minLength: 8)
+                        Button("Send now") { session.sendQueuedNow() }
+                            .buttonStyle(.borderless)
+                            .help("Do not wait (⌘↩). A running command goes on in the background; a reply being written is cut short.")
+                    }
                 } else {
                     Text("\(session.queue.count) queued · paused")
                         .ui(12).foregroundStyle(.secondary)
@@ -361,6 +369,11 @@ struct ChatView: View {
             }
         }
         return true
+    }
+
+    private func sendNow() {
+        send()
+        if session.busy, !session.queue.isEmpty { session.sendQueuedNow() }
     }
 
     private func send() {
