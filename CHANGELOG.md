@@ -5,6 +5,9 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Fixed
+- Continuing a conversation after Backroom was restarted charged all its earlier turns again, so the
+  cost was too high and the balance seemed to last shorter. Days already recorded are not changed.
 
 ## [0.4.0] - 2026-12-23
 ### Added

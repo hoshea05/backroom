@@ -163,7 +163,7 @@ final class ClaudeSession: ObservableObject {
     private var runID = 0
     /// Auto mode checks still waiting for a verdict (request ids).
     private var judging: Set<String> = []
-    private var lastUsage: [String: [String: Any]] = [:]
+    private var meter = UsageMeter()
     private var startedEffort: Effort?
 
     /// One content block streamed with `--include-partial-messages`. Deltas accumulate in
@@ -364,6 +364,7 @@ final class ClaudeSession: ObservableObject {
         do {
             try p.run()
             process = p
+            meter.processStarted()
             stdin = inPipe.fileHandleForWriting
             running = true
             reportsTasks = false
@@ -1083,7 +1084,7 @@ final class ClaudeSession: ObservableObject {
             if let t = turnStart { activeSeconds += Date().timeIntervalSince(t); turnStart = nil }
             onTurnEnd?()
             if let mu = o["modelUsage"] as? [String: [String: Any]] {
-                addCost(mu)
+                addCost(o)
                 let w = mu.values.compactMap { $0["contextWindow"] as? Int }.max() ?? 0
                 if w > 0 { contextWindow = w }
             }
@@ -1266,17 +1267,14 @@ final class ClaudeSession: ObservableObject {
         return ns.substring(with: r)
     }
 
-    /// modelUsage is cumulative per process; charge only the growth.
-    private func addCost(_ mu: [String: [String: Any]]) {
+    /// Charges what is new in a `result` (see UsageMeter).
+    private func addCost(_ result: [String: Any]) {
         let mult = provider.offPeakHalfPrice ? Pricing.multiplier() : 1.0
         var added = 0.0
-        for (model, u) in mu {
-            var delta: [String: Any] = [:]
-            for key in ["inputTokens", "cacheReadInputTokens", "outputTokens"] {
-                let now = (u[key] as? Double) ?? 0
-                let before = (lastUsage[model]?[key] as? Double) ?? 0
-                delta[key] = now >= before ? now - before : now
-            }
+        let new = meter.charge(result) {
+            UsageMeter.savedTotal(sessionID.flatMap { SessionIndex.transcript($0, workdir: project.path) })
+        }
+        for (model, delta) in new {
             let cost = Pricing.cost(provider.price(for: model), usage: delta) * mult
             costCNY += cost
             added += cost
@@ -1284,7 +1282,6 @@ final class ClaudeSession: ObservableObject {
             tokensCached += (delta["cacheReadInputTokens"] as? Double) ?? 0
             tokensOut += (delta["outputTokens"] as? Double) ?? 0
         }
-        lastUsage = mu
         if provider.baseURL.contains("api.deepseek.com") { UsageLog.add(added) }
     }
 
