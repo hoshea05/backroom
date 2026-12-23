@@ -183,6 +183,8 @@ enum SelectionJSON {
             return ["kind": "session", "projectId": project.uuidString, "id": id]
         case .claude(let project, let file):
             return ["kind": "claude", "projectId": project.uuidString, "file": file]
+        case .task:
+            return NSNull()   // tasks are not part of the remote protocol yet
         }
     }
 
@@ -212,6 +214,8 @@ enum SelectionJSON {
             return "s:\(project.uuidString):\(id)"
         case .claude(let project, let file):
             return "c:\(project.uuidString):\(file)"
+        case .task:
+            return NSNull()
         }
     }
 
@@ -677,13 +681,14 @@ extension AppStore {
 
     /// { key, state } for the active local session (what `/events` sends as `session`).
     func hostActiveSessionPayload(inlineImages: Bool = true) -> [String: Any] {
-        guard let sel = localSelection else { return ["key": NSNull(), "state": NSNull()] }
+        // A task open on this Mac shows as "nothing selected" on another machine.
+        guard let sel = localSelection, !sel.isTask else { return ["key": NSNull(), "state": NSNull()] }
         let s = localSessionFor(sel)
         return ["key": SelectionJSON.key(sel), "state": s?.hostSnapshot(inlineImages: inlineImages) ?? NSNull()]
     }
 
     func continueFreshActiveLocal() async -> Bool {
-        guard let sel = localSelection, let s = localSessionFor(sel), let project = localProject(sel.projectID) else { return false }
+        guard let sel = localSelection, !sel.isTask, let s = localSessionFor(sel), let project = localProject(sel.projectID) else { return false }
         return await continueFreshLocal(from: s, project: project)
     }
 
@@ -785,7 +790,10 @@ extension AppStore {
         case "continueFresh":
             return await continueFreshActiveLocal()
         case "send":
-            guard let s = localActiveSessionForDispatch() else { return NSNull() }
+            guard let s = localActiveSessionForDispatch() else {
+                if localSelection?.isTask == true { throw BridgeError("\(hostName()) is showing a task. Pick a conversation first.") }
+                return NSNull()
+            }
             let text = JSONHelp.str(p?["text"]) ?? ""
             let atts = materializeUploads(payload)
             let provider = localActiveProvider

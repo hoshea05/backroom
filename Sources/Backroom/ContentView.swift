@@ -11,10 +11,12 @@ struct ContentView: View {
     enum RenameTarget: Identifiable {
         case project(UUID)
         case session(SessionInfo, UUID)
+        case task(UUID)
         var id: String {
             switch self {
             case .project(let p): return "p" + p.uuidString
             case .session(let s, _): return "s" + s.id
+            case .task(let t): return "t" + t.uuidString
             }
         }
     }
@@ -25,7 +27,9 @@ struct ContentView: View {
         NavigationSplitView {
             SidebarView(alert: $alert, renaming: $renaming, renameText: $renameText)
         } detail: {
-            if let sel = store.selection, let project = store.project(sel.projectID),
+            if !store.isRemote, case .task(_, let id) = store.selection, let task = store.task(id) {
+                TaskPane(task: task).id(id)
+            } else if let sel = store.selection, !sel.isTask, let project = store.project(sel.projectID),
                let session = store.session(for: sel) {
                 if case .claude = sel, let info = store.info(for: sel) {
                     ImportedView(session: session, info: info, project: project) {
@@ -52,6 +56,7 @@ struct ContentView: View {
                 switch renaming {
                 case .project(let id): store.renameProject(id, to: renameText)
                 case .session(let s, let pid): store.rename(s, in: pid, to: renameText)
+                case .task(let id): store.renameTask(id, to: renameText)
                 case nil: break
                 }
                 renaming = nil
@@ -60,6 +65,9 @@ struct ContentView: View {
         }
         .alert(store.remoteAlert ?? "", isPresented: Binding(get: { store.remoteAlert != nil }, set: { if !$0 { store.remoteAlert = nil } })) {
             Button("OK") { store.remoteAlert = nil }
+        }
+        .alert(store.notice ?? "", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) {
+            Button("OK") { store.notice = nil }
         }
         .alert("Switch terminal", isPresented: Binding(get: { store.pendingSwitch != nil }, set: { if !$0 { store.pendingSwitch = nil } }), presenting: store.pendingSwitch) { p in
             Button("Cancel", role: .cancel) { store.pendingSwitch = nil }
@@ -76,6 +84,8 @@ struct ChatView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var session: ClaudeSession
     let project: Project
+    /// The task this conversation works on, shown above it.
+    var taskID: UUID? = nil
     @State private var draft = ""
     @State private var inputHeight: CGFloat = 30
     @State private var attachments: [Attachment] = []
@@ -90,6 +100,10 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let taskID, let task = store.task(taskID) {
+                TaskHeader(task: task)
+                Divider()
+            }
             ChatTranscript(session: session, project: project, providerName: store.activeProvider.name,
                            follow: follow)
             Divider()
@@ -348,7 +362,16 @@ struct ChatView: View {
             return
         }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text == "/clear" { draft = ""; store.newTask(in: project.id); return }
+        if text == "/clear" {
+            draft = ""
+            // A fresh session would leave the task and work in the project folder.
+            if session.task != nil {
+                session.items.append(.note(text: "A task keeps one conversation. Use /compact to shorten it, or create a new task."))
+            } else {
+                store.newTask(in: project.id)
+            }
+            return
+        }
         guard !text.isEmpty || !attachments.isEmpty, !session.loading else { return }
         let provider = store.activeProvider
         // Local key check only; on a remote terminal the host checks and notes a missing key.
@@ -840,7 +863,7 @@ struct ImportedView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("From Claude Code · read-only").bold()
                     Text(info.size > 3_000_000
-                         ? "Long conversation (\(ByteCountFormatter.string(fromByteCount: Int64(info.size), countStyle: .file))). Continuing resends its history; a New Task is cheaper."
+                         ? "Long conversation (\(ByteCountFormatter.string(fromByteCount: Int64(info.size), countStyle: .file))). Continuing resends its history; a new session is cheaper."
                          : "Continuing copies it into \(project.name); the original stays untouched.")
                         .ui(12).foregroundStyle(.secondary)
                 }

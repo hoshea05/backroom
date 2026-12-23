@@ -11,6 +11,10 @@ struct SidebarView: View {
     @Binding var renaming: ContentView.RenameTarget?
     @Binding var renameText: String
     @FocusState private var focused: Bool
+    /// Project the New Task sheet is open for.
+    @State private var creatingIn: Project?
+    @State private var discarding: WorkTask?
+    @State private var showClosed: Set<UUID> = []
 
     private var theme: AppTheme { .of(colorScheme) }
     private var look: SidebarLook { SidebarLook(theme: theme) }
@@ -33,6 +37,8 @@ struct SidebarView: View {
         .onKeyPress(.upArrow) { step(-1) }
         .onKeyPress(.downArrow) { step(1) }
         .onKeyPress(keys: [.delete, .deleteForward]) { _ in deleteSelected() }
+        .sheet(item: $creatingIn) { NewTaskSheet(project: $0) }
+        .modifier(DiscardTaskDialog(task: $discarding))
     }
 
     // MARK: Pieces
@@ -78,9 +84,11 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 0) {
             ProjectRow(project: p, open: open, look: look, theme: theme,
                        onToggle: { toggle(p) }, onNew: { store.newTask(in: p.id) },
+                       onNewTask: canHaveTasks(p) ? { creatingIn = p } : nil,
                        onDrop: { store.drop($0, onto: p.id) })
                 .modifier(ProjectDrag(enabled: p.id != AppStore.general.id, id: AppStore.dragID(project: p.id)))
                 .contextMenu {
+                    if canHaveTasks(p) { Button("New Task…") { creatingIn = p } }
                     Button("New Session") { store.newTask(in: p.id) }
                     Button("Summarize All Titles") { store.summarizeAll(in: p.id) }
                     if p.id != AppStore.general.id {
@@ -93,12 +101,69 @@ struct SidebarView: View {
                     }
                 }
             if open {
+                ForEach(store.tasks(in: p.id, open: true)) { taskRow($0) }
                 if case .newTask(let pid, _) = store.selection, pid == p.id {
                     Text("New session").ui(13).foregroundStyle(theme.text)
                         .modifier(RowChrome(selected: true, look: look))
                 }
                 ForEach(store.conversations(in: p.id)) { s in sessionRow(s, in: p) }
+                closedTasks(p)
             }
+        }
+    }
+
+    // MARK: Tasks
+
+    /// Tasks need a project folder on this Mac; General is the home folder.
+    private func canHaveTasks(_ p: Project) -> Bool { !store.isRemote && p.id != AppStore.general.id }
+
+    private func taskRow(_ t: WorkTask) -> some View {
+        let sel = Selection.task(project: t.projectID, id: t.id)
+        let state = store.taskStates[t.id] ?? store.taskState(t)
+        return VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 6) {
+                TaskDot(state: state, unread: t.unread)
+                Text(t.title).ui(13).foregroundStyle(theme.text).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 4) {
+                Text(WorkTask.Role.coder.label)
+                Text("·")
+                Text(state.label)
+            }
+            .ui(11).foregroundStyle(theme.secondary).padding(.leading, 13)
+        }
+        .modifier(RowChrome(selected: store.selection == sel, look: look, leading: 20))
+        .onTapGesture { store.selection = sel; focused = true }
+        .help(t.request)
+        .contextMenu {
+            Button("Rename…") { renameText = t.title; renaming = .task(t.id) }
+            if FileManager.default.fileExists(atPath: t.workdir) {
+                Button("Show in Finder") { store.showInFolder(t.workdir) }
+            }
+            Divider()
+            if t.isOpen {
+                Button("Discard…", role: .destructive) { discarding = t }
+            } else {
+                Button("Reopen") { Task { await store.reopenTask(t.id) } }
+                Button("Remove from list", role: .destructive) { store.forgetTask(t.id) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func closedTasks(_ p: Project) -> some View {
+        let closed = store.tasks(in: p.id, open: false)
+        if !closed.isEmpty {
+            let open = showClosed.contains(p.id)
+            HStack(spacing: 6) {
+                Image(systemName: open ? "chevron.down" : "chevron.right").ui(8, .semibold).foregroundStyle(look.faint)
+                Text("Closed tasks (\(closed.count))").ui(12).foregroundStyle(theme.secondary)
+                Spacer(minLength: 0)
+            }
+            .modifier(RowChrome(selected: false, look: look, leading: 20))
+            .onTapGesture { if open { showClosed.remove(p.id) } else { showClosed.insert(p.id) } }
+            if open { ForEach(closed) { taskRow($0) } }
         }
     }
 
@@ -155,8 +220,10 @@ struct SidebarView: View {
     private var visible: [Selection] {
         var out: [Selection] = []
         for p in store.allProjects where store.expanded.contains(p.id) {
+            out += store.tasks(in: p.id, open: true).map { .task(project: p.id, id: $0.id) }
             if case .newTask(let pid, _) = store.selection, pid == p.id, let cur = store.selection { out.append(cur) }
             for s in store.conversations(in: p.id) { out.append(selection(for: s, in: p)) }
+            if showClosed.contains(p.id) { out += store.tasks(in: p.id, open: false).map { .task(project: p.id, id: $0.id) } }
         }
         return out
     }
@@ -171,6 +238,10 @@ struct SidebarView: View {
     }
 
     private func deleteSelected() -> KeyPress.Result {
+        if case .task(_, let id) = store.selection, let t = store.task(id) {
+            if t.isOpen { discarding = t }
+            return .handled
+        }
         guard let sel = store.selection, let s = store.info(for: sel) else { return .ignored }
         store.delete(s, in: sel.projectID)
         return .handled
@@ -215,6 +286,8 @@ private struct ProjectRow: View {
     let theme: AppTheme
     let onToggle: () -> Void
     let onNew: () -> Void
+    /// nil = no tasks in this project.
+    let onNewTask: (() -> Void)?
     let onDrop: ([String]) -> Bool
     @State private var hover = false
     @State private var targeted = false
@@ -225,6 +298,16 @@ private struct ProjectRow: View {
                 .ui(9, .semibold).foregroundStyle(look.faint).frame(width: 10)
             Text(project.name).ui(13).foregroundStyle(theme.text).lineLimit(1)
             Spacer(minLength: 4)
+            if let onNewTask {
+                Button(action: onNewTask) {
+                    Image(systemName: "arrow.triangle.branch").ui(11, .semibold)
+                        .frame(width: 18, height: 18).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(theme.secondary)
+                .opacity(hover ? 1 : 0)
+                .help("New task in \(project.name), in its own copy of the code")
+            }
             Button(action: onNew) {
                 Image(systemName: "plus").ui(11, .semibold)
                     .frame(width: 18, height: 18).contentShape(Rectangle())

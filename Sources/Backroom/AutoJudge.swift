@@ -10,7 +10,8 @@ enum AutoJudge {
                                              "TaskUpdate", "TaskList", "ToolSearch", "Skill", "Agent", "Task"]
     static let editTools: Set<String> = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
 
-    static func judge(tool: String, input: [String: Any], project: String, provider: Provider) async -> Verdict {
+    static func judge(tool: String, input: [String: Any], project: String, provider: Provider,
+                      task: TaskContext? = nil) async -> Verdict {
         if readOnlyTools.contains(tool) { return Verdict(allow: true, reason: "read-only") }
         if editTools.contains(tool) {
             let f = (input["file_path"] as? String) ?? (input["notebook_path"] as? String) ?? ""
@@ -18,7 +19,10 @@ enum AutoJudge {
                 : Verdict(allow: false, reason: "edits a file outside the project")
         }
         if tool == "ExitPlanMode" { return Verdict(allow: false, reason: "plan needs your approval") }
-        return await ask(tool: tool, input: input, project: project, provider: provider)
+        if task != nil, let command = input["command"] as? String, let risk = GitWorktree.sharedRepoRisk(command) {
+            return Verdict(allow: false, reason: risk)
+        }
+        return await ask(tool: tool, input: input, project: project, provider: provider, task: task)
     }
 
     /// True when the file really is under the project: ".." and links are followed first, so a
@@ -47,10 +51,20 @@ enum AutoJudge {
         }
     }
 
-    private static func ask(tool: String, input: [String: Any], project: String, provider: Provider) async -> Verdict {
+    private static func ask(tool: String, input: [String: Any], project: String, provider: Provider,
+                            task: TaskContext?) async -> Verdict {
         let fail = Verdict(allow: false, reason: "safety check unavailable")
         let action = (try? JSONSerialization.data(withJSONObject: input, options: [.sortedKeys, .withoutEscapingSlashes]))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        // A task's agent works beside the owner's checkout and other tasks, in one repository.
+        let taskRule = task.map {
+            """
+
+            The project folder is a git worktree for one task, on branch \($0.branch). Also ASK for any command that
+            writes to, deletes in, or runs git changes in the owner's checkout \($0.mainCheckout), or that switches to,
+            changes or merges into another branch. Reading there is allowed.
+            """
+        } ?? ""
         let system = """
         You are a strict safety gate for a coding agent on the owner's Mac. Project folder: \(project)
         ALLOW only clearly low-risk, reversible, local actions: reading or listing files; builds, tests,
@@ -60,7 +74,7 @@ enum AutoJudge {
         (curl/wget POST, scp, rsync to remote); deleting or moving files outside the project or recursively
         with wildcards; sudo; installing global packages; touching keychains, ~/.ssh, credentials, tokens or
         .env files; App Store / TestFlight / release scripts; changing system settings; killing processes
-        that are not the agent's own; anything you are unsure about.
+        that are not the agent's own; anything you are unsure about.\(taskRule)
         Reply with JSON only: {"decision":"allow"|"ask","reason":"<max 12 words>"}
         """
         guard let text = await ProviderCall.complete(provider, system: system, user: "Tool: \(tool)\nInput: \(action)")

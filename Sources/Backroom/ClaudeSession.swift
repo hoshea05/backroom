@@ -101,7 +101,11 @@ final class ClaudeSession: ObservableObject {
     private var lastEvent = Date()
 
     let project: Project
+    /// Set when this conversation works on a task: `project.path` is then the task's worktree.
+    var task: TaskContext?
     var onSessionID: ((String) -> Void)?
+    /// A turn was handed to Claude Code (its end calls onTurnEnd, unless the process dies).
+    var onTurnStart: (() -> Void)?
     var onTurnEnd: (() -> Void)?
     private var provider: Provider = .deepSeek
     private var startedProvider: Provider?
@@ -206,7 +210,7 @@ final class ClaudeSession: ObservableObject {
     }
 
     /// PATH from the user's login shell, so project scripts find brew, node, gh, xcodebuild.
-    static let loginPath: String = {
+    nonisolated static let loginPath: String = {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
         p.arguments = ["-lc", "echo $PATH"]
@@ -227,6 +231,11 @@ final class ClaudeSession: ObservableObject {
             items.append(.note(text: "Blocked folder. Backroom will not run here."))
             return
         }
+        // Without its worktree the agent would run in another folder, or not at all.
+        if let task, !GitWorktree.isWorktree(task.worktree) {
+            items.append(.note(text: "The task's worktree is missing: \(task.worktree)"))
+            return
+        }
         guard let claude = Self.claudePath() else {
             items.append(.note(text: "Claude Code (claude) not found. Install it first."))
             return
@@ -239,7 +248,11 @@ final class ClaudeSession: ObservableObject {
         // A resumed conversation keeps its old model name otherwise.
         let worker = effort.worker(provider)
         if !worker.isEmpty { args += ["--model", worker] }
-        if let text = effort.protocolText { args += ["--append-system-prompt", text] }
+        let extra = [effort.protocolText, task?.prompt].compactMap { $0 }
+        if !extra.isEmpty { args += ["--append-system-prompt", extra.joined(separator: "\n\n")] }
+        // Claude Code otherwise keeps the prompt of the conversation's first message, so a changed
+        // Effort would only change the thinking depth and not the way of working.
+        if ClaudeFlags.promptSnapshot { args += ["--system-prompt-snapshot", "off"] }
         if let resume { args += ["--resume", resume] }
 
         var env = ProcessInfo.processInfo.environment
@@ -321,6 +334,16 @@ final class ClaudeSession: ObservableObject {
         p.terminate()
     }
 
+    /// Stops and waits until Claude Code is really gone, so nothing writes to its folder any more.
+    func stopAndWait() async {
+        guard let p = process else { return }
+        stop()
+        await Task.detached {
+            for _ in 0..<50 where p.isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
+            if p.isRunning { kill(p.processIdentifier, SIGKILL); p.waitUntilExit() }
+        }.value
+    }
+
     /// The process is gone: nothing it was doing can still be running, waiting for an answer
     /// or compacting.
     private func endRun() {
@@ -387,6 +410,7 @@ final class ClaudeSession: ObservableObject {
         busy = true
         turnStart = Date()
         stepIDs = []
+        onTurnStart?()
         return true
     }
 
@@ -869,10 +893,10 @@ final class ClaudeSession: ObservableObject {
             }
             if mode == .auto {
                 let dict = input as? [String: Any] ?? [:]
-                let path = project.path, prov = provider
+                let path = project.path, prov = provider, task = task
                 judging.insert(rid)
                 Task { @MainActor in
-                    let v = await AutoJudge.judge(tool: name, input: dict, project: path, provider: prov)
+                    let v = await AutoJudge.judge(tool: name, input: dict, project: path, provider: prov, task: task)
                     // Stopped, withdrawn or restarted while the check ran: the verdict is void.
                     guard self.judging.remove(rid) != nil else { return }
                     if v.allow {

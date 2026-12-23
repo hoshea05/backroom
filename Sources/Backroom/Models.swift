@@ -45,6 +45,15 @@ struct Project: Identifiable, Codable, Hashable {
     var name: String
     var path: String
     var lastSessionID: String?
+    // Task settings; nil = the default.
+    /// Branch new tasks start from (default: the one checked out in the project folder).
+    var baseBranch: String?
+    /// Shell command that prepares a new worktree, e.g. `npm ci`.
+    var setupCommand: String?
+    /// Local files copied into a new worktree when git ignores them.
+    var copyFiles: [String]?
+
+    static let defaultCopyFiles = [".env", ".env.local", "CLAUDE.local.md"]
 }
 
 enum ProjectStore {

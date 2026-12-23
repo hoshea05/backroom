@@ -30,6 +30,18 @@ enum SessionIndex {
         Paths.configDir + "/projects/" + slug(projectPath)
     }
 
+    /// The transcript of a conversation that ran in `workdir`. Claude Code names its folders itself,
+    /// so when the expected one does not have it, the others are searched.
+    static func transcript(_ id: String, workdir: String) -> String? {
+        let fm = FileManager.default
+        let expected = folder(for: workdir) + "/" + id + ".jsonl"
+        if fm.fileExists(atPath: expected) { return expected }
+        let root = Paths.configDir + "/projects"
+        return (try? fm.contentsOfDirectory(atPath: root))?.lazy
+            .map { root + "/" + $0 + "/" + id + ".jsonl" }
+            .first { fm.fileExists(atPath: $0) }
+    }
+
     static func names() -> [String: String] {
         guard let data = FileManager.default.contents(atPath: namesFile),
               let d = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }

@@ -5,6 +5,19 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Added
+- Tasks (first part): **New Task…** in a project's menu gives an agent its own copy of the code,
+  a git worktree on its own branch, so several tasks can change the same files at once and your
+  project folder stays as it is. A task keeps its conversation, shows whether it is working,
+  needs you or was interrupted, and can be continued after a restart. An optional setup command
+  per project (such as `npm ci`) prepares each new copy.
+- Discarding a task commits what is left to its branch and removes the copy; the branch stays and
+  the task can be reopened. Reviewing and merging a task inside Backroom comes next.
+- In a task, Auto asks before git commands that reach other tasks, such as `git stash`,
+  `git worktree` or deleting a branch.
+### Fixed
+- Changing Effort in an existing conversation now also changes its working rules. Before, Claude
+  Code kept the rules the conversation had started with; only the thinking depth changed.
 ### Changed
 - Standard and Thorough no longer stop before a push that your own global `CLAUDE.md` allows
   without asking; every other outward action is still asked.
