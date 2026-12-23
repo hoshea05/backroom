@@ -10,6 +10,7 @@ on:
       - 'Package.*'
       - 'assets/**'
       - 'scripts/**'
+      - 'docs/manual/**'
       - '.github/workflows/mac.yml'
   pull_request:
     branches: [mac/dev]
