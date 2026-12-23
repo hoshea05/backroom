@@ -54,19 +54,24 @@ Backroom.app (SwiftUI)
   AppStore keeps this Mac's local data separate from the remote mirror, so switching back to
   this Mac restores everything immediately and the host keeps serving local state.
 - `GitWorktree.swift`: every git command behind tasks (inspect, add, copy ignored local files,
-  close) and the check for commands that reach past a task. It never forces a removal, deletes a
-  branch or touches the project folder's files.
+  close) and the check for commands that reach past a task. It never forces a removal or deletes a
+  branch.
+- `GitChanges.swift`: a task's changes (read through an index of its own, so the agent's staging area
+  is not touched) and merging: `git merge-tree` combines both sides without a checkout, the result
+  becomes one commit, and `git merge --ff-only` brings it into the project folder, which git refuses
+  when it would overwrite uncommitted work. `ChangesView.swift`: the page for both.
+- `SideChat.swift`: questions next to a conversation, over the control request `side_question`.
 - `TaskStore.swift`: the task record (`~/.claude-ds/backroom-tasks.json`), its states and the
   worktree rules given to the agent. Worktrees are in `~/.backroom/worktrees/<project>/<MMdd-xxxx>`
   on the branch `backroom/<MMdd-xxxx>`.
-- `TaskActions.swift`: AppStore's task actions: create, set up, continue, discard, reopen. A
+- `TaskActions.swift`: AppStore's task actions: create, set up, continue, merge, discard, reopen. A
   task's conversation is a `ClaudeSession` whose project path is the worktree.
 - `ProjectTeam.swift`: a project's setup (summary, notes, check, sub-agents) in
   `~/.backroom/projects/<id>/setup.json`, Triage's proposal in `draft.json` beside it, and Triage's
   prompt. The setup is given to every conversation of the project through the system prompt and
   `--agents`, so the repository gets no files and every worktree has it.
 - `TeamActions.swift`: AppStore's pages (`Selection.home`, `.compose`), history, roles at work, and
-  Triage. `ProjectPage.swift`: project page, page for new work. `Sidebar.swift`: project rail and
+  Triage. `ProjectPage.swift`: project page, page for new work. `Sidebar.swift`: project picker and
   the project's list.
 - `TaskView.swift`: task page and header. `ClaudeFlags.swift`: which newer options the
   installed Claude Code knows.
@@ -87,5 +92,6 @@ turn uses the new setting without losing the conversation.
 - Subagent activity shows as ↳ tool rows of the main conversation.
 - General runs in the home folder; moving a conversation moves its transcript file.
 - Tasks are local: other machines do not see them, and cannot send while one is open here.
+- Side chats are kept until Backroom quits.
 - Tasks need a git repository with a commit and without submodules.
 - Markdown rendering is inline-only (no tables or headings yet).

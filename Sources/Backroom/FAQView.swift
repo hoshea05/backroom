@@ -60,9 +60,8 @@ struct FAQView: View {
         The original is never changed. Ones that touched a blocked folder are never shown.
 
         ## General vs. a project
-        General runs in your home folder. The other tiles on the left are projects; picking one
-        turns the whole window to it. Drag a conversation onto a tile, or right-click → Move to,
-        to file it there.
+        General runs in your home folder. Pick a project at the top left (⇧⌘P) to turn the whole
+        window to it. Right-click a conversation → Move to, to file it in another project.
 
         ## What do Triage and the team do?
         **Triage** gets to know a project and proposes its setup: sub-agents such as a reviewer,
@@ -73,6 +72,15 @@ struct FAQView: View {
         ## Task or chat?
         A **task** (New, ⌘N) works in its own copy of the code on its own branch, so several can run
         at once. A **chat** works in the project folder itself.
+
+        ## How does a task's work get into my project?
+        **Changes** shows it file by file; click a line to comment, then **Send to agent**.
+        **Merge** puts everything on the base branch as one commit and closes the task. Nothing is
+        pushed. **Discard** closes the task without merging and keeps its branch.
+
+        ## What is the side chat?
+        Questions about a conversation that do not become part of it (⌘;, or `/btw` and your
+        question). Claude answers from what it already knows, also while it works.
 
         ## Approvals
         When the model wants to run a command or change a file, an orange bar appears:

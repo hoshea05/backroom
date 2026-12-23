@@ -321,6 +321,7 @@ enum SlashCommands {
     static let descriptions: [String: String] = [
         "compact": "Summarize the conversation to free context",
         "clear": "Start a new task",
+        "btw": "Ask in the side chat, next to the conversation",
         "context": "Show what fills the context",
         "init": "Create a CLAUDE.md for this project",
         "code-review": "Review the current changes",
@@ -337,7 +338,7 @@ enum SlashCommands {
     static func suggestions(for draft: String) -> [String] {
         guard draft.hasPrefix("/"), !draft.contains(" "), !draft.contains("\n") else { return [] }
         let q = draft.dropFirst().lowercased()
-        let all = (known + ["clear"]).filter { !hidden.contains($0) }
+        let all = (known + ["clear", "btw"]).filter { !hidden.contains($0) }
         var seen = Set<String>()
         return all.filter { seen.insert($0).inserted && (q.isEmpty || $0.lowercased().hasPrefix(q) || $0.lowercased().contains(q)) }
             .prefix(8).map { $0 }

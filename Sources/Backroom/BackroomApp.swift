@@ -35,6 +35,9 @@ struct BackroomApp: App {
                     .keyboardShortcut("n", modifiers: [.command, .shift])
             }
             CommandMenu("Project") {
+                Button("Switch Project…") { store.pickingProject = true }
+                    .keyboardShortcut("p", modifiers: [.command, .shift])
+                Divider()
                 ForEach(Array(store.allProjects.prefix(9).enumerated()), id: \.element.id) { i, p in
                     Button(p.name) { store.openProject(p.id) }
                         .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
@@ -167,6 +170,14 @@ final class AppStore: ObservableObject {
     @Published var taskSetupLog: [UUID: String] = [:]
     /// Tasks being closed or reopened right now.
     @Published var taskBusy: Set<UUID> = []
+    /// What each open task changed so far.
+    @Published var taskChanges: [UUID: TaskChanges] = [:]
+    /// Remarks on a task's changes that were not sent yet.
+    @Published var taskComments: [UUID: [LineComment]] = [:]
+    /// The task whose merge is being confirmed.
+    @Published var mergingTask: UUID?
+    /// The project picker at the top of the sidebar is open.
+    @Published var pickingProject = false
     /// One message for the owner, shown as an alert.
     @Published var notice: String?
     var taskSetups: [UUID: TaskSetup] = [:]

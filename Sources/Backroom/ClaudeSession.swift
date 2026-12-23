@@ -142,6 +142,8 @@ final class ClaudeSession: ObservableObject {
     private var redirecting = false
     /// Claude Code reports its background work itself (else it is read from tool results).
     private var reportsTasks = false
+    /// Side chat: questions about this conversation that do not become part of it.
+    @Published var side: [SideQuestion] = []
     var onSessionID: ((String) -> Void)?
     /// A turn was handed to Claude Code (its end calls onTurnEnd, unless the process dies).
     var onTurnStart: (() -> Void)?
@@ -410,6 +412,7 @@ final class ClaudeSession: ObservableObject {
         redirecting = false
         // Messages it had not read yet wait here again.
         for i in queue.indices { queue[i].handedOver = false }
+        for q in side where q.waiting { answerSide(q.id, nil, error: "Claude Code stopped before it answered.") }
     }
 
     /// Settings changed: restart on the same session so the next turn uses them.
@@ -471,6 +474,33 @@ final class ClaudeSession: ObservableObject {
             content = blocks
         }
         return (content, pics, files)
+    }
+
+    // MARK: Side chat
+
+    /// Asks about the conversation without adding to it, also while Claude works. The answer comes
+    /// from what is already in the conversation; it uses no tools.
+    func askSide(_ text: String, provider: Provider) {
+        let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !question.isEmpty, remoteBridge == nil, sessionID != nil else { return }
+        let q = SideQuestion(question: question)
+        let before = side.compactMap { q in q.answer.map { ["question": q.question, "response": $0] } }.suffix(20)
+        side.append(q)
+        if !running { start(effort: effort, provider: provider, resume: sessionID) }
+        guard running, write(["type": "control_request", "request_id": q.id,
+                              "request": ["subtype": "side_question", "question": question, "history": Array(before)] as [String: Any]])
+        else { answerSide(q.id, nil, error: "Claude Code could not be started."); return }
+    }
+
+    func cancelSide(_ id: String) {
+        write(["type": "control_cancel_request", "request_id": id])
+        side.removeAll { $0.id == id }
+    }
+
+    private func answerSide(_ id: String, _ answer: String?, error: String?) {
+        guard let i = side.firstIndex(where: { $0.id == id }) else { return }
+        side[i].answer = answer
+        if answer == nil { side[i].error = error ?? "No answer." }
     }
 
     // MARK: Queue
@@ -855,6 +885,9 @@ final class ClaudeSession: ObservableObject {
             flushStreamItems()
         }
         switch eventType {
+        case "control_response":
+            guard let r = o["response"] as? [String: Any], let id = r["request_id"] as? String else { return }
+            answerSide(id, (r["response"] as? [String: Any])?["response"] as? String, error: r["error"] as? String)
         case "command_lifecycle":
             guard let id = o["command_uuid"] as? String else { return }
             if o["state"] as? String == "cancelled" { queue.removeAll { $0.id == id } }

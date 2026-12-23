@@ -12,15 +12,20 @@ subagents), and DeepSeek officially supports it through an Anthropic-compatible 
 Backroom reuses it instead of reinventing it.
 
 ## Features
-- **Projects are pages:** the rail on the left turns the whole window to a project (⌘1–⌘9): its
-  team, its tasks, its conversations. Old conversations are folded under **History**. General
-  holds conversations not tied to a project; drag one onto a project's tile (or right-click →
-  Move to). Drag tiles to reorder; Delete key removes a conversation (Backroom ones go to the
-  Trash, Claude ones are hidden).
+- **Projects are pages:** the project picker in the top left corner (⇧⌘P, or ⌘1–⌘9) turns the
+  whole window to a project: its team, its tasks, its conversations. Old conversations are folded
+  under **History**. General holds conversations not tied to a project; right-click one → Move to.
+  Drag projects in the picker to reorder them; Delete key removes a conversation (Backroom ones go
+  to the Trash, Claude ones are hidden).
 - **Triage** introduces a new project: it reads it, asks a few questions and proposes sub-agents
   (such as a reviewer) and what they must know. You accept it before it is used.
 - **Tasks:** **New** (⌘N) gives an agent its own git worktree and branch, so several work at once
   and your project folder stays as it is.
+- **Changes** (⇧⌘D) shows what a task changed, file by file. Click a line to comment on it and send
+  all comments to the agent. **Merge** puts the task on its base branch as one commit (needs git
+  2.38 or later; nothing is pushed); **Discard** closes it and keeps its branch.
+- **Side chat** (⌘; or `/btw`): ask about a conversation, also while Claude works, without adding to
+  it. Claude answers from what it already knows and uses no tools.
 - **Titles:** new conversations get a short AI title after the first answer; right-click →
   **Summarize Title** / **Summarize All Titles** for older ones.
 - **Effort** (thinking depth follows it):

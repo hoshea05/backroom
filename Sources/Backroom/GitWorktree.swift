@@ -39,7 +39,7 @@ enum GitWorktree {
     // MARK: Running git
 
     /// Blocks until git exits; call it off the main thread.
-    static func run(_ args: [String], in dir: String, path: String) -> Output {
+    static func run(_ args: [String], in dir: String, path: String, env extra: [String: String] = [:]) -> Output {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         p.arguments = ["git"] + args
@@ -48,7 +48,7 @@ enum GitWorktree {
         env["PATH"] = path
         env["LC_ALL"] = "C"
         env["GIT_TERMINAL_PROMPT"] = "0"
-        p.environment = env
+        p.environment = env.merging(extra) { $1 }
         let out = Pipe(), err = Pipe()
         p.standardInput = FileHandle.nullDevice
         p.standardOutput = out
@@ -161,6 +161,21 @@ enum GitWorktree {
 
     // MARK: Closing
 
+    /// A commit needs a name; a machine without one must not block closing or merging a task.
+    static func identity(_ dir: String, path: String) -> [String] {
+        ["-c", "commit.gpgsign=false"] + (line(["config", "user.email"], in: dir, path: path) == nil
+            ? ["-c", "user.name=Backroom", "-c", "user.email=backroom@localhost"] : [])
+    }
+
+    /// Commits everything that is not committed yet.
+    static func commitAll(_ worktree: String, message: String, path: String) throws {
+        let add = run(["add", "-A"], in: worktree, path: path)
+        guard add.ok else { throw Failure(add.message) }
+        guard !run(["diff", "--cached", "--quiet"], in: worktree, path: path).ok else { return }
+        let r = run(identity(worktree, path: path) + ["commit", "--no-verify", "-q", "-m", message], in: worktree, path: path)
+        guard r.ok else { throw Failure(r.message) }
+    }
+
     /// Commits what is left in the worktree and removes the folder. The work stays on a branch,
     /// whose name is returned. Throws, and keeps the folder, whenever git is not sure.
     static func close(_ worktree: String, branch: String, message: String, repo: String, path: String) throws -> String {
@@ -171,17 +186,7 @@ enum GitWorktree {
             }
             return branch
         }
-        let add = run(["add", "-A"], in: worktree, path: path)
-        guard add.ok else { throw Failure(add.message) }
-        if !run(["diff", "--cached", "--quiet"], in: worktree, path: path).ok {
-            var args = ["-c", "commit.gpgsign=false"]
-            // A commit needs a name; a machine without one must not block closing a task.
-            if line(["config", "user.email"], in: worktree, path: path) == nil {
-                args += ["-c", "user.name=Backroom", "-c", "user.email=backroom@localhost"]
-            }
-            let r = run(args + ["commit", "--no-verify", "-q", "-m", message], in: worktree, path: path)
-            guard r.ok else { throw Failure(r.message) }
-        }
+        try commitAll(worktree, message: message, path: path)
         // The agent may have left the task's branch, or HEAD detached (a stopped rebase): make
         // sure a branch holds this commit before the folder goes.
         var kept = line(["symbolic-ref", "--short", "-q", "HEAD"], in: worktree, path: path) ?? ""
