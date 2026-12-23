@@ -85,11 +85,13 @@ struct TaskPane: View {
                     .textSelection(.enabled).frame(maxWidth: 520)
             }
             if let log, !log.isEmpty {
-                ScrollView {
-                    Text(log).ui(12, mono: true).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                // A short log gets a small box; a long one scrolls and shows its end.
+                let text = Text(log.trimmingCharacters(in: .newlines)).ui(12, mono: true).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                ViewThatFits(in: .vertical) {
+                    text
+                    ScrollView { text }.defaultScrollAnchor(.bottom)
                 }
-                .defaultScrollAnchor(.bottom)
                 .frame(maxWidth: 620, maxHeight: 260)
                 .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary.opacity(0.5)))
             }
