@@ -40,10 +40,17 @@ struct ToolMeta {
             let q = (input["query"] as? String) ?? (input["url"] as? String).flatMap { URL(string: $0)?.host } ?? ""
             return ToolMeta(kind: .web, label: q, detail: detail)
         case "Task", "Agent":
-            return ToolMeta(kind: .agent, label: (input["description"] as? String) ?? "Subagent", detail: (input["prompt"] as? String) ?? "")
+            return ToolMeta(kind: .agent, label: agentLabel(input), detail: (input["prompt"] as? String) ?? "")
         default:
             return ToolMeta(kind: .other, label: name, detail: detail)
         }
+    }
+
+    /// "Reviewer: check the diff", so the chat says who did it.
+    private static func agentLabel(_ input: [String: Any]) -> String {
+        let what = (input["description"] as? String) ?? "Subagent"
+        guard let who = input["subagent_type"] as? String, who != "general-purpose" else { return what }
+        return WorkTask.Role(rawValue: who).label + ": " + what
     }
 
     /// Lines added and removed, ignoring the unchanged lines at both ends.

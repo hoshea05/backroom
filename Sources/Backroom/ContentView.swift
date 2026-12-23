@@ -27,9 +27,15 @@ struct ContentView: View {
         NavigationSplitView {
             SidebarView(alert: $alert, renaming: $renaming, renameText: $renameText)
         } detail: {
-            if !store.isRemote, case .task(_, let id) = store.selection, let task = store.task(id) {
+            if store.isRemote, store.remotePage != nil, let p = store.project(store.page) {
+                RemoteProjectPage(project: p).id(p.id)
+            } else if !store.isRemote, case .task(_, let id) = store.selection, let task = store.task(id) {
                 TaskPane(task: task).id(id)
-            } else if let sel = store.selection, !sel.isTask, let project = store.project(sel.projectID),
+            } else if !store.isRemote, case .home(let id) = store.selection, let p = store.project(id) {
+                ProjectPage(project: p).id(id)
+            } else if !store.isRemote, case .compose(let id, let role) = store.selection, let p = store.project(id) {
+                NewWorkPage(project: p, role: role).id(store.selection)
+            } else if let sel = store.selection, !sel.localOnly, let project = store.project(sel.projectID),
                let session = store.session(for: sel) {
                 if case .claude = sel, let info = store.info(for: sel) {
                     ImportedView(session: session, info: info, project: project) {
@@ -103,6 +109,9 @@ struct ChatView: View {
             if let taskID, let task = store.task(taskID) {
                 TaskHeader(task: task)
                 Divider()
+            } else if session.role == .triage {
+                TriageHeader(project: project)
+                Divider()
             }
             ChatTranscript(session: session, project: project, providerName: store.activeProvider.name,
                            follow: follow)
@@ -161,11 +170,11 @@ struct ChatView: View {
                 if store.activeProvider.offPeakHalfPrice { RateBadge() }
                 FAQToolbarButton()
                 Button {
-                    store.newTask(in: project.id)
+                    store.startNew(in: project.id)
                 } label: {
-                    Label("New Session", systemImage: "square.and.pencil")
+                    Label("New", systemImage: "square.and.pencil")
                 }
-                .help("Start a fresh conversation in this project")
+                .help("New work in this project")
                 Button {
                     showInspector.toggle()
                 } label: {

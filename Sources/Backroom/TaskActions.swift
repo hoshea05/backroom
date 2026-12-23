@@ -128,7 +128,7 @@ extension AppStore {
 
     /// Records the task, opens it and starts setting it up. Returns why it could not.
     func createTask(in project: Project, repo: GitWorktree.Repo, request: String, base: String, effort: Effort,
-                    taken: Set<String>) -> String? {
+                    role: WorkTask.Role = .coder, taken: Set<String>) -> String? {
         let provider = localActiveProvider
         if provider.needsKey && !KeyStore.hasKey(provider.keychainService) {
             return "No API key for \(provider.name). Add it in Settings → Providers."
@@ -138,9 +138,10 @@ extension AppStore {
         let name = TaskStore.shortName { used.contains("backroom/" + $0) || FileManager.default.fileExists(atPath: folder + "/" + $0) }
         let worktree = folder + "/" + name
         if Paths.isBlocked(project.path) || Paths.isBlocked(worktree) { return "That folder is blocked." }
-        let t = WorkTask(projectID: project.id, title: TaskStore.title(from: request), request: request,
+        var t = WorkTask(projectID: project.id, title: TaskStore.title(from: request), request: request,
                          projectPath: project.path, repo: repo.top, subdir: repo.subdir, baseBranch: base,
                          branch: "backroom/" + name, worktree: worktree, effort: effort.rawValue)
+        t.role = role == .coder ? nil : role
         localTasks.append(t)
         TaskStore.save(localTasks)
         let sel = Selection.task(project: project.id, id: t.id)
@@ -226,6 +227,8 @@ extension AppStore {
         }
         let s = ClaudeSession(project: project, resume: info, background: true)
         s.task = TaskContext(t)
+        s.role = t.agentRole
+        s.agentSetup = { [weak self] in self?.agentSetup(t.projectID, role: t.agentRole) ?? AgentSetup() }
         s.effort = Effort(rawValue: info.flatMap { SessionIndex.efforts()[$0.id] } ?? t.effort) ?? localEffort
         s.mode = localMode
         s.onEffortChange = { [weak self, weak s] e in
@@ -241,7 +244,7 @@ extension AppStore {
             SessionIndex.setEffort(s.effort, for: sid)
             self.updateTask(id) { t in
                 if !t.conversations.contains(where: { $0.id == sid }) {
-                    t.conversations.append(.init(id: sid, role: .coder, startedAt: Date()))
+                    t.conversations.append(.init(id: sid, role: t.agentRole, startedAt: Date()))
                 }
             }
         }
@@ -362,7 +365,7 @@ extension AppStore {
         localTasks.removeAll { $0.id == id }
         taskStates[id] = nil
         TaskStore.save(localTasks)
-        if case .task(_, id) = localSelection { newTaskLocal(in: t.projectID) }
+        if case .task(_, id) = localSelection { localSelection = .home(project: t.projectID) }
     }
 
     /// Remembers the choices of the New Task sheet for the project's next task.

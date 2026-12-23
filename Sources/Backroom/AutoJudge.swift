@@ -11,10 +11,15 @@ enum AutoJudge {
     static let editTools: Set<String> = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
 
     static func judge(tool: String, input: [String: Any], project: String, provider: Provider,
-                      task: TaskContext? = nil) async -> Verdict {
+                      task: TaskContext? = nil, allowedFile: String? = nil) async -> Verdict {
         if readOnlyTools.contains(tool) { return Verdict(allow: true, reason: "read-only") }
         if editTools.contains(tool) {
             let f = (input["file_path"] as? String) ?? (input["notebook_path"] as? String) ?? ""
+            // Triage writes its proposal and nothing else.
+            if let allowedFile {
+                return f == allowedFile ? Verdict(allow: true, reason: "the project's setup")
+                    : Verdict(allow: false, reason: "Triage should not change files")
+            }
             return insideProject(f, project: project) ? Verdict(allow: true, reason: "edit inside the project")
                 : Verdict(allow: false, reason: "edits a file outside the project")
         }
