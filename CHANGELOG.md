@@ -5,6 +5,8 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+
+## [0.4.0] - 2026-12-23
 ### Changed
 - Standard and Thorough no longer stop before a push that your own global `CLAUDE.md` allows
   without asking; every other outward action is still asked.
