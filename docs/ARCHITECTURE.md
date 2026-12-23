@@ -18,11 +18,14 @@ Backroom.app (SwiftUI)
 - `ClaudeSession.swift`: process lifecycle, writes user turns and `control_response`s to
   stdin, parses stdout events: `system/init` (session id), `assistant` (text, tool_use),
   `user` (tool_result), `control_request/can_use_tool` (approval), `result` (usage → cost).
-- `Models.swift`: projects, pace (`Effort`: steps/run, sent to other machines as standard/thorough) and working rules, limits, pricing, blocked-folder check.
+- `Models.swift`: projects, when it hands back (`Effort`: natural/steps, sent to other machines as standard/thorough), thinking depth (`Thinking`) and working rules, limits, pricing, blocked-folder check.
 - `TaskPlan.swift`, `PlanActions.swift`, `PlanCard.swift`: a task's work in parts. The agent ends a turn with
   a `backroom-plan` block; the plan is saved with the task. Before a part the files are kept as a git tree
   (`GitWorktree.snapshot`), which the result is compared with and Undo goes back to. The time, line and
-  sub-agent limits are in `ClaudeSession` (`workLimit`) and also apply to chats.
+  sub-agent limits are in `ClaudeSession` (`workLimit`) and also apply to chats. At a limit Backroom sends a
+  checkpoint message (`AppStore.checkpoint`, `finishReview`) and the work goes on, until `aloneMinutes`.
+- `ProviderCall.swift`: small calls to the fast model, e.g. `DepthJudge`, which rates a message while Claude
+  already works on it; `apply_flag_settings` changes the depth in the middle of a turn.
 - `ContentView.swift`: sidebar, chat, approval bar, toolbar (level, thinking, New Task), settings.
 - `Providers.swift`: provider profiles (`~/.claude-ds/backroom-providers.json`); keys in the
   login Keychain via `/usr/bin/security`, read by Claude Code's `apiKeyHelper`.

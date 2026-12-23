@@ -60,6 +60,20 @@ enum SessionIndex {
         return d
     }
 
+    /// Thinking depth the owner picked for a conversation; without an entry it is automatic.
+    private static var thinkingFile: String { Paths.configDir + "/backroom-session-thinking.json" }
+    static func thinking(_ id: String) -> Thinking? {
+        FileManager.default.contents(atPath: thinkingFile)
+            .flatMap { try? JSONDecoder().decode([String: Thinking].self, from: $0) }?[id]
+    }
+    static func setThinking(_ t: Thinking?, for id: String) {
+        var d = FileManager.default.contents(atPath: thinkingFile)
+            .flatMap { try? JSONDecoder().decode([String: Thinking].self, from: $0) } ?? [:]
+        guard d[id] != t else { return }
+        d[id] = t
+        if let data = try? JSONEncoder().encode(d) { SafeFile.write(data, to: thinkingFile) }
+    }
+
     /// Remembers the Effort level chosen in one conversation (shared file name with Windows).
     static func setEffort(_ effort: Effort, for id: String) {
         guard !id.isEmpty else { return }

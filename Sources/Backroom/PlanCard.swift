@@ -33,7 +33,7 @@ struct PlanCard: View {
                     Spacer(minLength: 8)
                     Text("\(Int(session.stretchSeconds / 60)) of \(store.partMinutes) min · \(session.stretchLines) of \(store.partLines) lines")
                         .ui(12).foregroundStyle(.secondary).monospacedDigit()
-                        .help("Backroom stops this part when it gets longer")
+                        .help("Then it checks its own work")
                 }
             }
         } else {

@@ -85,15 +85,24 @@ final class ClaudeSession: ObservableObject {
     @Published var compacting = false
     @Published var mode: PermissionMode = .auto
     /// Effort chosen for this conversation (saved per session; new sessions start from Settings).
-    @Published var effort: Effort = .steps
-    /// Thinking depth of the next turn, chosen by the plan and not by the owner.
-    var thinking = Thinking.low
+    @Published var effort: Effort = .natural
+    /// Thinking depth right now. Automatic unless the owner picked one.
+    private(set) var thinking = Thinking.low
+    /// The owner's choice for this conversation; nil = automatic.
+    @Published private(set) var fixedThinking: Thinking?
+    var onThinkingChange: ((Thinking?) -> Void)?
+    /// Says how hard a message of the owner is. Asked while Claude already works on it.
+    var judgeDepth: ((String) async -> Thinking)?
+    /// Counts the owner's messages, so a late answer about an old one is ignored.
+    private var ownerTurn = 0
     private var startedThinking: Thinking?
     /// How long it may work before it has to hand back; nil = no limit.
     var workLimit: (() -> WorkLimit)?
     /// Work since the owner last said something: time at work and lines written.
     @Published private(set) var stretchSeconds = 0.0
     @Published private(set) var stretchLines = 0
+    /// Work since the owner last took part, over all stretches.
+    private(set) var aloneSeconds = 0.0
     private var stretchAgents = 0
     /// Tool calls of sub-agents over the limit; they are stopped as soon as they have an id.
     private var extraAgents: Set<String> = []
@@ -470,13 +479,45 @@ final class ClaudeSession: ObservableObject {
         return true
     }
 
+    /// The last turn had to stop because it got long. True once, so nobody answers it twice.
+    func takeLimit() -> Bool {
+        switch turnOutcome {
+        case .limit, .wrappedUp: turnOutcome = .finished; return true
+        default: return false
+        }
+    }
+
     // MARK: Send
 
-    /// `sameStretch`: Backroom sends this itself, so the limit goes on counting.
+    /// Who a message comes from, for the limits: the owner, or Backroom itself, which goes on with
+    /// the same stretch of work or starts the next one.
+    enum Stretch { case owner, same, next }
+
+    /// The owner picks the thinking depth, or leaves it to Backroom (nil).
+    func fixThinking(_ t: Thinking?) {
+        guard remoteBridge == nil, t != fixedThinking else { return }
+        fixedThinking = t
+        onThinkingChange?(t)
+        useDepth(t ?? .low)
+    }
+
+    /// For a conversation that is opened again.
+    func restoreThinking(_ t: Thinking?) {
+        fixedThinking = t
+        thinking = t ?? thinking
+    }
+
+    /// Also while Claude works: it counts from the next step on.
+    private func useDepth(_ t: Thinking) {
+        thinking = fixedThinking ?? t
+        if running { _ = applyThinking() }
+    }
+
+    /// `depth`: how hard the work is, when that is known already.
     /// Returns false when the message was not sent, so the caller can keep the text. A remote
     /// terminal answers later: `onFailed` runs if it never got there.
     @discardableResult
-    func send(_ text: String, images: [Attachment] = [], effort: Effort, provider: Provider, sameStretch: Bool = false,
+    func send(_ text: String, images: [Attachment] = [], effort: Effort, provider: Provider, stretch: Stretch = .owner, depth: Thinking? = nil,
               onFailed: (() -> Void)? = nil) -> Bool {
         if let rb = remoteBridge { return rb.send(text: text, attachments: images, onFailed: onFailed) }
         if busy {
@@ -486,13 +527,26 @@ final class ClaudeSession: ObservableObject {
         interrupted = false
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !images.isEmpty else { return false }
+        if stretch == .owner || depth != nil { thinking = fixedThinking ?? depth ?? .low }
         ensure(effort: effort, provider: provider)
         guard running else { return false }
         let (content, pics, files) = Self.content(trimmed, images)
         guard write(["type": "user", "message": ["role": "user", "content": content] as [String: Any]]) else { return false }
         items.append(.user(text: trimmed, images: pics.map(\.data), files: files))
         if trimmed == "/compact" { compacting = true; compactTurn = true }
-        else if !sameStretch { resetStretch() }
+        else {
+            if stretch != .same { resetStretch() }
+            if stretch == .owner { aloneSeconds = 0 }
+            ownerTurn += 1
+            if stretch == .owner, depth == nil, fixedThinking == nil, let judgeDepth {
+                let turn = ownerTurn
+                Task { [weak self] in
+                    let depth = await judgeDepth(trimmed)
+                    guard let self, self.ownerTurn == turn, self.busy, depth != .low else { return }
+                    self.useDepth(depth)
+                }
+            }
+        }
         beginTurn()
         return true
     }
@@ -533,7 +587,11 @@ final class ClaudeSession: ObservableObject {
                 guard let self, self.isThinking else { break }
                 let now = Date()
                 // A Mac that was asleep did not work.
-                if self.pending.isEmpty, !self.compactTurn { self.stretchSeconds += min(now.timeIntervalSince(last), tick * 2) }
+                if self.pending.isEmpty, !self.compactTurn {
+                    let worked = min(now.timeIntervalSince(last), tick * 2)
+                    self.stretchSeconds += worked
+                    self.aloneSeconds += worked
+                }
                 last = now
                 self.checkLimit(now)
             }
@@ -553,7 +611,7 @@ final class ClaudeSession: ObservableObject {
             let text = Self.hintPrefix + "\n" + limit.wrapUp + "\n</backroom-hint>"
             if write(["type": "user", "uuid": id, "message": ["role": "user", "content": text]]) {
                 wrapUpID = id
-                items.append(.note(text: "Close to the limit: Claude was asked to finish this part"))
+                items.append(.note(text: "Time for a check: Claude was asked to finish its step"))
             }
             return
         }
@@ -657,6 +715,7 @@ final class ClaudeSession: ObservableObject {
         guard let i = queue.firstIndex(where: { $0.id == id }) else { return }
         let q = queue.remove(at: i)
         resetStretch()
+        aloneSeconds = 0
         let (_, pics, files) = Self.content(q.text, q.attachments)
         items.append(.user(text: q.text, images: pics.map(\.data), files: files))
     }
@@ -830,6 +889,7 @@ final class ClaudeSession: ObservableObject {
                "response": ["subtype": "success", "request_id": req.id,
                             "response": ["behavior": "allow", "updatedInput": updated]]])
         pending.removeAll { $0.id == req.id }
+        aloneSeconds = 0
         let summary = answers.map { "\($0.key) → \($0.value)" }.joined(separator: "; ")
         items.append(.note(text: "Answered: " + String(summary.prefix(160))))
     }

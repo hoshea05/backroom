@@ -240,7 +240,7 @@ enum RemoteProtocol {
         let allProjects = projectList.compactMap { Project.fromJSON($0) }
         let providers = ((json["providers"] as? [Any]) ?? []).compactMap { Provider.fromJSON($0) }
         let prefs = JSONHelp.dict(json["prefs"]) ?? [:]
-        let effortRaw = (Effort(wire: JSONHelp.str(prefs["effort"]) ?? "") ?? .steps).rawValue
+        let effortRaw = (Effort(wire: JSONHelp.str(prefs["effort"]) ?? "") ?? .natural).rawValue
         let modeRaw = PermissionMode(rawValue: JSONHelp.str(prefs["permMode"]) ?? "")?.rawValue ?? PermissionMode.auto.rawValue
         let activeProviderId = (JSONHelp.str(json["activeProviderId"]) ?? JSONHelp.str(prefs["activeProvider"]) ?? "")
             .flatMap(UUID.init(uuidString:))

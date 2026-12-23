@@ -6,18 +6,16 @@ never rewritten.
 
 ## [Unreleased]
 ### Added
-- Work in small parts: in a task, Claude reads first and proposes a plan. You start each part. When it
-  ends, Backroom runs the project's check itself and shows what changed; then **Continue**, write what
-  should be different, or **Undo this part**. A question or a small change needs no plan.
-- A part (and every stretch of work in a chat) has a limit: 8 minutes, 150 changed lines and one
-  sub-agent, changeable in Settings → General. Claude is asked to finish shortly before, and stopped if it goes on.
-- Auto asks before a file is edited that the current part did not name.
+- Claude asks only when it matters, and checks itself: after 8 minutes or 150 changed lines it has to compare its
+  work with your request before it goes on. After 30 minutes without you it waits. At most one sub-agent per
+  stretch. The limits are in Settings → General.
+- In a task, larger work is split into parts. Backroom runs the project's check after each one, lets Claude repair
+  a failure once, and stops when it fails again. **Undo this part** takes back one part.
+- **Stops → After every part** shows a plan first and waits for you before each part.
 
 ### Changed
-- **Pace** replaces the Effort levels Quick / Standard / Thorough: **Step by step** (default) stops after
-  every part, **Hands-off** goes on while the check passes. Saved levels start again at Step by step.
-- The thinking depth follows the work: plans, hard parts and reviews think more, the rest little. Thorough
-  asked for "medium", which DeepSeek takes for "high" on every step.
+- **Effort** is now how deep the model thinks: **Auto** (default) rates each message and part, or pick Low, High or
+  Max. It replaces Quick / Standard / Thorough; Thorough asked for "medium", which DeepSeek takes for "high" on every step.
 
 ## [0.4.0] - 2026-12-23
 ### Added

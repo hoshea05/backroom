@@ -127,7 +127,7 @@ extension AppStore {
     // MARK: Creating
 
     /// Records the task, opens it and starts setting it up. Returns why it could not.
-    func createTask(in project: Project, repo: GitWorktree.Repo, request: String, base: String, effort: Effort,
+    func createTask(in project: Project, repo: GitWorktree.Repo, request: String, base: String, effort: Effort, thinking: Thinking? = nil,
                     role: WorkTask.Role = .coder, taken: Set<String>) -> String? {
         let provider = localActiveProvider
         if provider.needsKey && !KeyStore.hasKey(provider.keychainService) {
@@ -142,6 +142,7 @@ extension AppStore {
                          projectPath: project.path, repo: repo.top, subdir: repo.subdir, baseBranch: base,
                          branch: "backroom/" + name, worktree: worktree, effort: effort.rawValue)
         t.role = role == .coder ? nil : role
+        t.thinking = thinking
         localTasks.append(t)
         TaskStore.save(localTasks)
         let sel = Selection.task(project: project.id, id: t.id)
@@ -231,9 +232,11 @@ extension AppStore {
         s.agentSetup = { [weak self] in self?.agentSetup(t.projectID, role: t.agentRole) ?? AgentSetup() }
         s.effort = Effort(rawValue: info.flatMap { SessionIndex.efforts()[$0.id] } ?? t.effort) ?? localEffort
         s.mode = localMode
-        s.thinking = t.plan.flatMap { $0.state == .proposed ? nil : $0.part?.effort } ?? .high
         s.workLimit = { [weak self] in self?.workLimit(id) ?? WorkLimit() }
-        s.editGate = { [weak self] file in self?.task(id)?.plan?.objection(to: file) }
+        s.editGate = { [weak self, weak s] file in s?.effort == .steps ? self?.task(id)?.plan?.objection(to: file) : nil }
+        watchDepth(s)
+        // Chosen for a task that has no conversation yet.
+        if info == nil { s.restoreThinking(t.thinking) }
         s.onIdle = { [weak self] in self?.settlePart(id) }
         s.onEffortChange = { [weak self, weak s] e in
             if let sid = s?.sessionID { SessionIndex.setEffort(e, for: sid) }
@@ -246,6 +249,7 @@ extension AppStore {
         s.onSessionID = { [weak self, weak s] sid in
             guard let self, let s else { return }
             SessionIndex.setEffort(s.effort, for: sid)
+            SessionIndex.setThinking(s.fixedThinking, for: sid)
             self.updateTask(id) { t in
                 if !t.conversations.contains(where: { $0.id == sid }) {
                     t.conversations.append(.init(id: sid, role: t.agentRole, startedAt: Date()))

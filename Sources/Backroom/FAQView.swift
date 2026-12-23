@@ -18,23 +18,21 @@ struct FAQView: View {
         return """
         # Backroom FAQ
 
-        ## How far does Claude go on its own?
-        Not far: larger work is done in small parts, so a wrong turn shows early. In a task Claude first
-        reads, then proposes a plan. After **Start** it does one part, and Backroom runs the project's
-        check itself. You then see what changed and choose **Continue**, write what should be different,
-        or **Undo this part**.
+        ## When does Claude ask, and when does it just work?
+        It just works, and asks only when it matters: approaches with different outcomes, an unclear goal, something
+        very complex. After 8 minutes or 150 changed lines it has to check its own work against what you asked. If that is
+        fine it goes on; if not, it stops and asks. After 30 minutes without you it always waits.
 
-        | Pace | After a part |
-        |---|---|
-        | Step by step (default) | stops and waits for you |
-        | Hands-off | goes on while the check passes and only planned files changed; without a check it stops |
+        In a task, larger work is split into parts. After each one Backroom runs the project's check itself; if that
+        fails twice, it stops. You can undo a part. To see every part before the next one, choose **Stops → After every
+        part**. All limits are in **Settings → General**.
 
-        A question or a small change needs no plan. A part that gets too long is stopped; the limits are
-        in **Settings → General** and also count in chats. If the check fails, Claude gets one try to fix it.
+        ## What does Effort do?
+        It is how deep the model thinks. **Auto** rates each message and part: ordinary work thinks little, hard work and
+        reviews think more. Pick **Low**, **High** or **Max** at the top to fix it for one conversation.
 
         ## Which model does the work?
-        Active provider: **\(p.name)**. `\(main)` plans and works, sub-agents use `\(fast)`. The plan says how hard
-        each part is: most think little, hard ones and reviews think more. Change the models in **Settings → Providers**.
+        Active provider: **\(p.name)**. `\(main)` plans and works, sub-agents use `\(fast)`. Change the models in **Settings → Providers**.
 
         ## Permission modes
         Click the mode chip next to **Send**. It can change at any

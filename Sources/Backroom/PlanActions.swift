@@ -13,10 +13,36 @@ private final class LastOutput: @unchecked Sendable {
 // MARK: - A task's work in parts
 
 extension AppStore {
-    /// Without a started part only a small change is fine; anything larger needs a plan first.
+    /// Thinking depth: the owner's choice if there is one, else judged for each message.
+    func watchDepth(_ s: ClaudeSession) {
+        if let id = s.sessionID { s.restoreThinking(SessionIndex.thinking(id)) }
+        s.onThinkingChange = { [weak s] t in if let id = s?.sessionID { SessionIndex.setThinking(t, for: id) } }
+        s.judgeDepth = { [weak self] text in
+            guard let provider = self?.localActiveProvider else { return .low }
+            return await DepthJudge.judge(text, provider: provider)
+        }
+    }
+
+    /// Going on without the owner is fine: nobody waits to be heard, and it has not been long.
+    private func mayGoOn(_ s: ClaudeSession) -> Bool {
+        s.effort == .natural && s.queue.isEmpty && s.pending.isEmpty && s.aloneSeconds < Double(aloneMinutes * 60)
+    }
+
+    /// Work without a plan that got long: Claude checks itself and goes on, or the owner has a look.
+    func checkpoint(_ s: ClaudeSession) {
+        guard !s.isThinking, s.effort == .natural, s.takeLimit() else { return }
+        if mayGoOn(s), let provider = s.sendConfig?()?.provider {
+            s.send(TaskPlan.checkpoint(nil), effort: s.effort, provider: provider, stretch: .next)
+        } else if s.queue.isEmpty {
+            s.items.append(.note(text: "It worked \(aloneMinutes) minutes on its own and waits for you."))
+        }
+    }
+
+    /// With a stop after every part, only a small change is fine without a plan.
     func workLimit(_ id: UUID) -> WorkLimit {
         var limit = WorkLimit(minutes: partMinutes, lines: partLines, agents: partAgents)
-        if task(id)?.plan == nil || task(id)?.plan?.state == .proposed {
+        guard let t = task(id), liveTaskSession(t)?.effort == .steps else { return limit }
+        if t.plan == nil || t.plan?.state == .proposed {
             limit.lines = min(40, partLines)
             limit.wrapUp = "This is more than a small change. Stop changing files now, leave the code in a working state, and end your turn with a plan block for what is still to do."
         }
@@ -50,9 +76,10 @@ extension AppStore {
             updateTask(id) { t in
                 if t.plan == nil { t.plan = TaskPlan(parts: parts) } else { t.plan?.propose(parts) }
             }
+            if mayGoOn(s), s.turnOutcome == .finished || s.turnOutcome == .wrappedUp { startPart(id, by: .next) }
             return
         }
-        if t.plan?.state == .working { reviewPart(id) }
+        if t.plan?.state == .working { reviewPart(id) } else if t.plan == nil { checkpoint(s) }
     }
 
     /// Compares the files with the state before the part and runs the project's check.
@@ -61,6 +88,11 @@ extension AppStore {
               let s = taskSession(id), !s.isThinking, partJobs[id] == nil else { return }
         let outcome = s.turnOutcome
         let command = (teams[t.projectID]?.check ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let runs: Bool
+        switch outcome {
+        case .finished, .wrappedUp, .limit: runs = !command.isEmpty
+        case .stopped, .failed: runs = false
+        }
         let job = TaskSetup()
         partJobs[id] = job
         refreshTaskState(id)
@@ -77,7 +109,7 @@ extension AppStore {
                     r.added = changes.added
                     r.deleted = changes.deleted
                     r.outside = changes.files.map(\.path).filter { !part.covers($0) }
-                    if outcome == .finished || outcome == .wrappedUp, !command.isEmpty, r.files > 0 {
+                    if runs, r.files > 0 {
                         r.check = Self.runCheck(command, in: t.workdir, job)
                         // The check may leave files behind; they are not the agent's next change.
                         r.tree = try GitWorktree.snapshot(t.worktree, path: path)
@@ -111,7 +143,10 @@ extension AppStore {
             updateTask(id) { $0.plan?.state = .review; $0.plan?.result = nil }
             return
         }
-        let looked = plan.result?.tree != r.tree
+        let changed = plan.result?.tree != r.tree
+        // An answer to Backroom counts too, even if no file had to change.
+        let looked = changed || plan.asked
+        plan.asked = false
         switch outcome {
         case .finished: if looked { r.stopped = nil }
         case .stopped: r.stopped = "you stopped it"
@@ -122,29 +157,43 @@ extension AppStore {
         if looked, let check = r.check { plan.failures = check.ok ? 0 : plan.failures + 1 }
         plan.result = r
         plan.state = .review
-        let last = plan
+        let onTrack = looked && plan.failures < 2 && mayGoOn(s)
+        let provider = s.sendConfig?()?.provider
+        /// Backroom answers instead of the owner, and the part goes on.
+        func reply(_ text: String, _ stretch: ClaudeSession.Stretch, depth: Thinking? = nil) -> Bool {
+            guard let provider else { return false }
+            updateTask(id) { $0.plan = plan; $0.plan?.state = .working; $0.plan?.asked = true }
+            return s.send(text, effort: s.effort, provider: provider, stretch: stretch, depth: depth)
+        }
 
+        // Too long for one go: Claude looks at its own work before it goes on.
+        if onTrack, changed, r.stopped != nil, outcome != .stopped, outcome != .failed {
+            if reply(TaskPlan.checkpoint(r.check), .next) { return }
+        }
         // One try to repair it, with more thought, if there is time left.
         if looked, r.stopped == nil, r.check?.ok == false, plan.failures == 1, let check = r.check,
-           workLimit(id).used(seconds: s.stretchSeconds, lines: s.stretchLines) < 0.8, let provider = s.sendConfig?()?.provider {
-            updateTask(id) { $0.plan = last; $0.plan?.state = .working }
-            s.thinking = (plan.part?.effort ?? .low).raised
-            if s.send(TaskPlan.fixMessage(check), effort: s.effort, provider: provider, sameStretch: true) { return }
+           workLimit(id).used(seconds: s.stretchSeconds, lines: s.stretchLines) < 0.8 {
+            if reply(TaskPlan.fixMessage(check), .same, depth: (plan.part?.effort ?? .low).raised) { return }
+        }
+        let fine = r.stopped == nil && r.check?.ok != false
+        if onTrack, fine, !r.outside.isEmpty, !plan.explained {
+            plan.explained = true
+            if reply(TaskPlan.outsideMessage(r.outside), .same) { return }
+        }
+        if looked, fine, s.effort == .natural, !plan.isLast, !onTrack, s.queue.isEmpty {
+            plan.result?.stopped = "it worked \(aloneMinutes) minutes on its own"
         }
         updateTask(id) {
-            $0.plan = last
+            $0.plan = plan
             $0.unread = self.localSelection != .task(project: t.projectID, id: id)
         }
-        // Hands-off goes on only with proof.
-        if s.effort == .run, looked, r.stopped == nil, r.check?.ok == true, r.outside.isEmpty, !plan.isLast, s.queue.isEmpty {
-            startPart(id)
-        }
+        if onTrack, fine, !plan.isLast { startPart(id, by: .next) }
     }
 
     // MARK: The owner's choices
 
     /// Starts the proposed part, or the one after the part that was just looked at.
-    func startPart(_ id: UUID) {
+    func startPart(_ id: UUID, by stretch: ClaudeSession.Stretch = .owner) {
         guard let t = task(id), t.phase == .active, let plan = t.plan, plan.state != .working, partJobs[id] == nil,
               !taskBusy.contains(id), let s = taskSession(id), !s.isThinking, !s.loading else { return }
         let index = plan.state == .review ? plan.current + 1 : plan.current
@@ -156,9 +205,8 @@ extension AppStore {
         partJob(id, { try GitWorktree.snapshot(t.worktree, path: ClaudeSession.loginPath) }) { [weak self] tree in
             guard let self, self.task(id)?.plan == plan, !s.isThinking else { return }
             self.updateTask(id) { $0.plan?.begin(index, before: tree) }
-            s.thinking = plan.parts[index].effort
-            let text = plan.message(for: index, review: s.effort == .run, agents: self.partAgents, undone: plan.undone)
-            if !s.send(text, effort: s.effort, provider: provider) { self.updateTask(id) { $0.plan = plan } }
+            let text = plan.message(for: index, agents: self.partAgents, undone: plan.undone)
+            if !s.send(text, effort: s.effort, provider: provider, stretch: stretch, depth: plan.parts[index].effort) { self.updateTask(id) { $0.plan = plan } }
         }
     }
 
@@ -167,7 +215,7 @@ extension AppStore {
         guard let plan = task(id)?.plan, plan.state == .review, partJobs[id] == nil, let s = taskSession(id),
               !s.isThinking, !s.loading else { return }
         s.send("Go on with part \(plan.current + 1) where you stopped. Finish this part only, then stop.",
-               effort: s.effort, provider: localActiveProvider)
+               effort: s.effort, provider: localActiveProvider, depth: plan.part?.effort)
     }
 
     /// Puts the files back as they were before the part. The undone work stays in the branch's history.

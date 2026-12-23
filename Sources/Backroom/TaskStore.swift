@@ -47,6 +47,8 @@ struct WorkTask: Identifiable, Codable, Equatable {
     let worktree: String
     /// Effort for the first message; afterwards each conversation remembers its own.
     let effort: String
+    /// Thinking depth the owner picked for the task; nil = automatic.
+    var thinking: Thinking?
     /// Who the task was given to; nil = the Coder.
     var role: Role?
     var conversations: [Conversation] = []

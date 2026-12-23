@@ -81,32 +81,32 @@ enum ProjectStore {
 // MARK: - Effort (how far Claude goes on its own)
 
 /// How deep the model thinks. DeepSeek knows these three; it takes "medium" for "high".
-enum Thinking: String, Codable {
+enum Thinking: String, Codable, CaseIterable {
     case low, high, max
+    var label: String { rawValue.capitalized }
     var raised: Thinking { self == .low ? .high : .max }
 }
 
-/// How long Claude may work before it hands back. The thinking depth is not the owner's choice:
-/// the agent plans the work in parts and says how hard each one is.
+/// When Claude hands back to the owner. How deep it thinks is a separate choice, automatic by default.
 enum Effort: String, CaseIterable, Identifiable {
-    case steps, run
+    case natural, steps
     var id: String { rawValue }
 
-    var label: String { self == .steps ? "Step by step" : "Hands-off" }
+    var label: String { self == .natural ? "When it matters" : "After every part" }
 
     var help: String {
         switch self {
-        case .steps: return "Plans larger work in small parts, and stops after each part so you can look, change direction or undo it."
-        case .run: return "Plans larger work in small parts, and goes on by itself while the project's check passes. Stops when the check fails twice, a file outside the plan changed, or a part gets too long."
+        case .natural: return "Just works, and asks only about real choices or when it is not sure. After each stretch it checks itself, and stops when something is wrong."
+        case .steps: return "Shows a plan for larger work, and waits for you before every part."
         }
     }
 
     /// Other machines (Windows, older versions) still have three levels.
-    var wire: String { self == .steps ? "standard" : "thorough" }
+    var wire: String { self == .natural ? "standard" : "thorough" }
     init?(wire: String) {
         switch wire {
-        case "quick", "standard": self = .steps
-        case "thorough": self = .run
+        case "quick", "standard": self = .natural
+        case "thorough": self = .steps
         default: return nil
         }
     }
@@ -116,13 +116,22 @@ enum Effort: String, CaseIterable, Identifiable {
 
     /// Appended to Claude Code's system prompt. Subagents default to the fast model.
     func protocolText(inTask: Bool, limit: WorkLimit) -> String {
-        let common = """
-        HOW YOU WORK (set by the owner in the Backroom app). The owner does not want long stretches of work on your own:
-        a wrong turn has to show early.
+        let asking = self == .natural ? """
+        HOW YOU WORK (set by the owner in the Backroom app). Be like a capable colleague:
+        - Do the obvious thing without asking, and never ask for permission to go on. Small decisions are yours: take the usual
+          choice and mention it in half a line.
+        - Ask when the answer changes the result and you cannot find it yourself: approaches with really different outcomes, an
+          unclear goal, or something very complex or hard to take back. Ask once, with the AskUserQuestion tool: 2-4 concrete
+          options, recommended first, each with its trade-off.
+        - Do not run in the wrong direction for long. After about \(limit.minutes) minutes or \(limit.lines) changed lines Backroom asks you
+          to stop and check yourself. If you notice earlier that something does not fit, stop and say so.
+        """ : """
+        HOW YOU WORK (set by the owner in the Backroom app). The owner wants to see every part before the next one:
         - Work in small parts of at most \(limit.minutes) minutes and \(limit.lines) changed lines. After a part, stop and hand back.
-          Backroom stops you when a part gets too long.
         - If the request is unclear, or there is more than one reasonable approach, ask with the AskUserQuestion tool
           (2-4 concrete options, recommended first, each with its trade-off) before you change anything.
+        """
+        let common = asking + "\n" + """
         - After each meaningful step write ONE short line of plain text about what you did and what is next. If you take a
           detour or something unexpected happens, say so before you go on.
         - State only what you checked: name the file and line, or the command and its real output. If you are not sure, say so.
@@ -137,13 +146,13 @@ enum Effort: String, CaseIterable, Identifiable {
           and report only concrete problems, each with file and line.
         """
         guard inTask else {
-            return common + """
+            return self == .natural ? common : common + """
 
             - For work that needs more than one part, first list the parts and wait for the owner's go. Then do one part at a time.
               After each part run the project's build or test command and report the real output.
             """
         }
-        return common + "\n\n" + TaskPlan.rules
+        return common + "\n\n" + TaskPlan.rules(wait: self == .steps)
     }
 }
 
@@ -154,7 +163,7 @@ struct WorkLimit: Equatable {
     /// Sub-agents it may start; each one reads the files again and costs accordingly.
     var agents = 1
     /// What Claude is told shortly before the limit.
-    var wrapUp = "This part is getting long. Finish the step you are in, leave the code in a working state, and end your turn with at most 4 lines: what you did, what is left, what you are unsure about. Do not start anything new."
+    var wrapUp = "Time for a stop, set by Backroom. Finish the step you are in, leave the code in a working state, and end your turn with at most 4 lines: what you did, what is left, what you are unsure about. Do not start anything new."
 
     /// Time or lines used, as a share of what is allowed.
     func used(seconds: Double, lines changed: Int) -> Double {

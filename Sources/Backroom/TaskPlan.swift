@@ -55,6 +55,10 @@ struct TaskPlan: Codable, Equatable {
     var result: Result?
     /// The check failed this often in a row.
     var failures = 0
+    /// The agent was asked about files outside the plan.
+    var explained = false
+    /// Backroom sent the last message of this part and waits for the answer.
+    var asked = false
     /// The current part was undone and starts again.
     var undone = false
 
@@ -72,6 +76,8 @@ struct TaskPlan: Codable, Equatable {
         result = nil
         before = nil
         failures = 0
+        explained = false
+        asked = false
         undone = false
     }
 
@@ -81,6 +87,8 @@ struct TaskPlan: Codable, Equatable {
         state = .working
         result = nil
         failures = 0
+        explained = false
+        asked = false
         undone = false
     }
 
@@ -96,34 +104,50 @@ struct TaskPlan: Codable, Equatable {
     private static let fence = "```backroom-plan"
 
     /// Part of the system prompt in a task.
-    static let rules = """
+    static func rules(wait: Bool) -> String { """
         THIS TASK IN PARTS:
-        - A question, or a change of about 20 lines in one or two files: do it right away, then stop.
-        - Anything larger: first only read. Then change nothing and end your turn with 2-6 lines about your approach and the plan:
+        - \(wait ? "A question, or a change of about 20 lines in one or two files: do it right away, then stop."
+             : "Most work needs no plan: do it right away. Only work that is clearly larger, over about 150 lines or in several steps, gets one.")
+        - \(wait ? "Anything larger" : "Larger work"): first only read. Then change nothing and end your turn with 2-6 lines about your approach and the plan:
           \(fence)
           {"parts": [{"title": "short, in the owner's language", "files": ["paths it changes or creates, tests too"],
                       "done": "how to tell it is finished", "effort": "low"}]}
           ```
           Use 1 to 5 parts that each leave the project working, the riskiest assumption first. "effort" is "low" for normal
           work and "high" only for a part that is hard to get right.
-        - Backroom shows the plan. The owner starts each part, and you get it as a message. Do that part only and change only its
+        - \(wait ? "Backroom shows the plan. The owner starts each part, and you get it as a message."
+             : "Do not ask whether the plan is fine. Backroom gives you one part after the other as a message.") Do that part only and change only its
           files. If another file has to change, say why first.
         - End each part with at most 4 lines: what you changed, what you checked, what you are not sure about. Do not start the next
           part. Backroom runs the project's check itself.
         - If the plan turns out to be wrong, stop, say why, and end your turn with a new plan block for what is still to do.
-        """
+        """ }
 
     /// The message that starts a part.
-    func message(for index: Int, review: Bool, agents: Int, undone: Bool) -> String {
+    func message(for index: Int, agents: Int, undone: Bool) -> String {
         let p = parts[index]
         var out = ["Part \(index + 1) of \(parts.count): \(p.title)"]
         if undone { out.append("The owner undid your last attempt at this part. The files are as they were before it.") }
         if !p.files.isEmpty { out.append("Files: " + p.files.joined(separator: ", ")) }
         if !p.done.isEmpty { out.append("Finished when: " + p.done) }
-        if agents > 0 { out.append(review ? "Before you end, let a reviewer sub-agent look at the diff of this part with effort \"high\" and fix real problems."
-                   : "If you change more than about 60 lines, let a reviewer sub-agent look at the diff of this part with effort \"high\" before you end.") }
+        if agents > 0 {
+            out.append("If this part is risky or over about 60 lines, let a reviewer sub-agent look at its diff with effort \"high\" before you end.")
+        }
         out.append("Do this part only, then stop.")
         return out.joined(separator: "\n")
+    }
+
+    /// Asks the agent to look at its own work after a long stretch. `check` = what Backroom ran itself.
+    static func checkpoint(_ check: Check?) -> String {
+        "Checkpoint from Backroom, not from the owner. Read your diff and compare it with what the owner asked for. "
+            + (check.map { "Backroom ran \($0.command): \($0.ok ? "passed" : "failed\n\n" + $0.output.suffix(2000) + "\n\n")." }
+               ?? "Run the project's check if there is one, and look at its real output.")
+            + "\n- On track but not finished: say in one line where you are, then go on.\n- Finished: say so and stop.\n"
+            + "- Off track, or not sure about the direction: change nothing more, and ask the owner with AskUserQuestion."
+    }
+
+    static func outsideMessage(_ files: [String]) -> String {
+        "You also changed files that are not in the plan for this part: \(files.joined(separator: ", ")). If the work needed that, say why in one line. If not, put them back. Then stop."
     }
 
     static func fixMessage(_ check: Check) -> String {

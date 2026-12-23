@@ -84,6 +84,14 @@ struct ContentView: View {
     }
 }
 
+/// Auto, or one fixed thinking depth.
+struct ThinkingChoices: View {
+    var body: some View {
+        Text("Auto").tag(Thinking?.none)
+        ForEach(Thinking.allCases, id: \.self) { Text($0.label).tag(Thinking?.some($0)) }
+    }
+}
+
 struct ChatView: View {
     @Environment(\.textZoom) private var textZoom
     @EnvironmentObject var store: AppStore
@@ -172,11 +180,22 @@ struct ChatView: View {
         .navigationSubtitle(project.path.replacingOccurrences(of: store.homePath, with: "~"))
         .toolbar {
             ToolbarItemGroup {
-                Picker("Pace", selection: Binding(get: { session.effort }, set: { session.setEffort($0) })) {
-                    ForEach(Effort.allCases) { Text($0.label).tag($0).help($0.help) }
+                Menu {
+                    // Another machine only takes the second choice.
+                    if !store.isRemote, session.role != .triage {
+                        Picker("Effort", selection: Binding(get: { session.fixedThinking }, set: { session.fixThinking($0) })) {
+                            ThinkingChoices()
+                        }
+                        .pickerStyle(.inline)
+                    }
+                    Picker("Stops", selection: Binding(get: { session.effort }, set: { session.setEffort($0) })) {
+                        ForEach(Effort.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Text("Effort: \(session.fixedThinking?.label ?? "Auto")\(session.effort == .steps ? " · stops after every part" : "")")
                 }
-                .pickerStyle(.segmented)
-                .help(session.effort.help + " (this conversation only)")
+                .help("Effort: how deep it thinks; Auto decides for each message and part.\nStops: \(session.effort.help)")
                 TerminalPicker()
                 if store.activeProvider.offPeakHalfPrice { RateBadge() }
                 FAQToolbarButton()
