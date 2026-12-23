@@ -31,6 +31,8 @@ has and the other lacks.
 A go-ahead for one line alone does not cover the other.
 - Never merge, rebase or cherry-pick one line onto the other, and never open cross-branch
   pull requests. To bring a change over, read the other line's commit and re-implement it.
+- The user manual has one copy, `docs/manual` on `mac/dev`; the README on `main` links to it. A
+  change that users can see updates its page in the same commit.
 - `README.md`, `CHANGELOG.md` and `docs/ARCHITECTURE.md` are kept separately on each line.
 - Never force-push or delete `main`, `win/dev` or `mac/dev`; the repository blocks both.
 - Feature branches (`win/<name>`, `mac/<name>`) are temporary. One merged by pull request is

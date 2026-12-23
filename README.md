@@ -12,6 +12,11 @@ Claude Code already is a great harness (permissions, tools, skills, project `CLA
 subagents), and DeepSeek officially supports it through an Anthropic-compatible endpoint, so
 Backroom reuses it instead of reinventing it.
 
+## Manual (说明书)
+**[使用说明书](https://github.com/hoshea05/backroom/blob/mac/dev/docs/manual/README.md)**: a page for each
+part of Backroom, from installing to merging a task, in Chinese. It describes the macOS app and marks what
+Windows does not have. From the next macOS release on, it also opens inside the app (⌘?).
+
 ## Download
 Get the newest version from [Releases](https://github.com/hoshea05/backroom/releases/latest):
 - **macOS 14+:** `Backroom-<version>-mac.dmg`
