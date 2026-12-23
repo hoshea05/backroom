@@ -20,6 +20,8 @@ struct WorkTask: Identifiable, Codable, Equatable {
         case active
         /// Closed without merging; the work stays on `branch`.
         case discarded
+        /// On the base branch as `mergedCommit`.
+        case merged
     }
     struct Conversation: Codable, Equatable {
         let id: String              // Claude Code session id
@@ -57,16 +59,17 @@ struct WorkTask: Identifiable, Codable, Equatable {
     var unread = false
     var createdAt = Date()
     var closedAt: Date?
+    var mergedCommit: String?
 
     /// Where the agent works.
     var workdir: String { subdir.isEmpty ? worktree : worktree + "/" + subdir }
-    var isOpen: Bool { phase != .discarded }
+    var isOpen: Bool { phase == .setup || phase == .active }
     var agentRole: Role { role ?? .coder }
 }
 
 /// What the sidebar and the task header show. Derived from the record and the live conversation.
 enum TaskState: Equatable {
-    case settingUp, setupFailed, working, needsYou, interrupted, ready, discarded
+    case settingUp, setupFailed, working, needsYou, interrupted, ready, discarded, merged
 
     var label: String {
         switch self {
@@ -77,12 +80,14 @@ enum TaskState: Equatable {
         case .interrupted: return "Interrupted"
         case .ready: return "Ready for you"
         case .discarded: return "Discarded"
+        case .merged: return "Merged"
         }
     }
 
     static func of(_ t: WorkTask, working: Bool, waiting: Bool) -> TaskState {
         switch t.phase {
         case .discarded: return .discarded
+        case .merged: return .merged
         case .setup: return t.setupError == nil ? .settingUp : .setupFailed
         case .active:
             if waiting { return .needsYou }

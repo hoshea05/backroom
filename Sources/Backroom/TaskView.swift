@@ -13,6 +13,7 @@ struct TaskDot: View {
         case .setupFailed: return .red
         case .ready: return unread ? .green : AppTheme.of(colorScheme).secondary.opacity(0.6)
         case .discarded: return .clear
+        case .merged: return .purple
         }
     }
 
@@ -37,11 +38,21 @@ struct TaskPane: View {
         content
             .navigationTitle(store.localProject(task.projectID)?.name ?? "Task")
             .modifier(DiscardTaskDialog(task: $discarding))
+            .sheet(isPresented: Binding(get: { store.mergingTask == task.id }, set: { if !$0 { store.mergingTask = nil } })) {
+                MergeSheet(task: task)
+            }
     }
 
     @ViewBuilder private var content: some View {
         if store.taskBusy.contains(task.id) {
             message(task.isOpen ? "Closing the task…" : "Reopening the task…", working: true)
+        } else if task.phase == .merged {
+            message("Merged into \(task.baseBranch)",
+                    detail: "One commit, \((task.mergedCommit ?? "").prefix(7)): \(task.title). Nothing was pushed. "
+                        + "The single steps are still on the branch \(task.branch).") {
+                Button("New task") { store.startNew(in: task.projectID) }.buttonStyle(.borderedProminent)
+                Button("Remove from list") { store.forgetTask(task.id) }
+            }
         } else if task.phase == .discarded {
             message("This task is closed",
                     detail: "Its work is on the branch \(task.branch). Reopen it to continue the conversation.") {
@@ -108,9 +119,11 @@ struct TaskPane: View {
 struct TaskHeader: View {
     @EnvironmentObject var store: AppStore
     let task: WorkTask
+    @Binding var showChanges: Bool
     @State private var discarding: WorkTask?
 
     var body: some View {
+        let changes = store.taskChanges[task.id]
         let state = store.taskStates[task.id] ?? store.taskState(task)
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
@@ -129,7 +142,29 @@ struct TaskHeader: View {
                 Button("Continue") { store.continueTask(task.id) }.buttonStyle(.borderedProminent)
                     .help("Backroom or Claude Code stopped in the middle of the work")
             }
+            Button { showChanges.toggle() } label: {
+                HStack(spacing: 5) {
+                    Text(showChanges ? "Conversation" : "Changes")
+                    if let changes, !changes.files.isEmpty, !showChanges {
+                        Text("+\(changes.added)").foregroundStyle(.green)
+                        Text("−\(changes.deleted)").foregroundStyle(.red)
+                    }
+                }
+                .monospacedDigit()
+            }
+            .keyboardShortcut("d", modifiers: [.command, .shift])
+            .help("See what this task changed, file by file (⇧⌘D)")
+            Button("Merge…") { store.mergingTask = task.id }
+                .disabled(changes?.files.isEmpty ?? true || state == .working || state == .needsYou)
+                .help("Put the changes on \(task.baseBranch) as one commit")
             Button("Discard…") { discarding = task }
+        }
+        // While the agent works the numbers follow it.
+        .task(id: state) {
+            repeat {
+                await store.loadChanges(task.id)
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            } while !Task.isCancelled && state == .working
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
         .modifier(DiscardTaskDialog(task: $discarding))

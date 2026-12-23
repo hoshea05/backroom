@@ -100,6 +100,8 @@ struct ChatView: View {
     @State private var slashIndex = 0
     @State private var follow = ScrollFollow()
     @State private var remoteDraftKey: String?
+    @State private var showChanges = false
+    @State private var showSide = false
     @AppStorage("showInspector") private var showInspector = true
 
     private var theme: AppTheme { .of(colorScheme) }
@@ -107,18 +109,18 @@ struct ChatView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let taskID, let task = store.task(taskID) {
-                TaskHeader(task: task)
+                TaskHeader(task: task, showChanges: $showChanges)
                 Divider()
             } else if session.role == .triage {
                 TriageHeader(project: project)
                 Divider()
             }
-            ChatTranscript(session: session, project: project, providerName: store.activeProvider.name,
-                           follow: follow)
-            Divider()
-            if session.contextUsed > ContextGuard.threshold, !session.busy, session.pending.isEmpty {
-                ContextGuard(session: session, project: project)
+            if showChanges, let taskID, let task = store.task(taskID) {
+                ChangesView(task: task) { showChanges = false }
+            } else {
+                conversation
             }
+            // Also while looking at the changes: the agent waits for the answer.
             if let req = session.pending.first {
                 Group {
                     if req.toolName == "AskUserQuestion" {
@@ -130,12 +132,18 @@ struct ChatView: View {
                 .modifier(FadeIn())
                 .id(req.id)
             }
-            composer
+            if !showChanges { composer }
         }
         .background(ThemedBackground(theme: theme))
         .inspector(isPresented: $showInspector) {
-            InspectorView(session: session, project: project)
-                .inspectorColumnWidth(min: 220, ideal: 260, max: 340)
+            Group {
+                if showSide {
+                    SideChatView(session: session) { showSide = false }
+                } else {
+                    InspectorView(session: session, project: project)
+                }
+            }
+            .inspectorColumnWidth(min: 220, ideal: 260, max: 480)
         }
         .onAppear {
             draft = session.draft
@@ -175,13 +183,29 @@ struct ChatView: View {
                     Label("New", systemImage: "square.and.pencil")
                 }
                 .help("New work in this project")
+                if !store.isRemote {
+                    Button { openSide(!(showSide && showInspector)) } label: {
+                        Label("Side chat", systemImage: "bubble.left.and.text.bubble.right")
+                    }
+                    .keyboardShortcut(";", modifiers: .command)
+                    .help("Ask something on the side, without adding to this conversation (⌘;)")
+                }
                 Button {
-                    showInspector.toggle()
+                    if showSide, showInspector { showSide = false } else { showInspector.toggle() }
                 } label: {
                     Label("Info", systemImage: "sidebar.right")
                 }
                 .help("Show or hide the info panel")
             }
+        }
+    }
+
+    @ViewBuilder private var conversation: some View {
+        ChatTranscript(session: session, project: project, providerName: store.activeProvider.name,
+                       follow: follow)
+        Divider()
+        if session.contextUsed > ContextGuard.threshold, !session.busy, session.pending.isEmpty {
+            ContextGuard(session: session, project: project)
         }
     }
 
@@ -371,6 +395,11 @@ struct ChatView: View {
         return true
     }
 
+    private func openSide(_ open: Bool) {
+        showSide = open
+        if open { showInspector = true }
+    }
+
     private func sendNow() {
         send()
         if session.busy, !session.queue.isEmpty { session.sendQueuedNow() }
@@ -392,6 +421,12 @@ struct ChatView: View {
             } else {
                 store.newTask(in: project.id)
             }
+            return
+        }
+        if text == "/btw" || text.hasPrefix("/btw "), !store.isRemote {
+            draft = ""
+            openSide(true)
+            session.askSide(String(text.dropFirst(4)), provider: store.activeProvider)
             return
         }
         guard !text.isEmpty || !attachments.isEmpty, !session.loading else { return }

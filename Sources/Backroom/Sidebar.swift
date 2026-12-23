@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The left sidebar: a rail with one tile per project, and next to it the project the window
-/// shows, with its team, tasks and conversations. Picking a tile turns the whole window.
+/// The left sidebar: the project picker in the top left corner, and below it the project the
+/// window shows, with its team, tasks and conversations. Picking a project turns the whole window.
 /// Drawn by hand to match `design/ui/type-scale.html`. (The system List drew old and new rows
 /// over each other while expanding or collapsing.)
 struct SidebarView: View {
@@ -21,16 +21,16 @@ struct SidebarView: View {
     private var project: Project { store.project(store.page) ?? AppStore.general }
 
     var body: some View {
-        HStack(spacing: 0) {
-            rail
-            Rectangle().fill(look.line).frame(width: 1)
+        VStack(spacing: 0) {
+            picker.padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 8)
+            Rectangle().fill(look.line).frame(height: 1)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) { content(project) }
                     .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 12)
             }
         }
         .background(theme.sidebarBG)
-        .navigationSplitViewColumnWidth(min: 270, ideal: 310)
+        .navigationSplitViewColumnWidth(min: 220, ideal: 260)
         // Arrow keys move through the conversations, Delete removes the selected one.
         .focusable()
         .focused($focused)
@@ -43,33 +43,38 @@ struct SidebarView: View {
 
     // MARK: Projects
 
-    private var rail: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: 4) {
-                ForEach(store.allProjects) { p in
-                    ProjectTile(project: p, selected: p.id == project.id, state: store.projectState(p.id), look: look, theme: theme,
-                                onOpen: { store.openProject(p.id); focused = true },
-                                onDrop: { store.drop($0, onto: p.id) })
-                        .modifier(ProjectDrag(enabled: p.id != AppStore.general.id, id: AppStore.dragID(project: p.id)))
-                        .contextMenu { projectMenu(p) }
-                }
-                Button { alert = store.addProject() } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: "plus").ui(14)
-                            .frame(width: 34, height: 34)
-                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(look.faint, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
-                        Text("Add").ui(10)
-                    }
-                    .foregroundStyle(theme.secondary)
-                    .frame(width: 60).padding(.vertical, 5)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Add a project folder")
-            }
-            .padding(.vertical, 8)
+    /// Like IntelliJ: the project's badge and name, with all projects behind a click.
+    private var picker: some View {
+        let elsewhere = store.allProjects.contains { p in
+            guard p.id != project.id, let s = store.projectState(p.id) else { return false }
+            return s.unread || ![.working, .settingUp].contains(s.state)
         }
-        .frame(width: 68)
+        return Button { store.pickingProject.toggle() } label: {
+            HStack(spacing: 8) {
+                ProjectBadge(project: project, size: 24, look: look, theme: theme)
+                Text(project.name).ui(14, .semibold).foregroundStyle(theme.text).lineLimit(1)
+                Image(systemName: "chevron.down").ui(9, .semibold).foregroundStyle(theme.secondary)
+                Spacer(minLength: 0)
+                if elsewhere {
+                    Circle().fill(.orange).frame(width: 7, height: 7).help("Another project has something for you")
+                }
+            }
+            .padding(.horizontal, 8).padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 8).fill(store.pickingProject ? look.sel : look.field))
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .help(project.path + "\nSwitch project (⇧⌘P)")
+        .accessibilityLabel("Project: " + project.name)
+        .contextMenu { projectMenu(project) }
+        .popover(isPresented: $store.pickingProject, arrowEdge: .bottom) {
+            ProjectList(current: project.id, look: look, theme: theme, menu: { projectMenu($0) }) {
+                store.pickingProject = false
+                // The folder panel cannot open while the popover closes.
+                DispatchQueue.main.async { alert = store.addProject() }
+            }
+            .environmentObject(store)
+        }
     }
 
     @ViewBuilder
@@ -90,9 +95,6 @@ struct SidebarView: View {
     @ViewBuilder
     private func content(_ p: Project) -> some View {
         let local = !store.isRemote && p.id != AppStore.general.id
-        Text(p.name).ui(15, .semibold).foregroundStyle(theme.text).lineLimit(1)
-            .padding(.horizontal, 10).padding(.top, 2).padding(.bottom, 8)
-            .contextMenu { projectMenu(p) }
         newButton(p)
         if local {
             row("Project", icon: "square.grid.2x2", selected: store.selection == .home(project: p.id)) { store.openProject(p.id) }
@@ -204,7 +206,7 @@ struct SidebarView: View {
             if t.isOpen {
                 Button("Discard…", role: .destructive) { discarding = t }
             } else {
-                Button("Reopen") { Task { await store.reopenTask(t.id) } }
+                if t.phase == .discarded { Button("Reopen") { Task { await store.reopenTask(t.id) } } }
                 Button("Remove from list", role: .destructive) { store.forgetTask(t.id) }
             }
         }
@@ -356,17 +358,12 @@ private struct RowChrome: ViewModifier {
     }
 }
 
-/// A project in the rail: its initials, its name, and a dot when something there needs a look.
-private struct ProjectTile: View {
+/// The project's initials on its own colour.
+struct ProjectBadge: View {
     let project: Project
-    let selected: Bool
-    let state: (state: TaskState, unread: Bool)?
+    let size: CGFloat
     let look: SidebarLook
     let theme: AppTheme
-    let onOpen: () -> Void
-    let onDrop: ([String]) -> Bool
-    @State private var hover = false
-    @State private var targeted = false
 
     /// "TidalOffer" → TO, "my app" → MA, "roundabout" → R
     private var initials: String {
@@ -380,34 +377,97 @@ private struct ProjectTile: View {
 
     var body: some View {
         let general = project.id == AppStore.general.id
-        VStack(spacing: 3) {
-            Group {
-                if general { Image(systemName: "bubble.left.and.bubble.right").ui(13) } else { Text(initials).ui(13, .semibold) }
-            }
-            .foregroundStyle(general ? theme.text : .white)
-            .frame(width: 34, height: 34)
-            .background(RoundedRectangle(cornerRadius: 9).fill(general ? look.field : tint))
-            .overlay(alignment: .topTrailing) {
-                if let state {
-                    TaskDot(state: state.state, unread: state.unread)
-                        .padding(2).background(Circle().fill(theme.sidebarBG)).offset(x: 4, y: -4)
-                }
-            }
-            Text(project.name).ui(10).lineLimit(1).truncationMode(.tail)
-                .foregroundStyle(selected ? theme.text : theme.secondary)
+        Group {
+            if general { Image(systemName: "bubble.left.and.bubble.right").ui(10) } else { Text(initials).ui(11, .semibold) }
         }
-        .padding(.vertical, 5).padding(.horizontal, 2)
-        .frame(width: 60)
-        .background(RoundedRectangle(cornerRadius: 9)
-            .fill(targeted ? theme.accent.opacity(0.22) : selected ? look.sel : hover ? look.hover : .clear))
-        .contentShape(RoundedRectangle(cornerRadius: 9))
-        .onHover { hover = $0 }
-        .onTapGesture(perform: onOpen)
-        .dropDestination(for: String.self, action: { items, _ in onDrop(items) }, isTargeted: { targeted = $0 })
-        .help(project.name + "\n" + project.path)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(project.name + (state.map { ", " + $0.state.label } ?? ""))
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .foregroundStyle(general ? theme.text : .white)
+        .frame(width: size, height: size)
+        .background(RoundedRectangle(cornerRadius: 6).fill(general ? look.field : tint))
+    }
+}
+
+/// What the picker opens: type to find a project, ↑↓ and Return or a click to turn the window to
+/// it. Rows can be dragged into another order.
+struct ProjectList<Menu: View>: View {
+    @EnvironmentObject var store: AppStore
+    let current: UUID
+    let look: SidebarLook
+    let theme: AppTheme
+    @ViewBuilder let menu: (Project) -> Menu
+    let onAdd: () -> Void
+    @State private var query = ""
+    @State private var index = 0
+    @FocusState private var typing: Bool
+
+    private var found: [Project] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        return store.allProjects.filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) }
+    }
+
+    var body: some View {
+        let found = found
+        VStack(alignment: .leading, spacing: 6) {
+            TextField("Find a project", text: $query)
+                .textFieldStyle(.roundedBorder)
+                .focused($typing)
+                .onSubmit { if found.indices.contains(index) { open(found[index]) } }
+                .onKeyPress(.downArrow) { index = min(index + 1, max(found.count - 1, 0)); return .handled }
+                .onKeyPress(.upArrow) { index = max(index - 1, 0); return .handled }
+                .onChange(of: query) { index = 0 }
+            ViewThatFits(in: .vertical) {
+                rows(found)
+                ScrollView { rows(found) }
+            }
+            .frame(maxHeight: 420)
+            Divider()
+            Button(action: onAdd) {
+                Label("Add a project folder…", systemImage: "plus").ui(13)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(10)
+        .frame(width: 320)
+        .onAppear {
+            index = found.firstIndex { $0.id == current } ?? 0
+            typing = true
+        }
+    }
+
+    private func open(_ p: Project) {
+        store.pickingProject = false
+        store.openProject(p.id)
+    }
+
+    private func rows(_ list: [Project]) -> some View {
+        VStack(spacing: 1) {
+            ForEach(Array(list.enumerated()), id: \.element.id) { i, p in
+                HStack(spacing: 9) {
+                    ProjectBadge(project: p, size: 28, look: look, theme: theme)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(p.name).ui(13, p.id == current ? .semibold : .regular).lineLimit(1)
+                        Text(p.id == AppStore.general.id ? "Conversations without a project" : p.path.replacingOccurrences(of: store.homePath, with: "~"))
+                            .ui(11).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    }
+                    Spacer(minLength: 4)
+                    if let s = store.projectState(p.id) { TaskDot(state: s.state, unread: s.unread).help(s.state.label) }
+                    if p.id == current { Image(systemName: "checkmark").ui(11, .semibold).foregroundStyle(.secondary) }
+                }
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 7).fill(i == index ? look.sel : .clear))
+                .contentShape(RoundedRectangle(cornerRadius: 7))
+                .onHover { if $0 { index = i } }
+                .onTapGesture { open(p) }
+                .modifier(ProjectDrag(enabled: p.id != AppStore.general.id, id: AppStore.dragID(project: p.id)))
+                .dropDestination(for: String.self) { items, _ in store.drop(items, onto: p.id) }
+                .contextMenu { menu(p) }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+            }
+            if list.isEmpty { Text("No project with that name").ui(12).foregroundStyle(.secondary).padding(8) }
+        }
     }
 }
 

@@ -327,6 +327,8 @@ extension AppStore {
                 $0.unread = false
             }
             taskSetupLog[id] = nil
+            taskChanges[id] = nil
+            taskComments[id] = nil
             sessions[key] = nil
         case .failure(let error):
             if t.phase == .setup { updateTask(id) { $0.setupError = $0.setupError ?? "Setting up was stopped." } }
@@ -334,9 +336,71 @@ extension AppStore {
         }
     }
 
+    // MARK: Changes and merging
+
+    /// Reads what the task changed. While the agent writes this can fail; the last answer stays.
+    func loadChanges(_ id: UUID) async {
+        guard let t = task(id), t.phase == .active, GitWorktree.isWorktree(t.worktree) else { return }
+        let now = await Task.detached {
+            try? GitWorktree.changes(t.worktree, baseBranch: t.baseBranch, baseCommit: t.baseCommit, path: ClaudeSession.loginPath)
+        }.value
+        if let now, task(id)?.isOpen == true, taskChanges[id] != now { taskChanges[id] = now }
+    }
+
+    /// Hands the remarks on the changes to the agent. False when they could not be sent.
+    func sendComments(_ id: UUID) -> Bool {
+        guard let list = taskComments[id], !list.isEmpty, let s = taskSession(id), !s.loading,
+              s.send(LineComment.message(list), effort: s.effort, provider: localActiveProvider) else { return false }
+        taskComments[id] = nil
+        return true
+    }
+
+    /// Puts the task's work on its base branch as one commit and closes the task. The task's
+    /// branch stays. Throws, and leaves both sides alone, when git cannot do it.
+    func mergeTask(_ id: UUID, message: String) async throws -> MergeOutcome {
+        guard let t = task(id), t.phase == .active, !taskBusy.contains(id) else {
+            throw GitWorktree.Failure("The task is not open.")
+        }
+        guard taskState(t) != .working else { throw GitWorktree.Failure("The agent is still working.") }
+        taskBusy.insert(id)
+        defer { taskBusy.remove(id) }
+        let key = Selection.task(project: t.projectID, id: id)
+        await sessions[key]?.stopAndWait()
+        let path = ClaudeSession.loginPath
+        let outcome = try await Task.detached {
+            try GitWorktree.merge(t.worktree, into: t.baseBranch, message: message, repo: t.repo, path: path)
+        }.value
+        guard case .merged(let commit) = outcome else { return outcome }
+        updateTask(id) {
+            $0.phase = .merged
+            $0.mergedCommit = commit
+            $0.closedAt = Date()
+            $0.wasRunning = false
+            $0.unread = false
+        }
+        sessions[key] = nil
+        taskChanges[id] = nil
+        taskComments[id] = nil
+        let closed = await Task.detached {
+            Result { try GitWorktree.close(t.worktree, branch: t.branch, message: message, repo: t.repo, path: path) }
+        }.value
+        if case .failure(let error) = closed {
+            notice = "The task is merged, but its folder could not be removed: \(t.worktree)\n\n\(error.localizedDescription)"
+        }
+        return outcome
+    }
+
+    /// Lets the agent combine both sides on the task's own branch; the owner merges again afterwards.
+    func resolveConflicts(_ id: UUID, files: [String]) {
+        guard let t = task(id), let s = taskSession(id) else { return }
+        s.send("Merging this task into \(t.baseBranch) conflicts in:\n" + files.map { "- " + $0 }.joined(separator: "\n")
+               + "\n\nMerge \(t.baseBranch) into your branch, resolve the conflicts so that both sides keep working, check the result and commit.",
+               effort: s.effort, provider: localActiveProvider)
+    }
+
     /// Brings back the worktree of a discarded task, or of one whose folder was deleted.
     func reopenTask(_ id: UUID) async {
-        guard let t = task(id), t.phase != .setup, !taskBusy.contains(id) else { return }
+        guard let t = task(id), t.phase == .active || t.phase == .discarded, !taskBusy.contains(id) else { return }
         taskBusy.insert(id)
         defer { taskBusy.remove(id) }
         let files = localProject(t.projectID)?.copyFiles ?? Project.defaultCopyFiles
@@ -359,7 +423,7 @@ extension AppStore {
         }
     }
 
-    /// Takes a discarded task off the list. Its branch and transcript stay.
+    /// Takes a closed task off the list. Its branch and transcript stay.
     func forgetTask(_ id: UUID) {
         guard let t = task(id), !t.isOpen, !taskBusy.contains(id) else { return }
         localTasks.removeAll { $0.id == id }
