@@ -10,6 +10,7 @@ Backroom.app (SwiftUI)
        --system-prompt-snapshot off     (if known: a resumed conversation would keep its old prompt)
        --settings <provider json>       (base URL, models, key helper of the active provider)
        --model <main model>             (a resumed conversation would keep its old model)
+       --agents <json>                  (the project's sub-agents, if it has a setup)
        --resume <session id>            (continue a saved conversation)
 ```
 
@@ -60,7 +61,14 @@ Backroom.app (SwiftUI)
   on the branch `backroom/<MMdd-xxxx>`.
 - `TaskActions.swift`: AppStore's task actions: create, set up, continue, discard, reopen. A
   task's conversation is a `ClaudeSession` whose project path is the worktree.
-- `TaskView.swift`: task page, header, New Task sheet. `ClaudeFlags.swift`: which newer options the
+- `ProjectTeam.swift`: a project's setup (summary, notes, check, sub-agents) in
+  `~/.backroom/projects/<id>/setup.json`, Triage's proposal in `draft.json` beside it, and Triage's
+  prompt. The setup is given to every conversation of the project through the system prompt and
+  `--agents`, so the repository gets no files and every worktree has it.
+- `TeamActions.swift`: AppStore's pages (`Selection.home`, `.compose`), history, roles at work, and
+  Triage. `ProjectPage.swift`: project page, page for new work. `Sidebar.swift`: project rail and
+  the project's list.
+- `TaskView.swift`: task page and header. `ClaudeFlags.swift`: which newer options the
   installed Claude Code knows.
 - `SelfTest.swift`: headless pipeline check used during development
   (`BACKROOM_SELFTEST_DIR=<empty dir> .build/debug/Backroom`).

@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: swift build
       - run: |
-          for t in PROTOCOL STREAM APPLY_STATE SAFETY TASKS; do echo "== $t"; env BACKROOM_SELFTEST_DIR="$(mktemp -d)" "BACKROOM_SELFTEST_$t=1" .build/debug/Backroom || true; done
+          for t in PROTOCOL STREAM APPLY_STATE SAFETY TASKS TEAM; do echo "== $t"; env BACKROOM_SELFTEST_DIR="$(mktemp -d)" "BACKROOM_SELFTEST_$t=1" .build/debug/Backroom || true; done
         timeout-minutes: 5
       - run: env BACKROOM_SELFTEST_DIR="$(mktemp -d)" BACKROOM_SELFTEST_UI=1 .build/debug/Backroom
         timeout-minutes: 4
