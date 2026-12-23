@@ -404,7 +404,7 @@ struct PageToolbar: ViewModifier {
                 ToolbarItemGroup {
                     TerminalPicker()
                     if store.activeProvider.offPeakHalfPrice { RateBadge() }
-                    FAQToolbarButton()
+                    ManualToolbarButton()
                 }
             }
     }

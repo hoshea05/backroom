@@ -5,6 +5,12 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Added
+- Manual (⌘?, or the question mark in the toolbar): a page for every part of Backroom, with search and
+  links between the pages. It is in Chinese, comes with the app and works offline. The same pages are
+  on GitHub in `docs/manual`.
+### Changed
+- The FAQ is now only in the Help menu.
 
 ## [0.4.0] - 2026-12-23
 ### Added
