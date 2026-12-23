@@ -214,6 +214,7 @@ enum SelfTest {
         let script = dir + "/fake-claude-stream.sh"
         let body = #"""
         #!/bin/sh
+        [ "$1" = "--help" ] && exit 0
         read line
         echo '{"type":"system","subtype":"init","session_id":"11111111-2222-3333-4444-555555555555","slash_commands":[]}'
         sleep 0.1
@@ -226,7 +227,8 @@ enum SelfTest {
         echo '{"type":"stream_event","event":{"type":"content_block_stop","index":0}}'
         echo '{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}}'
         echo '{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Hello"}}}'
-        sleep 0.15
+        # The rest comes only once the first piece is on screen (or it never was: fail).
+        n=0; while [ ! -e "$0.seen" ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n+1)); done
         echo '{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":", "}}}'
         sleep 0.15
         echo '{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"world"}}}'
@@ -257,7 +259,10 @@ enum SelfTest {
                     default: break
                     }
                 }
-                if !assistant.isEmpty, seen.last != assistant { seen.append(assistant) }
+                if !assistant.isEmpty, seen.last != assistant {
+                    seen.append(assistant)
+                    FileManager.default.createFile(atPath: script + ".seen", contents: nil)
+                }
                 if (!session.busy && Date().timeIntervalSince(started) > 0.3) || Date().timeIntervalSince(started) > 8 {
                     let finalAssistant = session.items.compactMap { if case .assistant(_, let t) = $0 { return t } else { return nil } }.joined()
                     let finalThinking = session.items.compactMap { if case .thinking(_, let t, _) = $0 { return t } else { return nil } }.joined()
