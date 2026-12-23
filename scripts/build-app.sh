@@ -3,7 +3,7 @@
 # Optional: --dmg packages dist/Backroom-<VERSION>-mac.dmg; --install copies it to /Applications.
 set -euo pipefail
 cd "${0:A:h}/.."
-VERSION="${VERSION:-0.3.1}"
+VERSION="${VERSION:-0.4.0}"
 swift build -c release
 APP=dist/Backroom.app
 rm -rf "$APP"

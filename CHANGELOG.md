@@ -5,6 +5,8 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+
+## [0.4.0] - 2026-12-23
 ### Added
 - Projects are pages: the project picker in the top left corner (⇧⌘P, or ⌘1–⌘9) turns the whole
   window to a project, with its team, tasks and conversations. **New** (⌘N) is a page of its own.
