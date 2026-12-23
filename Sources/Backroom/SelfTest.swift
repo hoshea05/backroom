@@ -785,6 +785,14 @@ enum SelfTest {
         }
         ClaudeFlags.probe(script, path: "/bin:/usr/bin")
         check("messages can be sent during a turn", ClaudeFlags.replayMessages)
+        let saved = dir + "/saved.jsonl"
+        try? #"""
+        {"type":"user","message":{"role":"user","content":"work"}}
+        {"type":"attachment","attachment":{"type":"queued_command","prompt":"steer","commandMode":"prompt"}}
+        {"type":"attachment","attachment":{"type":"queued_command","prompt":"<task-notification>","commandMode":"task-notification"}}
+        """#.write(toFile: saved, atomically: true, encoding: .utf8)
+        check("a message read during a turn is in the saved chat",
+              SessionIndex.history(saved).compactMap { ($0["message"] as? [String: Any])?["content"] as? String } == ["work", "steer"])
         let provider = Provider(name: "Fake", baseURL: "http://127.0.0.1:1", keychainService: "",
                                 mainModel: "fake", proModel: "", fastModel: "")
         let s = ClaudeSession(project: Project(name: "queue", path: dir))
