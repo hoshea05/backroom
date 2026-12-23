@@ -3,7 +3,8 @@
 A small desktop app for **macOS and Windows** that runs **Claude Code on cheaper models**
 (DeepSeek by default). It shows your projects and conversations like the Claude app, asks before
 risky actions, and adds one **Effort** switch: Quick just does it, Standard plans and tests, and
-Thorough also has a fast reviewer check the change. No Anthropic account is used.
+Thorough also has a fast reviewer check the change. On macOS, several agents can work on one project
+at once, each in its own copy of the code. No Anthropic account is used.
 
 Why: frontier tokens are expensive. A cheaper model that plans, gets reviewed and fixes its
 own mistakes often matches a single pass of a stronger model, at a fraction of the cost.
@@ -39,8 +40,19 @@ Then open Backroom and add the key in Settings → **Providers**. It is kept in 
 encrypted with Windows DPAPI.
 
 ## Features
-- **Projects and conversations** in one sidebar: drag conversations between projects, get short AI
-  titles, and continue conversations you started in Claude Code (the original is never changed).
+### macOS only (since 0.4.0)
+- **Projects are pages:** pick a project in the top left corner and the whole window shows its team,
+  tasks and conversations. Old conversations are folded away.
+- **Triage** gets to know a new project and proposes its sub-agents. You accept them before they are used.
+- **Tasks:** an agent works in its own git worktree and branch; your project folder stays as it is.
+  **Changes** shows the result file by file, a click on a line leaves a comment for the agent, and
+  **Merge** puts it on your branch as one commit (needs git 2.38 or later; nothing is pushed).
+- **Side chat:** ask about a conversation without adding to it.
+- **Messages while it works** are read after the current step; **Send now** does not wait.
+
+### Both apps
+- **Projects and conversations:** move conversations between projects, get short AI titles, and
+  continue conversations you started in Claude Code (the original is never changed).
 - **Effort** (thinking depth follows it):
 
   | Effort | What happens | Use it for |
@@ -55,7 +67,8 @@ encrypted with Windows DPAPI.
   the whole window shows and controls it, Mac and Windows in any combination. Off by default; see
   Privacy below.
 - **Streaming replies** that fold tool calls into one line, with approval and question cards.
-- **Message queue:** keep typing while a reply is running; messages are sent one after another.
+- **Message queue:** keep typing while a reply is running. On Windows, messages are sent one after
+  another when the reply ends.
 - **Attachments:** paste, drop or pick images, files and folders.
 - **Info panel:** balance and when it runs out, tokens, cache hits, cost, context with **Compact**,
   running commands with a stop button, and changed files.
@@ -69,8 +82,9 @@ The full list of changes is in each app's changelog:
 ## Privacy
 - Model traffic goes only to the active provider. Claude Code's telemetry, error reporting and
   auto-update are turned off in `~/.claude-ds/settings.json`.
-- Backroom's own data (projects, providers, blocked folders, indexes) stays in `~/.claude-ds`. It
-  leaves the machine only through Remote access, to the machines you connect.
+- Backroom's own data (projects, providers, blocked folders, indexes) stays in `~/.claude-ds`; on
+  macOS, task copies and project setups are in `~/.backroom`. It leaves the machine only through
+  Remote access, to the machines you connect.
 - **Remote access has no password of its own.** While it is on, every device that can reach the
   machine on your Tailscale network can control Backroom there. It listens on no other network.
 

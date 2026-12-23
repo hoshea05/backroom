@@ -70,6 +70,8 @@ an installer to download from the run.
      `VERSION` in `scripts/build-app.sh`, and push `mac/dev`. On `win/dev`, make the
      matching `Release vX.Y.Z` commit with its own changelog and `version` in
      `windows/package.json`. Both lines must have the same version before tagging.
+     Check `README.md` and `docs/` on `main` against both changelogs in every release, and update
+     what is out of date there. App code never goes to `main`, and no pull request may bring it.
   2. On `main`, tag the current commit and push the tag:
      `git tag vX.Y.Z main && git push origin vX.Y.Z`. A release needs the owner's
      explicit go-ahead. "Release X.Y.Z" covers all of it: the version commits on both lines,
