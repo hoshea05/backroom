@@ -176,7 +176,7 @@ struct ChatView: View {
                 .help(session.effort.help + " (this conversation only)")
                 TerminalPicker()
                 if store.activeProvider.offPeakHalfPrice { RateBadge() }
-                FAQToolbarButton()
+                ManualToolbarButton()
                 Button {
                     store.startNew(in: project.id)
                 } label: {
@@ -986,11 +986,11 @@ struct TerminalPicker: View {
     }
 }
 
-struct FAQToolbarButton: View {
+struct ManualToolbarButton: View {
     @Environment(\.openWindow) private var openWindow
     var body: some View {
-        Button { openWindow(id: "faq") } label: { Label("FAQ", systemImage: "questionmark.circle") }
-            .help("What each Effort does and which models it uses")
+        Button { openWindow(id: "manual") } label: { Label("Manual", systemImage: "questionmark.circle") }
+            .help("Open the manual (⌘?)")
     }
 }
 
