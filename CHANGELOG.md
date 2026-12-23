@@ -12,10 +12,13 @@ never rewritten.
 - In a task, larger work is split into parts. Backroom runs the project's check after each one, lets Claude repair
   a failure once, and stops when it fails again. **Undo this part** takes back one part.
 - **Stops → After every part** shows a plan first and waits for you before each part.
-
+- Manual (⌘?, or the question mark in the toolbar): a page for every part of Backroom, with search and
+  links between the pages. It is in Chinese, comes with the app and works offline. The same pages are
+  on GitHub in `docs/manual`.
 ### Changed
 - **Effort** is now how deep the model thinks: **Auto** (default) rates each message and part, or pick Low, High or
   Max. It replaces Quick / Standard / Thorough; Thorough asked for "medium", which DeepSeek takes for "high" on every step.
+- The FAQ is now only in the Help menu.
 
 ## [0.4.0] - 2026-12-23
 ### Added

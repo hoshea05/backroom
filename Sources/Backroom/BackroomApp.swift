@@ -44,6 +44,7 @@ struct BackroomApp: App {
                 }
             }
             CommandGroup(replacing: .help) {
+                OpenManualButton()
                 OpenFAQButton()
             }
         }
@@ -51,6 +52,10 @@ struct BackroomApp: App {
             SettingsView()
                 .environmentObject(store)
         }
+        Window(Manual.windowTitle, id: "manual") {
+            ManualView()
+        }
+        .defaultSize(width: 980, height: 720)
         Window("Backroom FAQ", id: "faq") {
             FAQView()
                 .environmentObject(store)
@@ -71,7 +76,7 @@ struct MenuBarMenu: View {
         Button("Show Backroom") {
             if let win = NSApp.windows.first(where: {
                 $0.styleMask.contains(.titled) && $0.canBecomeMain
-                    && $0.title != "Backroom FAQ" && !$0.title.contains("Settings")
+                    && $0.title != "Backroom FAQ" && $0.title != Manual.windowTitle && !$0.title.contains("Settings")
             }) {
                 win.makeKeyAndOrderFront(nil)
             } else {
@@ -1537,6 +1542,5 @@ struct OpenFAQButton: View {
     @Environment(\.openWindow) private var openWindow
     var body: some View {
         Button("Backroom FAQ") { openWindow(id: "faq") }
-            .keyboardShortcut("?", modifiers: .command)
     }
 }
