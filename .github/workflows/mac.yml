@@ -25,7 +25,7 @@ jobs:
         timeout-minutes: 5
         run: |
           status=0
-          for t in PROTOCOL STREAM APPLY_STATE SAFETY TASKS TEAM QUEUE MERGE; do
+          for t in PROTOCOL STREAM APPLY_STATE SAFETY TASKS TEAM QUEUE MERGE PLAN; do
             echo "== $t"
             env BACKROOM_SELFTEST_DIR="$(mktemp -d)" "BACKROOM_SELFTEST_$t=1" .build/debug/Backroom || status=1
           done

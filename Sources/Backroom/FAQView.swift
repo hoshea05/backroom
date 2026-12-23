@@ -18,17 +18,23 @@ struct FAQView: View {
         return """
         # Backroom FAQ
 
-        ## Which model does each Effort use?
-        Active provider: **\(p.name)**
+        ## How far does Claude go on its own?
+        Not far: larger work is done in small parts, so a wrong turn shows early. In a task Claude first
+        reads, then proposes a plan. After **Start** it does one part, and Backroom runs the project's
+        check itself. You then see what changed and choose **Continue**, write what should be different,
+        or **Undo this part**.
 
-        | Effort | What happens | Use it for |
-        |---|---|---|
-        | Quick | `\(main)` just does it, one-line progress notes | questions, explanations, one-line fixes, running a script |
-        | Standard (default) | a **direction card** if the task is unclear; `\(main)` writes a 2-line plan, builds and runs tests, then re-reads its own diff once (no reviewer subagent) | everyday changes, small fixes, UI tweaks |
-        | Thorough | a **direction card** if the task is unclear; `\(main)` writes a short plan and builds; if the change is over ~20 lines, 1 × `\(fast)` reviews the diff | everyday changes, small features, multi-file edits |
+        | Pace | After a part |
+        |---|---|
+        | Step by step (default) | stops and waits for you |
+        | Hands-off | goes on while the check passes and only planned files changed; without a check it stops |
 
-        Thinking depth: low on Quick and Standard, medium on Thorough. Writing "quick" in a
-        message skips the review steps for that message. Change the models in **Settings → Providers**.
+        A question or a small change needs no plan. A part that gets too long is stopped; the limits are
+        in **Settings → General** and also count in chats. If the check fails, Claude gets one try to fix it.
+
+        ## Which model does the work?
+        Active provider: **\(p.name)**. `\(main)` plans and works, sub-agents use `\(fast)`. The plan says how hard
+        each part is: most think little, hard ones and reviews think more. Change the models in **Settings → Providers**.
 
         ## Permission modes
         Click the mode chip next to **Send**. It can change at any

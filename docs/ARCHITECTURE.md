@@ -6,10 +6,11 @@ Backroom.app (SwiftUI)
        CLAUDE_CONFIG_DIR=~/.claude-ds   (DeepSeek endpoint, own settings)
        -p --input-format stream-json --output-format stream-json --verbose
        --permission-prompt-tool stdio   (approvals come back to the app)
-       --append-system-prompt <Effort protocol, plus the worktree rules in a task>
+       --append-system-prompt <how to work, plus the worktree rules in a task>
        --system-prompt-snapshot off     (if known: a resumed conversation would keep its old prompt)
        --settings <provider json>       (base URL, models, key helper of the active provider)
        --model <main model>             (a resumed conversation would keep its old model)
+       --effort <low|high|max>          (first thinking depth; later changed with apply_flag_settings)
        --agents <json>                  (the project's sub-agents, if it has a setup)
        --resume <session id>            (continue a saved conversation)
 ```
@@ -17,7 +18,11 @@ Backroom.app (SwiftUI)
 - `ClaudeSession.swift`: process lifecycle, writes user turns and `control_response`s to
   stdin, parses stdout events: `system/init` (session id), `assistant` (text, tool_use),
   `user` (tool_result), `control_request/can_use_tool` (approval), `result` (usage → cost).
-- `Models.swift`: projects, Effort levels and their review protocol, pricing, blocked-folder check.
+- `Models.swift`: projects, pace (`Effort`: steps/run, sent to other machines as standard/thorough) and working rules, limits, pricing, blocked-folder check.
+- `TaskPlan.swift`, `PlanActions.swift`, `PlanCard.swift`: a task's work in parts. The agent ends a turn with
+  a `backroom-plan` block; the plan is saved with the task. Before a part the files are kept as a git tree
+  (`GitWorktree.snapshot`), which the result is compared with and Undo goes back to. The time, line and
+  sub-agent limits are in `ClaudeSession` (`workLimit`) and also apply to chats.
 - `ContentView.swift`: sidebar, chat, approval bar, toolbar (level, thinking, New Task), settings.
 - `Providers.swift`: provider profiles (`~/.claude-ds/backroom-providers.json`); keys in the
   login Keychain via `/usr/bin/security`, read by Claude Code's `apiKeyHelper`.

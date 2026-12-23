@@ -120,6 +120,9 @@ struct ChatView: View {
             } else {
                 conversation
             }
+            if let taskID, let task = store.task(taskID), task.plan != nil, session.pending.isEmpty {
+                PlanCard(task: task, session: session, showChanges: $showChanges)
+            }
             // Also while looking at the changes: the agent waits for the answer.
             if let req = session.pending.first {
                 Group {
@@ -169,7 +172,7 @@ struct ChatView: View {
         .navigationSubtitle(project.path.replacingOccurrences(of: store.homePath, with: "~"))
         .toolbar {
             ToolbarItemGroup {
-                Picker("Effort", selection: Binding(get: { session.effort }, set: { session.setEffort($0) })) {
+                Picker("Pace", selection: Binding(get: { session.effort }, set: { session.setEffort($0) })) {
                     ForEach(Effort.allCases) { Text($0.label).tag($0).help($0.help) }
                 }
                 .pickerStyle(.segmented)
@@ -680,7 +683,9 @@ struct ItemView: View, Equatable {
             .background(RoundedRectangle(cornerRadius: 12).fill(theme.userBubble))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(theme.userBubbleBorder))
         case .assistant(_, let text):
-            VStack(alignment: .leading, spacing: 4) {
+            // A plan is shown as a card, not as the data it came in.
+            let text = TaskPlan.visible(text)
+            if !text.isEmpty { VStack(alignment: .leading, spacing: 4) {
                 MarkdownView(text: text)
                 Button {
                     NSPasteboard.general.clearContents()
@@ -688,7 +693,7 @@ struct ItemView: View, Equatable {
                 } label: { Label("Copy", systemImage: "doc.on.doc").ui(12) }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
-            }
+            } }
         case .tool(_, let name, let summary, let result, let isError):
             VStack(alignment: .leading, spacing: 4) {
                 Button {

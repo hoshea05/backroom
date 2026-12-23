@@ -238,7 +238,7 @@ struct NewWorkPage: View {
     @State private var request = ""
     @State private var base = ""
     @State private var setup = ""
-    @State private var effort = Effort.standard
+    @State private var effort = Effort.steps
     @State private var repo: GitWorktree.Repo?
     @State private var problem: String?
     @FocusState private var typing: Bool
@@ -262,11 +262,12 @@ struct NewWorkPage: View {
                         .labelsHidden().frame(maxWidth: 260, alignment: .leading)
                     }
                     GridRow {
-                        Text("Effort")
-                        Picker("Effort", selection: $effort) {
+                        Text("Pace")
+                        Picker("Pace", selection: $effort) {
                             ForEach(Effort.allCases) { Text($0.label).tag($0) }
                         }
                         .labelsHidden().pickerStyle(.segmented).frame(maxWidth: 260, alignment: .leading)
+                        .help(effort.help)
                     }
                     GridRow {
                         Text("Start from")

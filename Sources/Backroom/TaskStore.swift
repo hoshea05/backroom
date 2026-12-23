@@ -60,6 +60,8 @@ struct WorkTask: Identifiable, Codable, Equatable {
     var createdAt = Date()
     var closedAt: Date?
     var mergedCommit: String?
+    /// The work in parts, once the agent has proposed it.
+    var plan: TaskPlan?
 
     /// Where the agent works.
     var workdir: String { subdir.isEmpty ? worktree : worktree + "/" + subdir }

@@ -111,7 +111,7 @@ extension AppStore {
 
     func taskState(_ t: WorkTask) -> TaskState {
         let s = liveTaskSession(t)
-        return TaskState.of(t, working: s?.isThinking ?? false, waiting: !(s?.pending.isEmpty ?? true))
+        return TaskState.of(t, working: s?.isThinking ?? false || partJobs[t.id] != nil, waiting: !(s?.pending.isEmpty ?? true))
     }
 
     /// Conversations change many times a second; the sidebar only hears about a new state.
@@ -205,7 +205,7 @@ extension AppStore {
 
     /// The app is quitting: setup commands must not go on without it.
     func stopTaskSetups() {
-        for s in taskSetups.values { s.stop() }
+        for s in Array(taskSetups.values) + Array(partJobs.values) { s.stop() }
     }
 
     // MARK: Conversation
@@ -231,6 +231,10 @@ extension AppStore {
         s.agentSetup = { [weak self] in self?.agentSetup(t.projectID, role: t.agentRole) ?? AgentSetup() }
         s.effort = Effort(rawValue: info.flatMap { SessionIndex.efforts()[$0.id] } ?? t.effort) ?? localEffort
         s.mode = localMode
+        s.thinking = t.plan.flatMap { $0.state == .proposed ? nil : $0.part?.effort } ?? .high
+        s.workLimit = { [weak self] in self?.workLimit(id) ?? WorkLimit() }
+        s.editGate = { [weak self] file in self?.task(id)?.plan?.objection(to: file) }
+        s.onIdle = { [weak self] in self?.settlePart(id) }
         s.onEffortChange = { [weak self, weak s] e in
             if let sid = s?.sessionID { SessionIndex.setEffort(e, for: sid) }
             self?.objectWillChange.send()
@@ -249,6 +253,7 @@ extension AppStore {
             }
         }
         s.onTurnStart = { [weak self] in
+            self?.partTurnStarted(id)
             self?.updateTask(id) { $0.wasRunning = true; $0.unread = false }
         }
         s.onTurnEnd = { [weak self, weak s] in
@@ -258,6 +263,8 @@ extension AppStore {
                 $0.unread = self.localSelection != key
             }
             if let sid = s?.sessionID { self.nameTask(id, session: sid) }
+            // After the session is done with the turn: a waiting message may start the next one.
+            Task { @MainActor in self.settlePart(id) }
         }
         s.sendConfig = { [weak self, weak s] in
             guard let self else { return nil }
@@ -310,6 +317,7 @@ extension AppStore {
             await setup.job?.value
         }
         let key = Selection.task(project: t.projectID, id: id)
+        await stopPartJob(id)
         await sessions[key]?.stopAndWait()
         let result = await Task.detached {
             Result {
