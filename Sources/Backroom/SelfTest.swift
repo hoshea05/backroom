@@ -409,6 +409,8 @@ enum SelfTest {
         let size = NSSize(width: 1200, height: 760)
         Task { @MainActor in
             func page(_ n: String, dark: Bool) async { await shoot(n, ContentView().environmentObject(store), size, dark: dark) }
+            store.localSelection = .compose(project: p.id, role: .coder)
+            await page("composefirst", dark: false)
             store.localSelection = .home(project: p.id)
             await page("welcome", dark: true)
             var team = ProjectTeam()
@@ -424,7 +426,11 @@ enum SelfTest {
             await page("home", dark: true)
             await page("homelight", dark: false)
             store.localSelection = .compose(project: p.id, role: .init(rawValue: "reviewer"))
+            let t0 = Date()
+            let r = await Task.detached { Result { try GitWorktree.inspect(main, path: ClaudeSession.loginPath) } }.value
+            print("INSPECT", Date().timeIntervalSince(t0), r)
             await page("compose", dark: true)
+            await page("compose2", dark: true)
             store.localSelection = .task(project: p.id, id: a.id)
             await page("task", dark: true)
             exit(0)
