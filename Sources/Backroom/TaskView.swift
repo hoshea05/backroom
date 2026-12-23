@@ -117,7 +117,8 @@ struct TaskHeader: View {
                 Text(task.title).ui(14, .semibold).lineLimit(1)
                 HStack(spacing: 5) {
                     TaskDot(state: state, unread: task.unread)
-                    Text("\(WorkTask.Role.coder.label) · \(state.label) · \(task.branch) from \(task.baseBranch)")
+                    RoleTag(role: store.activeRole(task))
+                    Text("\(state.label) · \(task.branch) from \(task.baseBranch)")
                         .ui(12).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                         .textSelection(.enabled)
                 }
@@ -149,113 +150,6 @@ struct DiscardTaskDialog: ViewModifier {
         } message: { t in
             Text("The agent stops and the task's folder is removed. Its work is committed to the branch \(t.branch), "
                  + "so you can reopen the task later. Files that git ignores, such as build output, are deleted.")
-        }
-    }
-}
-
-/// What to do, from which branch, and how to prepare the new copy of the code.
-struct NewTaskSheet: View {
-    @EnvironmentObject var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-    let project: Project
-    @State private var request = ""
-    @State private var base = ""
-    @State private var setup = ""
-    @State private var effort = Effort.standard
-    @State private var repo: GitWorktree.Repo?
-    @State private var problem: String?
-    @FocusState private var typing: Bool
-
-    private var ready: Bool {
-        repo != nil && !base.isEmpty && !request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("New task in \(project.name)").ui(15, .semibold)
-            TextEditor(text: $request)
-                .ui(14)
-                .focused($typing)
-                .scrollContentBackground(.hidden)
-                .padding(6)
-                .frame(minHeight: 120, maxHeight: 220)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
-                .overlay(alignment: .topLeading) {
-                    if request.isEmpty {
-                        Text("What should be done?").ui(14).foregroundStyle(.tertiary)
-                            .padding(.horizontal, 11).padding(.vertical, 6).allowsHitTesting(false)
-                    }
-                }
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 10) {
-                GridRow {
-                    Text("Start from")
-                    Picker("Start from", selection: $base) {
-                        ForEach(repo?.branches ?? [], id: \.self) { Text($0).tag($0) }
-                    }
-                    .labelsHidden().disabled(repo == nil).frame(maxWidth: 260, alignment: .leading)
-                }
-                GridRow {
-                    Text("Effort")
-                    Picker("Effort", selection: $effort) {
-                        ForEach(Effort.allCases) { Text($0.label).tag($0) }
-                    }
-                    .labelsHidden().pickerStyle(.segmented).frame(maxWidth: 260, alignment: .leading)
-                }
-                GridRow {
-                    Text("Setup command")
-                    TextField("Optional, e.g. npm ci", text: $setup).textFieldStyle(.roundedBorder)
-                }
-            }
-            .ui(13)
-            Text("The setup command runs in every new task of this project, because a fresh copy has no installed dependencies.")
-                .ui(12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if let problem {
-                Label(problem, systemImage: "exclamationmark.triangle").ui(13).foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if let repo, repo.changed > 0 {
-                Label("\(repo.changed) uncommitted file\(repo.changed == 1 ? "" : "s") in this repository will not be in the task.",
-                      systemImage: "info.circle")
-                    .ui(13).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Create task", action: create).buttonStyle(.borderedProminent).disabled(!ready)
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .help("Create the task (⌘↩)")
-            }
-        }
-        .padding(20)
-        .frame(width: 540)
-        .task { await load() }
-    }
-
-    private func load() async {
-        effort = store.localEffort
-        setup = project.setupCommand ?? ""
-        typing = true
-        let folder = project.path
-        let result = await Task.detached { Result { try GitWorktree.inspect(folder, path: ClaudeSession.loginPath) } }.value
-        switch result {
-        case .success(let r):
-            repo = r
-            let wanted = [project.baseBranch, r.current].compactMap { $0 }
-            base = wanted.first { r.branches.contains($0) } ?? r.branches.first ?? ""
-            if r.branches.isEmpty { problem = "This repository has no local branch to start from." }
-        case .failure(let error):
-            problem = error.localizedDescription
-        }
-    }
-
-    private func create() {
-        guard ready, let repo else { return }
-        store.saveTaskSettings(project.id, base: base, setup: setup)
-        if let error = store.createTask(in: project, repo: repo, request: request.trimmingCharacters(in: .whitespacesAndNewlines),
-                                        base: base, effort: effort, taken: Set(repo.branches)) {
-            problem = error
-        } else {
-            dismiss()
         }
     }
 }

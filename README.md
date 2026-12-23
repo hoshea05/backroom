@@ -12,11 +12,16 @@ subagents), and DeepSeek officially supports it through an Anthropic-compatible 
 Backroom reuses it instead of reinventing it.
 
 ## Features
-- **Sidebar like the Claude app:** General (conversations not tied to a project) and your
-  projects, each with its conversations underneath. **New Session** starts in General; drag a
-  conversation onto a project (or right-click → Move to). Drag projects to reorder; Delete key
-  removes a conversation (Backroom ones go to the Trash, Claude ones are hidden).
-  New conversations get a short AI title after the first answer; right-click →
+- **Projects are pages:** the rail on the left turns the whole window to a project (⌘1–⌘9): its
+  team, its tasks, its conversations. Old conversations are folded under **History**. General
+  holds conversations not tied to a project; drag one onto a project's tile (or right-click →
+  Move to). Drag tiles to reorder; Delete key removes a conversation (Backroom ones go to the
+  Trash, Claude ones are hidden).
+- **Triage** introduces a new project: it reads it, asks a few questions and proposes sub-agents
+  (such as a reviewer) and what they must know. You accept it before it is used.
+- **Tasks:** **New** (⌘N) gives an agent its own git worktree and branch, so several work at once
+  and your project folder stays as it is.
+- **Titles:** new conversations get a short AI title after the first answer; right-click →
   **Summarize Title** / **Summarize All Titles** for older ones.
 - **Effort** (thinking depth follows it):
 
@@ -49,7 +54,7 @@ Backroom reuses it instead of reinventing it.
   queued messages sit above the input and send one after another, with Resume / Clear after a
   Stop or error), Shift+Return adds a line (Return while typing with an
   input method only confirms the text), `/` shows commands
-  (skills, `/compact`, `/clear`…), Esc stops, ⌘N starts a new session.
+  (skills, `/compact`, `/clear`…), Esc stops, ⌘N starts new work, ⇧⌘N a new session in General.
 - **Info panel** (right): folder, provider, model, DeepSeek balance, session tokens, cache hit,
   cost estimate, active time, context used with a **Compact** button and an **Auto-compact at** setting (Auto picks 250K–400K
   from how many steps your turns take), running tools / background commands with elapsed time,

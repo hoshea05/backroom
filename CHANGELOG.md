@@ -6,7 +6,15 @@ never rewritten.
 
 ## [Unreleased]
 ### Added
-- Tasks (first part): **New Task…** in a project's menu gives an agent its own copy of the code,
+- Projects are pages: the rail on the left turns the whole window to a project (⌘1–⌘9), with its
+  team, tasks and conversations. **New** (⌘N) is a page of its own.
+- Triage: a project nobody set up yet starts with an introduction. Triage reads it, asks a few
+  questions and proposes its sub-agents, what every agent must know, and how to prepare a task.
+  Nothing is used before you accept it, and your project's files are not changed.
+- Roles: a project's page and the sidebar show who is on the team and who is at work, also when a
+  task hands over to a sub-agent. A task can be given to a role. Sub-agents in the project's
+  `.claude/agents` show too.
+- Tasks (first part): **New** in a project gives an agent its own copy of the code,
   a git worktree on its own branch, so several tasks can change the same files at once and your
   project folder stays as it is. A task keeps its conversation, shows whether it is working,
   needs you or was interrupted, and can be continued after a restart. An optional setup command
@@ -19,6 +27,8 @@ never rewritten.
 - Changing Effort in an existing conversation now also changes its working rules. Before, Claude
   Code kept the rules the conversation had started with; only the thinking depth changed.
 ### Changed
+- Old conversations are folded away under **History**; only the ones in use have a row.
+- Backroom opens on the page of the project used last.
 - Standard and Thorough no longer stop before a push that your own global `CLAUDE.md` allows
   without asking; every other outward action is still asked.
 

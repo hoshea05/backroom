@@ -103,6 +103,16 @@ final class ClaudeSession: ObservableObject {
     let project: Project
     /// Set when this conversation works on a task: `project.path` is then the task's worktree.
     var task: TaskContext?
+    /// Who this conversation works as.
+    var role = WorkTask.Role.coder
+    /// The project's briefing and sub-agents, asked for before every start.
+    var agentSetup: (() -> AgentSetup)?
+    private var startedSetup: AgentSetup?
+    /// A file outside the project that Auto lets this conversation write.
+    var allowedFile: String?
+    /// Sub-agents running right now, by tool call.
+    private var runningRoles: [String: String] = [:]
+    var activeRole: String? { runningRoles.max { $0.key < $1.key }?.value }
     var onSessionID: ((String) -> Void)?
     /// A turn was handed to Claude Code (its end calls onTurnEnd, unless the process dies).
     var onTurnStart: (() -> Void)?
@@ -248,11 +258,15 @@ final class ClaudeSession: ObservableObject {
         // A resumed conversation keeps its old model name otherwise.
         let worker = effort.worker(provider)
         if !worker.isEmpty { args += ["--model", worker] }
-        let extra = [effort.protocolText, task?.prompt].compactMap { $0 }
+        let setup = agentSetup?() ?? AgentSetup()
+        startedSetup = setup
+        // Triage follows its own steps, not the ones for changing code.
+        let extra = [role == .triage ? nil : effort.protocolText, task?.prompt, setup.prompt].compactMap { $0 }
         if !extra.isEmpty { args += ["--append-system-prompt", extra.joined(separator: "\n\n")] }
         // Claude Code otherwise keeps the prompt of the conversation's first message, so a changed
         // Effort would only change the thinking depth and not the way of working.
         if ClaudeFlags.promptSnapshot { args += ["--system-prompt-snapshot", "off"] }
+        if ClaudeFlags.agents, let agents = setup.agents { args += ["--agents", agents] }
         if let resume { args += ["--resume", resume] }
 
         var env = ProcessInfo.processInfo.environment
@@ -366,7 +380,8 @@ final class ClaudeSession: ObservableObject {
 
     /// Settings changed: restart on the same session so the next turn uses them.
     func ensure(effort: Effort, provider: Provider) {
-        if running, effort == startedEffort, provider == startedProvider { return }
+        if running, effort == startedEffort, provider == startedProvider,
+           (agentSetup?() ?? AgentSetup()) == startedSetup { return }
         stop()
         start(effort: effort, provider: provider, resume: sessionID)
     }
@@ -833,6 +848,9 @@ final class ClaudeSession: ObservableObject {
                                        result: nil, isError: false))
                     if !replaying {
                         toolStart[tid] = Date()
+                        if !isSub, raw == "Agent" || raw == "Task" {
+                            runningRoles[tid] = (input["subagent_type"] as? String) ?? "general-purpose"
+                        }
                         if raw == "Bash", (input["run_in_background"] as? Bool) == true {
                             backgroundRequested.insert(tid)
                         }
@@ -866,6 +884,7 @@ final class ClaudeSession: ObservableObject {
                         trackBackgroundResult(toolID: tid, name: name, summary: summary, text: text,
                                               isError: isErr, now: now)
                         toolStart.removeValue(forKey: tid)
+                        runningRoles.removeValue(forKey: tid)
                         backgroundRequested.remove(tid)
                     }
                 }
@@ -893,10 +912,11 @@ final class ClaudeSession: ObservableObject {
             }
             if mode == .auto {
                 let dict = input as? [String: Any] ?? [:]
-                let path = project.path, prov = provider, task = task
+                let path = project.path, prov = provider, task = task, file = allowedFile
                 judging.insert(rid)
                 Task { @MainActor in
-                    let v = await AutoJudge.judge(tool: name, input: dict, project: path, provider: prov, task: task)
+                    let v = await AutoJudge.judge(tool: name, input: dict, project: path, provider: prov, task: task,
+                                                  allowedFile: file)
                     // Stopped, withdrawn or restarted while the check ran: the verdict is void.
                     guard self.judging.remove(rid) != nil else { return }
                     if v.allow {
@@ -991,6 +1011,7 @@ final class ClaudeSession: ObservableObject {
         }
         if changed { items = list }
         toolStart.removeAll()
+        runningRoles.removeAll()
         backgroundRequested.removeAll()
     }
 

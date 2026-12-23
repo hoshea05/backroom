@@ -3,9 +3,16 @@ import Foundation
 /// One piece of work in a project: a request, its own git worktree and branch, and the
 /// conversations that work on it. (Named WorkTask because Swift's own `Task` is used everywhere.)
 struct WorkTask: Identifiable, Codable, Equatable {
-    enum Role: String, Codable {
-        case coder
-        var label: String { "Coder" }
+    /// Who works: the Coder, Triage, or one of the project's sub-agents by its name.
+    struct Role: RawRepresentable, Codable, Hashable {
+        let rawValue: String
+        static let coder = Role(rawValue: "coder")
+        static let triage = Role(rawValue: "triage")
+        /// `rules-checker` → "Rules checker"
+        var label: String {
+            let words = rawValue.replacingOccurrences(of: "-", with: " ")
+            return words.prefix(1).uppercased() + words.dropFirst()
+        }
     }
     enum Phase: String, Codable {
         /// The worktree is being made and the setup command runs.
@@ -38,6 +45,8 @@ struct WorkTask: Identifiable, Codable, Equatable {
     let worktree: String
     /// Effort for the first message; afterwards each conversation remembers its own.
     let effort: String
+    /// Who the task was given to; nil = the Coder.
+    var role: Role?
     var conversations: [Conversation] = []
     var phase: Phase = .setup
     /// Why setting up stopped (nil while it runs).
@@ -52,6 +61,7 @@ struct WorkTask: Identifiable, Codable, Equatable {
     /// Where the agent works.
     var workdir: String { subdir.isEmpty ? worktree : worktree + "/" + subdir }
     var isOpen: Bool { phase != .discarded }
+    var agentRole: Role { role ?? .coder }
 }
 
 /// What the sidebar and the task header show. Derived from the record and the live conversation.

@@ -27,6 +27,10 @@ enum SelfTest {
             runStreamTest(dir)
             return
         }
+        if env["BACKROOM_SELFTEST_TEAM"] != nil {
+            runTeamTest(dir)
+            return
+        }
         if env["BACKROOM_SELFTEST_TASKS"] != nil {
             runTasksTest(dir)
             return
@@ -517,6 +521,129 @@ enum SelfTest {
             check("unreadable list is set aside", TaskStore.load().isEmpty
                   && ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).contains { $0.hasPrefix("backroom-tasks.json.unreadable") })
             finish()
+        }
+    }
+
+    // MARK: Triage and the project's team
+
+    /// Triage introduces a project: its proposal is read, used only once accepted, and then given
+    /// to the project's conversations. The fake `claude` writes the file it was told to write.
+    private static func runTeamTest(_ dir: String) {
+        let fm = FileManager.default
+        var failed: [String] = []
+        func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
+            print(ok ? "ok  " : "FAIL", name, ok ? "" : detail())
+            if !ok { failed.append(name) }
+        }
+        func wait(_ what: String, _ until: () -> Bool) async {
+            let start = Date()
+            while !until(), Date().timeIntervalSince(start) < 15 { try? await Task.sleep(nanoseconds: 50_000_000) }
+            check(what, until())
+        }
+        let main = dir + "/proj"
+        try? fm.createDirectory(atPath: main, withIntermediateDirectories: true)
+        let script = dir + "/fake-claude-team.sh"
+        let body = #"""
+        #!/bin/sh
+        printf '%s\n' "$@" > ../args.txt
+        draft=$(grep -o '/.*draft\.json$' ../args.txt | head -1)
+        echo '{"type":"system","subtype":"init","session_id":"S'$$'","slash_commands":[]}'
+        while read line; do
+          case "$line" in
+          *"fix it"*|*"Get to know"*)
+            echo '{"summary":"A game.","notes":"No network.","check":"make test","setupCommand":"make deps","baseBranch":"","roles":[{"name":"Rules Checker","description":"Checks the rules","prompt":"Read RULES.md.","tools":["Read"]},{"name":"coder","description":"x","prompt":"y"}]}' > "$draft";;
+          *break*) echo '{"roles":' > "$draft";;
+          *delegate*)
+            echo '{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","id":"tool1","name":"Agent","input":{"description":"check it","subagent_type":"rules-checker","prompt":"p"}}],"usage":{"input_tokens":1}}}'
+            sleep 2
+            echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tool1","content":"fine"}]}}';;
+          esac
+          echo '{"type":"result","subtype":"success","is_error":false,"modelUsage":{}}'
+        done
+        """#
+        try? body.write(toFile: script, atomically: true, encoding: .utf8)
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script)
+        setenv("BACKROOM_CLAUDE_PATH", script, 1)
+        ClaudeFlags.probe("/bin/echo", path: "/bin:/usr/bin")
+        check("no --agents for an old Claude Code", !ClaudeFlags.agents)
+        let help = dir + "/help.sh"
+        try? "#!/bin/sh\necho '  --agents <json>  x'\n".write(toFile: help, atomically: true, encoding: .utf8)
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: help)
+        ClaudeFlags.probe(help, path: "/bin:/usr/bin")
+        check("--agents is known", ClaudeFlags.agents)
+
+        let store = AppStore()
+        let provider = Provider(name: "Fake", baseURL: "http://127.0.0.1:1", keychainService: "",
+                                mainModel: "fake", proModel: "", fastModel: "")
+        store.localProviders = [provider]
+        let project = Project(name: "Game", path: main)
+        store.localProjects = [project]
+        let id = project.id
+        func args() -> String { (try? String(contentsOfFile: dir + "/args.txt", encoding: .utf8)) ?? "" }
+
+        Task { @MainActor in
+            store.loadTeam(id)
+            store.openProject(id)
+            check("a project opens on its page", store.localSelection == .home(project: id) && store.page == id)
+            check("a new project needs Triage", store.needsTriage(project))
+            check("other machines see no page", store.hostActiveSessionPayload()["key"] is NSNull)
+            store.startNew(in: id)
+            check("new work is a page", store.localSelection == .compose(project: id, role: .coder))
+
+            store.openTriage(id)
+            await wait("Triage proposes a setup") { store.teamDrafts[id]?.team != nil }
+            let draft = store.teamDrafts[id]?.team
+            check("names are cleaned, own roles left out", draft?.roles.map(\.name) == ["rules-checker"], "\(String(describing: draft))")
+            check("Triage has its own rules", args().contains("ROLE: TRIAGE") && !args().contains("REVIEW MODE"))
+            check("nothing is used before it is accepted", store.teams[id] == nil && store.localProjects[0].setupCommand == nil
+                  && store.agentSetup(id, role: .coder) == AgentSetup())
+            check("the conversation is kept", store.localProjects[0].triageSession != nil && store.triageSelection(id) != nil)
+
+            let file = TeamStore.draftFile(id)
+            let mine = await AutoJudge.judge(tool: "Write", input: ["file_path": file], project: main, provider: provider, allowedFile: file)
+            let other = await AutoJudge.judge(tool: "Write", input: ["file_path": main + "/a"], project: main, provider: provider, allowedFile: file)
+            check("Triage may write only its proposal", mine.allow && !other.allow)
+
+            store.openTriage(id, message: "break")
+            await wait("an unreadable proposal is reported") { store.teamDrafts[id]?.error != nil }
+            store.acceptDraft(id)
+            check("and cannot be accepted", store.teams[id] == nil)
+            store.openTriage(id, message: "fix it")
+            await wait("and can be repaired") { store.teamDrafts[id]?.team != nil }
+
+            store.acceptDraft(id)
+            check("accepted", store.teams[id]?.roles.count == 1 && store.teamDrafts[id] == nil
+                  && store.localProjects[0].setupCommand == "make deps" && !store.needsTriage(store.localProjects[0]))
+            let checker = WorkTask.Role(rawValue: "rules-checker")
+            check("a role knows who it is", checker.label == "Rules checker"
+                  && store.agentSetup(id, role: checker).prompt?.contains("You work as this project's Rules checker: Read RULES.md.") == true)
+
+            store.newTaskLocal(in: id)
+            guard let sel = store.localSelection, let s = store.localSessionFor(sel) else { check("chat", false); exit(1) }
+            s.send("delegate", effort: .quick, provider: provider)
+            await wait("the sub-agent shows as working") { store.workingCount(checker, in: id) == 1 }
+            check("the chat has the project's team", args().contains("--agents\n") && args().contains("rules-checker") && args().contains("A game."))
+            await wait("and is idle afterwards") { !s.busy && store.workingCount(checker, in: id) == 0 }
+
+            // Old conversations are folded away; the open one and Triage's are not among them.
+            let triage = store.localProjects[0].triageSession ?? ""
+            store.localSessionLists[id] = ["old", "older", triage].map { SessionInfo(id: $0, title: $0, date: Date(), file: dir + "/" + $0) }
+            store.localClaudeLists[id] = []
+            store.openProject(id)
+            store.localSessionLists[id] = ["old", "older", triage].map { SessionInfo(id: $0, title: $0, date: Date(), file: dir + "/" + $0) }
+            check("history holds old conversations", store.history(in: id).count == 2 && store.openChats(in: id).isEmpty)
+            store.localSelection = .session(project: id, id: "old")
+            check("an opened one leaves it", store.history(in: id).map(\.id) == ["older"] && store.openChats(in: id).map(\.id) == ["old"])
+
+            // Sub-agents the repository brings along count as a team.
+            try? fm.createDirectory(atPath: main + "/.claude/agents", withIntermediateDirectories: true)
+            try? "---\nname: tester\ndescription: \"Runs tests\"\n---\nx".write(toFile: main + "/.claude/agents/t.md", atomically: true, encoding: .utf8)
+            store.loadTeam(id)
+            check("the repository's own sub-agents show", store.roles(in: id).map(\.name) == ["rules-checker", "tester"])
+
+            for s in store.sessions.values { await s.stopAndWait() }
+            print("TEAM:", failed.isEmpty ? "PASS" : "FAIL " + failed.joined(separator: "; "))
+            exit(failed.isEmpty ? 0 : 1)
         }
     }
 

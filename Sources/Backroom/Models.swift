@@ -52,6 +52,10 @@ struct Project: Identifiable, Codable, Hashable {
     var setupCommand: String?
     /// Local files copied into a new worktree when git ignores them.
     var copyFiles: [String]?
+    /// Claude Code session in which Triage got to know the project.
+    var triageSession: String?
+    /// The owner does not want Triage's introduction.
+    var triageSkipped: Bool?
 
     static let defaultCopyFiles = [".env", ".env.local", "CLAUDE.local.md"]
 }
@@ -64,6 +68,8 @@ enum ProjectStore {
     }
 
     static func save(_ list: [Project]) {
+        // Self-tests make up projects; the real list stays as it is.
+        guard ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_DIR"] == nil else { return }
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? enc.encode(list) {

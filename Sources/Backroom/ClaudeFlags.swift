@@ -5,8 +5,10 @@ import Foundation
 enum ClaudeFlags {
     private static let lock = NSLock()
     private static var snapshot = false
+    private static var agentsFlag = false
 
     static var promptSnapshot: Bool { lock.lock(); defer { lock.unlock() }; return snapshot }
+    static var agents: Bool { lock.lock(); defer { lock.unlock() }; return agentsFlag }
 
     /// Reads `claude --help`. Blocks; call it off the main thread.
     static func probe(_ claude: String, path: String) {
@@ -23,6 +25,7 @@ enum ClaudeFlags {
         p.waitUntilExit()
         lock.lock()
         snapshot = text.contains("--system-prompt-snapshot")
+        agentsFlag = text.contains("--agents ")
         lock.unlock()
     }
 }
