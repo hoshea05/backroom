@@ -93,6 +93,7 @@ struct TaskPane: View {
                     ScrollView { text }.defaultScrollAnchor(.bottom)
                 }
                 .frame(maxWidth: 620, maxHeight: 260)
+                .fixedSize(horizontal: false, vertical: true)
                 .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary.opacity(0.5)))
             }
             HStack(spacing: 10) { buttons() }

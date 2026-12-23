@@ -405,6 +405,9 @@ enum SelfTest {
                 store.localSelection = .task(project: p.id, id: id)
                 await shoot(n, ContentView().environmentObject(store), NSSize(width: 1100, height: 640), dark: dark)
             }
+            store.taskSetupLog[c.id] = (1...60).map { "line \($0)" }.joined(separator: "\n")
+            store.localSelection = .task(project: p.id, id: c.id)
+            await shoot("long", ContentView().environmentObject(store), NSSize(width: 1100, height: 640), dark: false)
             await shoot("sheet", NewTaskSheet(project: p).environmentObject(store).background(Color(nsColor: .windowBackgroundColor)), NSSize(width: 540, height: 460), dark: false)
             exit(0)
         }
