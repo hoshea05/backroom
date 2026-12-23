@@ -27,6 +27,7 @@ enum SelfTest {
             runStreamTest(dir)
             return
         }
+        if env["BACKROOM_SELFTEST_UI"] != nil { runUI(dir); return }
         if env["BACKROOM_SELFTEST_TASKS"] != nil {
             runTasksTest(dir)
             return
@@ -352,6 +353,60 @@ enum SelfTest {
                     }
                 }
             }
+        }
+    }
+
+    static var windows: [NSWindow] = []
+    private static func shoot(_ name: String, _ view: some View, _ size: NSSize, dark: Bool) async {
+        let w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        w.contentView = NSHostingView(rootView: view)
+        w.setContentSize(size)
+        w.makeKeyAndOrderFront(nil)
+        windows.append(w)
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        guard let v = w.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { print("NOSHOT"); return }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        guard let d = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.7]) else { return }
+        let b = Array(d.base64EncodedString())
+        for i in stride(from: 0, to: b.count, by: 3000) { print("SHOT \(name) \(String(b[i..<min(i + 3000, b.count)]))") }
+        w.orderOut(nil)
+    }
+    private static func runUI(_ dir: String) {
+        NSApp.setActivationPolicy(.regular)
+        let store = AppStore()
+        let main = dir + "/app"
+        try? FileManager.default.createDirectory(atPath: main, withIntermediateDirectories: true)
+        for a in [["init", "-q", "-b", "main"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]] {
+            _ = GitWorktree.run(a, in: main, path: ClaudeSession.loginPath)
+        }
+        try? "x".write(toFile: main + "/x", atomically: true, encoding: .utf8)
+        let p = Project(name: "roundabout", path: main)
+        store.localProjects = [p]
+        store.localExpanded = [p.id]
+        func add(_ title: String, _ change: (inout WorkTask) -> Void) -> WorkTask {
+            let n = "1223-a\(store.localTasks.count)f2"
+            var t = WorkTask(projectID: p.id, title: title, request: title, projectPath: main, repo: main, subdir: "", baseBranch: "main",
+                             branch: "backroom/" + n, worktree: dir + "/worktrees/" + n, effort: "standard")
+            t.phase = .active
+            change(&t)
+            store.localTasks.append(t)
+            return t
+        }
+        let a = add("Add lane-change arrows") { $0.wasRunning = true }
+        _ = try? GitWorktree.add(a.worktree, branch: a.branch, base: "main", repo: main, path: ClaudeSession.loginPath)
+        _ = add("Fix exit signal timing") { $0.unread = true }
+        let c = add("Update the app icon") { $0.phase = .setup; $0.setupError = "The setup command failed (exit 1): npm ci" }
+        store.taskSetupLog[c.id] = "npm error code ENOENT\nnpm error path package.json\n"
+        let d = add("Try a new map style") { $0.phase = .discarded; $0.closedAt = Date() }
+        for t in store.localTasks { store.refreshTaskState(t.id) }
+        Task { @MainActor in
+            for (n, id, dark) in [("task", a.id, false), ("taskdark", a.id, true), ("setup", c.id, false), ("closed", d.id, true)] {
+                store.localSelection = .task(project: p.id, id: id)
+                await shoot(n, ContentView().environmentObject(store), NSSize(width: 1100, height: 640), dark: dark)
+            }
+            await shoot("sheet", NewTaskSheet(project: p).environmentObject(store).background(Color(nsColor: .windowBackgroundColor)), NSSize(width: 540, height: 460), dark: false)
+            exit(0)
         }
     }
 
