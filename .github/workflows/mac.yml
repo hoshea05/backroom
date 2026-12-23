@@ -2,8 +2,17 @@ name: Mac CI
 
 on:
   workflow_dispatch:
+  # Feature branches run only through their pull request, so work in progress sends no failure mail.
   push:
-    branches: ['mac/**']
+    branches: [mac/dev]
+    paths:
+      - 'Sources/**'
+      - 'Package.*'
+      - 'assets/**'
+      - 'scripts/**'
+      - '.github/workflows/mac.yml'
+  pull_request:
+    branches: [mac/dev]
     paths:
       - 'Sources/**'
       - 'Package.*'
@@ -17,7 +26,8 @@ permissions:
 
 jobs:
   macos:
-    runs-on: macos-latest
+    # Intel: the Apple silicon machines often stay queued until the run fails. Releases still use them.
+    runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -37,3 +47,11 @@ jobs:
           name: backroom-macos
           path: dist/Backroom-*-mac.dmg
           if-no-files-found: error
+      # Last, because it is slow: also prints how long scrolling takes with the whole chat laid out.
+      - name: Long conversation
+        timeout-minutes: 5
+        run: BACKROOM_SELFTEST_DIR="$(mktemp -d)" BACKROOM_SELFTEST_SCROLL=1 BACKROOM_SELFTEST_OUT="$PWD/dist/long-chat.png" .build/debug/Backroom
+      - uses: actions/upload-artifact@v4
+        with:
+          name: long-chat
+          path: dist/long-chat.png

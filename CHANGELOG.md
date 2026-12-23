@@ -11,6 +11,9 @@ never rewritten.
   on GitHub in `docs/manual`.
 ### Changed
 - The FAQ is now only in the Help menu.
+### Fixed
+- Long conversations scrolled slowly and the input did not answer. The chat now shows the newest part;
+  **Show earlier messages** at the top adds more.
 
 ## [0.4.0] - 2026-12-23
 ### Added
