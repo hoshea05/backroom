@@ -18,5 +18,9 @@ Headless self-tests live in `Sources/Backroom/SelfTest.swift` (run the debug bin
 what you changed before committing. `mac.yml` builds and self-tests pull requests into
 `mac/dev` and pushes to `mac/dev` that change the app; the attached DMG is an Intel build, for testing.
 
+`docs/manual` is the only copy of the user manual: the app and the README on `main` both show it. A
+change the user can see updates its page in the same commit. A new page needs a line in the list in
+`docs/manual/README.md`.
+
 Never quit or relaunch a running Backroom from a script or an agent; a task may be running in it.
 The owner restarts it.

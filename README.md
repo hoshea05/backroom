@@ -53,8 +53,8 @@ Backroom reuses it instead of reinventing it.
 - **Providers** (Settings → Providers): DeepSeek, local Ollama, or any Anthropic-compatible
   endpoint: base URL, models (main / pro / fast), API key (Keychain), prices. Switch in
   Settings → Providers (the toolbar slot is the terminal selector).
-- **FAQ** (⌘?) explains
-  the Effort levels with the active provider's model names.
+- **Manual** (⌘?): the [pages in docs/manual](docs/manual/README.md) (Chinese), inside the app. **FAQ** (Help menu)
+  explains the Effort levels with the active provider's model names.
 - **Claude-style input:** Return sends. While Claude works, the message is read after the current
   step of the same turn; ⌘↩ or **Send now** does not wait. Commands such as `/compact` run at the
   end of the turn. Shift+Return adds a line (Return while typing with an

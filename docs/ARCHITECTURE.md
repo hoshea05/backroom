@@ -73,6 +73,8 @@ Backroom.app (SwiftUI)
 - `TeamActions.swift`: AppStore's pages (`Selection.home`, `.compose`), history, roles at work, and
   Triage. `ProjectPage.swift`: project page, page for new work. `Sidebar.swift`: project picker and
   the project's list.
+- `ManualView.swift`: shows `docs/manual`, which `build-app.sh` copies into the app. The list in its
+  `README.md` is the table of contents.
 - `TaskView.swift`: task page and header. `ClaudeFlags.swift`: which newer options the
   installed Claude Code knows.
 - `SelfTest.swift`: headless pipeline check used during development

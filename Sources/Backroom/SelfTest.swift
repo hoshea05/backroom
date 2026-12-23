@@ -43,6 +43,10 @@ enum SelfTest {
             runTasksTest(dir)
             return
         }
+        if env["BACKROOM_SELFTEST_MANUAL"] != nil {
+            runManualTest()
+            return
+        }
         if env["BACKROOM_SELFTEST_SAFETY"] != nil {
             runSafetyTest(dir)
             return
@@ -372,6 +376,20 @@ enum SelfTest {
     }
 
     // MARK: Safety checks
+
+    /// The manual's pages all load, and no link or picture in them leads nowhere.
+    private static func runManualTest() {
+        guard let manual = Manual.load() else { print("FAIL the manual does not load"); exit(1) }
+        var ok = manual.pages.count > 1
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: manual.folder.path)) ?? []).filter { $0.hasSuffix(".md") }
+        for f in files where manual.page(f) == nil { print("FAIL not in the table of contents:", f); ok = false }
+        for p in manual.pages {
+            let broken = manual.brokenLinks(in: p)
+            print(broken.isEmpty ? "ok  " : "FAIL", p.file, p.title, broken.joined(separator: ", "))
+            if !broken.isEmpty { ok = false }
+        }
+        exit(ok ? 0 : 1)
+    }
 
     /// Auto mode's project check, Bypass being turned off, the host's name check, and approval
     /// cards that go away when Claude Code withdraws them or exits.
