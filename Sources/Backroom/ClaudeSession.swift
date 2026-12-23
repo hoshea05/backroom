@@ -9,9 +9,14 @@ struct QueuedMessage: Identifiable {
     let text: String
     let attachments: [Attachment]
     let queuedAt: Date
+    /// Claude Code has it and reads it after its current step. Otherwise it waits here for the
+    /// end of the turn.
+    var handedOver = false
 
-    init(id: String = UUID().uuidString, text: String, attachments: [Attachment], queuedAt: Date) {
+    init(id: String = UUID().uuidString.lowercased(), text: String, attachments: [Attachment], queuedAt: Date,
+         handedOver: Bool = false) {
         self.id = id
+        self.handedOver = handedOver
         self.text = text
         self.attachments = attachments
         self.queuedAt = queuedAt
@@ -28,14 +33,26 @@ struct RunningProcess: Identifiable {
     let startedAt: Date
     let outputPath: String
     let taskId: String
+    /// What it is doing right now, e.g. a sub-agent's current step.
+    var detail = ""
+    /// The full command or request, and a sub-agent's steps so far.
+    var request = ""
+    var steps: [String] = []
 }
 
 private struct BackgroundTask {
     let id: String
     let summary: String
-    let outputPath: String
+    var outputPath: String
     let startedAt: Date
     var status: String
+    /// Name of the sub-agent; nil = a command.
+    var role: String?
+    /// The tool call that started it.
+    var toolID = ""
+    var detail = ""
+    var request = ""
+    var steps: [String] = []
 }
 
 /// Runs one long-lived `claude` process for a project in stream-json mode and
@@ -112,7 +129,19 @@ final class ClaudeSession: ObservableObject {
     var allowedFile: String?
     /// Sub-agents running right now, by tool call.
     private var runningRoles: [String: String] = [:]
-    var activeRole: String? { runningRoles.max { $0.key < $1.key }?.value }
+    var activeRole: String? {
+        bgTasks.last { $0.role != nil }?.role ?? runningRoles.max { $0.key < $1.key }?.value
+    }
+    /// Tools of the main conversation that have not answered yet: tool call → name.
+    private var mainTools: [String: String] = [:]
+    /// Commands the turn waits for that Claude Code can move to the background.
+    private var movable: Set<String> = []
+    /// Move the running command to the background as soon as Claude Code can.
+    private var moveWhenPossible = false
+    /// The turn was cut short to send a message, not to stop the work.
+    private var redirecting = false
+    /// Claude Code reports its background work itself (else it is read from tool results).
+    private var reportsTasks = false
     var onSessionID: ((String) -> Void)?
     /// A turn was handed to Claude Code (its end calls onTurnEnd, unless the process dies).
     var onTurnStart: (() -> Void)?
@@ -267,6 +296,7 @@ final class ClaudeSession: ObservableObject {
         // Effort would only change the thinking depth and not the way of working.
         if ClaudeFlags.promptSnapshot { args += ["--system-prompt-snapshot", "off"] }
         if ClaudeFlags.agents, let agents = setup.agents { args += ["--agents", agents] }
+        if ClaudeFlags.replayMessages { args.append("--replay-user-messages") }
         if let resume { args += ["--resume", resume] }
 
         var env = ProcessInfo.processInfo.environment
@@ -334,6 +364,7 @@ final class ClaudeSession: ObservableObject {
             process = p
             stdin = inPipe.fileHandleForWriting
             running = true
+            reportsTasks = false
             startedEffort = effort
             startedProvider = provider
             self.provider = provider
@@ -376,6 +407,9 @@ final class ClaudeSession: ObservableObject {
         streamBlocks.removeAll()
         finishRunningTools()
         bgTasks = []
+        redirecting = false
+        // Messages it had not read yet wait here again.
+        for i in queue.indices { queue[i].handedOver = false }
     }
 
     /// Settings changed: restart on the same session so the next turn uses them.
@@ -403,9 +437,26 @@ final class ClaudeSession: ObservableObject {
         guard !trimmed.isEmpty || !images.isEmpty else { return false }
         ensure(effort: effort, provider: provider)
         guard running else { return false }
+        let (content, pics, files) = Self.content(trimmed, images)
+        guard write(["type": "user", "message": ["role": "user", "content": content] as [String: Any]]) else { return false }
+        items.append(.user(text: trimmed, images: pics.map(\.data), files: files))
+        if trimmed == "/compact" { compacting = true; compactTurn = true }
+        beginTurn()
+        return true
+    }
+
+    private func beginTurn() {
+        busy = true
+        turnStart = Date()
+        stepIDs = []
+        onTurnStart?()
+    }
+
+    /// A message the way Claude Code takes it: pictures inline, other files by path.
+    private static func content(_ text: String, _ images: [Attachment]) -> (Any, [Attachment], [String]) {
         let pics = images.filter(\.isImage)
         let files = images.compactMap(\.fileURL).map(\.path)
-        var prompt = trimmed
+        var prompt = text
         if !files.isEmpty {
             prompt += (prompt.isEmpty ? "" : "\n\n") + "Attached files (read them with the Read tool):\n"
                 + files.map { "- " + $0 }.joined(separator: "\n")
@@ -419,14 +470,7 @@ final class ClaudeSession: ObservableObject {
             if !prompt.isEmpty { blocks.append(["type": "text", "text": prompt]) }
             content = blocks
         }
-        guard write(["type": "user", "message": ["role": "user", "content": content] as [String: Any]]) else { return false }
-        items.append(.user(text: trimmed, images: pics.map(\.data), files: files))
-        if trimmed == "/compact" { compacting = true; compactTurn = true }
-        busy = true
-        turnStart = Date()
-        stepIDs = []
-        onTurnStart?()
-        return true
+        return (content, pics, files)
     }
 
     // MARK: Queue
@@ -434,7 +478,49 @@ final class ClaudeSession: ObservableObject {
     func enqueue(_ text: String, images: [Attachment] = []) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !images.isEmpty else { return }
-        queue.append(QueuedMessage(text: trimmed, attachments: images, queuedAt: Date()))
+        var q = QueuedMessage(text: trimmed, attachments: images, queuedAt: Date())
+        // Claude Code reads a message between two steps of the same turn. Commands such as
+        // /compact need a turn of their own, and what is behind one keeps its place.
+        if busy, running, ClaudeFlags.replayMessages, !compacting, !compactTurn, !trimmed.hasPrefix("/"),
+           queue.allSatisfy(\.handedOver) {
+            let (content, _, _) = Self.content(trimmed, images)
+            q.handedOver = write(["type": "user", "uuid": q.id, "message": ["role": "user", "content": content] as [String: Any]])
+        }
+        queue.append(q)
+    }
+
+    /// Do not wait for the current step: a running command or sub-agent goes on in the background
+    /// and Claude reads the messages in the same turn; a reply being written is cut short.
+    func sendQueuedNow() {
+        if let rb = remoteBridge { rb.fire("sendQueuedNow", NSNull()); return }
+        guard busy, queue.contains(where: \.handedOver) else { _ = resumeQueue(); return }
+        if !movable.isEmpty {
+            moveToBackground()
+        } else if pending.isEmpty, mainTools.values.contains("Bash") {
+            // It can be moved a few seconds after it started; a short one ends by itself.
+            moveWhenPossible = true
+        } else {
+            redirecting = true
+            write(["type": "control_request", "request_id": UUID().uuidString, "request": ["subtype": "interrupt"]])
+        }
+    }
+
+    private func moveToBackground() {
+        moveWhenPossible = false
+        write(["type": "control_request", "request_id": UUID().uuidString, "request": ["subtype": "background_tasks"]])
+    }
+
+    /// Claude Code has read a message that was sent while it worked: it is part of the chat now.
+    private func delivered(_ id: String) {
+        guard let i = queue.firstIndex(where: { $0.id == id }) else { return }
+        let q = queue.remove(at: i)
+        let (_, pics, files) = Self.content(q.text, q.attachments)
+        items.append(.user(text: q.text, images: pics.map(\.data), files: files))
+    }
+
+    private func takeBack(_ id: String) {
+        write(["type": "control_request", "request_id": UUID().uuidString,
+               "request": ["subtype": "cancel_async_message", "message_uuid": id]])
     }
 
     func removeQueued(_ id: String) {
@@ -442,6 +528,8 @@ final class ClaudeSession: ObservableObject {
             rb.fire("removeQueued", ["id": id])
             return
         }
+        // Claude Code may be reading it right now; its answer ("cancelled") removes the row.
+        if queue.contains(where: { $0.id == id && $0.handedOver }) { takeBack(id); return }
         queue.removeAll { $0.id == id }
     }
 
@@ -450,8 +538,8 @@ final class ClaudeSession: ObservableObject {
             rb.fire("clearQueue", NSNull())
             return
         }
-        guard !queue.isEmpty else { return }
-        queue = []
+        for q in queue where q.handedOver { takeBack(q.id) }
+        queue.removeAll { !$0.handedOver }
     }
 
     /// Send the next queued message now (after Stop or an error paused the queue).
@@ -466,7 +554,8 @@ final class ClaudeSession: ObservableObject {
 
     @discardableResult
     private func drainQueue() -> Bool {
-        guard !busy, !queue.isEmpty, pending.isEmpty else { return false }
+        // What Claude Code already has goes first, and it starts that turn itself.
+        guard !busy, !queue.isEmpty, pending.isEmpty, !queue.contains(where: \.handedOver) else { return false }
         guard let cfg = sendConfig?() else { return false }
         let next = queue.removeFirst()
         send(next.text, images: next.attachments, effort: cfg.effort, provider: cfg.provider)
@@ -766,7 +855,13 @@ final class ClaudeSession: ObservableObject {
             flushStreamItems()
         }
         switch eventType {
+        case "command_lifecycle":
+            guard let id = o["command_uuid"] as? String else { return }
+            if o["state"] as? String == "cancelled" { queue.removeAll { $0.id == id } }
         case "system":
+            // A turn Claude Code starts itself: a message it still had, or background work that ended.
+            if o["subtype"] as? String == "init", !busy, !replaying { beginTurn() }
+            if let sub = o["subtype"] as? String { taskEvent(sub, o) }
             if o["subtype"] as? String == "init", let sid = o["session_id"] as? String {
                 sessionID = sid
                 onSessionID?(sid)
@@ -848,6 +943,7 @@ final class ClaudeSession: ObservableObject {
                                        result: nil, isError: false))
                     if !replaying {
                         toolStart[tid] = Date()
+                        if !isSub { mainTools[tid] = raw }
                         if !isSub, raw == "Agent" || raw == "Task" {
                             runningRoles[tid] = (input["subagent_type"] as? String) ?? "general-purpose"
                         }
@@ -860,6 +956,10 @@ final class ClaudeSession: ObservableObject {
             }
         case "user":
             guard let msg = o["message"] as? [String: Any] else { return }
+            if (o["isReplay"] as? Bool) == true {
+                if let id = o["uuid"] as? String { delivered(id) }
+                return
+            }
             if let s = msg["content"] as? String {
                 if s.contains("<task-notification>") { handleTaskNotification(s) }
                 return
@@ -885,6 +985,7 @@ final class ClaudeSession: ObservableObject {
                                               isError: isErr, now: now)
                         toolStart.removeValue(forKey: tid)
                         runningRoles.removeValue(forKey: tid)
+                        mainTools.removeValue(forKey: tid)
                         backgroundRequested.remove(tid)
                     }
                 }
@@ -938,6 +1039,9 @@ final class ClaudeSession: ObservableObject {
             busy = false
             let wasInterrupted = interrupted
             interrupted = false
+            let redirected = redirecting
+            redirecting = false
+            moveWhenPossible = false
             let wasCompacting = compacting || compactTurn
             compacting = false
             compactTurn = false
@@ -959,6 +1063,8 @@ final class ClaudeSession: ObservableObject {
                 paused = true
                 pending.removeAll()
                 judging.removeAll()
+            } else if redirected {
+                // Cut short for a message, which starts the next turn.
             } else if (o["is_error"] as? Bool) == true {
                 items.append(.note(text: "Error: " + ((o["result"] as? String) ?? "unknown")))
                 paused = true
@@ -978,23 +1084,29 @@ final class ClaudeSession: ObservableObject {
 
     /// Working on a turn, or a background command is still going.
     var isWorking: Bool { busy || bgTasks.contains { $0.status == "running" } }
+    /// An agent is at work. A server it left running in the background does not count.
+    var isThinking: Bool { busy || bgTasks.contains { $0.role != nil } }
 
     /// What is running right now in this conversation: live tools/subagents and background shells.
     var processes: [RunningProcess] {
         if let remoteProcesses { return remoteProcesses }
         var out: [RunningProcess] = []
-        for item in items {
+        let shown = Set(bgTasks.map(\.toolID))
+        // Only what is running can be in the list; a long conversation is not searched otherwise.
+        for item in toolStart.isEmpty ? [] : items {
             if case .tool(let id, let name, let summary, let result, _) = item,
-               result == nil, !name.hasPrefix("↳ "), let started = toolStart[id] {
-                let label = ToolMeta.store["t-" + id]?.label ?? summary
-                out.append(RunningProcess(id: "t-" + id, kind: .tool, name: name, summary: label,
-                                          startedAt: started, outputPath: "", taskId: ""))
+               result == nil, !name.hasPrefix("↳ "), !shown.contains(id), let started = toolStart[id] {
+                let meta = ToolMeta.store["t-" + id]
+                out.append(RunningProcess(id: "t-" + id, kind: .tool, name: name, summary: meta?.label ?? summary,
+                                          startedAt: started, outputPath: "", taskId: "", request: meta?.detail ?? ""))
             }
         }
         for t in bgTasks where t.status == "running" {
-            out.append(RunningProcess(id: "bg-" + t.id, kind: .background, name: "Bash",
+            out.append(RunningProcess(id: "bg-" + t.id, kind: .background,
+                                      name: t.role.map { WorkTask.Role(rawValue: $0).label } ?? "Bash",
                                       summary: t.summary, startedAt: t.startedAt,
-                                      outputPath: t.outputPath, taskId: t.id))
+                                      outputPath: t.outputPath, taskId: t.id,
+                                      detail: t.detail, request: t.request, steps: t.steps))
         }
         return out
     }
@@ -1012,14 +1124,15 @@ final class ClaudeSession: ObservableObject {
         if changed { items = list }
         toolStart.removeAll()
         runningRoles.removeAll()
+        mainTools.removeAll()
+        movable.removeAll()
         backgroundRequested.removeAll()
     }
 
     private func trackBackgroundResult(toolID: String, name: String, summary: String, text: String,
                                        isError: Bool, now: Date) {
         let label = ToolMeta.store["t-" + toolID]?.label ?? (summary.isEmpty ? name : summary)
-        if let id = text.isEmpty ? nil : Self.firstMatch(#"(?:Command running in background with ID:|moved to the background \(ID:)\s*([A-Za-z0-9_-]+)"#, text) {
-            if bgTasks.contains(where: { $0.id == id }) { return }
+        if let id = text.isEmpty ? nil : Self.firstMatch(#"(?:Command running in background with ID:|moved to the background \(ID:|manually backgrounded by user with ID:)\s*([A-Za-z0-9_-]+)"#, text) {
             var outputPath = ""
             if let p = Self.firstMatch(#"Output is (?:being )?written to:\s*([^\n]+?)(?:\.\s*(?:You will be notified|$))"#, text) {
                 outputPath = p.trimmingCharacters(in: .whitespaces)
@@ -1029,16 +1142,64 @@ final class ClaudeSession: ObservableObject {
                 outputPath = p.trimmingCharacters(in: .whitespaces)
                     .trimmingCharacters(in: CharacterSet(charactersIn: "."))
             }
+            if let i = bgTasks.firstIndex(where: { $0.id == id }) {
+                bgTasks[i].outputPath = outputPath
+                return
+            }
+            if reportsTasks { return }   // it has ended already
             bgTasks.append(BackgroundTask(id: id, summary: label, outputPath: outputPath,
                                           startedAt: toolStart[toolID] ?? now, status: "running"))
             return
         }
         // A background shell whose start text uses other wording: keep tracking it under the
         // tool call id so it still shows in Processes and can be stopped.
-        if backgroundRequested.contains(toolID), !isError,
+        if !reportsTasks, backgroundRequested.contains(toolID), !isError,
            !bgTasks.contains(where: { $0.id == toolID }) {
             bgTasks.append(BackgroundTask(id: toolID, summary: label, outputPath: "",
                                           startedAt: toolStart[toolID] ?? now, status: "running"))
+        }
+    }
+
+    /// Claude Code's own reports about sub-agents and commands. Sub-agents run in the background
+    /// by default: their tool call returns at once, long before the work is done.
+    private func taskEvent(_ kind: String, _ o: [String: Any]) {
+        guard !replaying else { return }
+        let id = (o["task_id"] as? String) ?? ""
+        switch kind {
+        case "background_tasks_changed":
+            reportsTasks = true
+            bgTasks = ((o["tasks"] as? [[String: Any]]) ?? []).compactMap { t in
+                guard let id = t["task_id"] as? String else { return nil }
+                if let old = bgTasks.first(where: { $0.id == id }) { return old }
+                let type = (t["task_type"] as? String) ?? ""
+                let started = (t["start_time"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? Date()
+                return BackgroundTask(id: id, summary: (t["description"] as? String) ?? "", outputPath: "",
+                                      startedAt: started, status: "running",
+                                      role: (t["subagent_type"] as? String) ?? (type == "local_bash" ? nil : type.contains("agent") ? "general-purpose" : nil))
+            }
+        case "task_started":
+            // A sub-agent's own commands belong to its row.
+            if (o["owned_by_subagent"] as? Bool) == true { return }
+            let tool = (o["tool_use_id"] as? String) ?? ""
+            if (o["is_backgrounded"] as? Bool) == false {
+                movable.insert(id)
+                if moveWhenPossible { moveToBackground() }
+            }
+            if let i = bgTasks.firstIndex(where: { $0.id == id }) {
+                bgTasks[i].toolID = tool
+                bgTasks[i].request = (o["prompt"] as? String) ?? ToolMeta.store["t-" + tool]?.detail ?? ""
+            }
+        case "task_progress":
+            guard let i = bgTasks.firstIndex(where: { $0.id == id }), let what = o["description"] as? String else { return }
+            bgTasks[i].detail = what
+            if bgTasks[i].steps.last != what { bgTasks[i].steps = Array((bgTasks[i].steps + [what]).suffix(50)) }
+        case "task_updated":
+            if ((o["patch"] as? [String: Any])?["is_backgrounded"] as? Bool) == true { movable.remove(id) }
+        case "task_notification":
+            movable.remove(id)
+            bgTasks.removeAll { $0.id == id }
+        default:
+            break
         }
     }
 

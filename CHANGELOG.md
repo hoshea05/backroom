@@ -23,10 +23,21 @@ never rewritten.
   the task can be reopened. Reviewing and merging a task inside Backroom comes next.
 - In a task, Auto asks before git commands that reach other tasks, such as `git stash`,
   `git worktree` or deleting a branch.
+- Messages while Claude works: Return hands a message over at once and Claude reads it after its
+  current step, in the same turn. **Send now** (⌘↩) does not wait: a running command or sub-agent
+  goes on in the background, and a reply being written is cut short. Needs a Claude Code with
+  `--replay-user-messages`; otherwise messages wait for the turn's end as before.
+- Info panel: a click on something running shows the whole command or request, with its live
+  output or a sub-agent's steps.
 ### Fixed
+- Info panel: sub-agents no longer vanish from the running list right after they start, commands
+  that ended in the background no longer stay in it, and long names are no longer cut to one line.
+  The list is now at the top.
+- A conversation that goes on by itself, after background work ended, shows as working.
 - Changing Effort in an existing conversation now also changes its working rules. Before, Claude
   Code kept the rules the conversation had started with; only the thinking depth changed.
 ### Changed
+- **Stop** with messages queued now sends them next, like Claude Code.
 - Old conversations are folded away under **History**; only the ones in use have a row.
 - Backroom opens on the page of the project used last.
 - Standard and Thorough no longer stop before a push that your own global `CLAUDE.md` allows

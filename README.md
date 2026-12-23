@@ -50,9 +50,9 @@ Backroom reuses it instead of reinventing it.
   Settings → Providers (the toolbar slot is the terminal selector).
 - **FAQ** (⌘?) explains
   the Effort levels with the active provider's model names.
-- **Claude-style input:** Return sends (while a reply is running, it queues the message instead:
-  queued messages sit above the input and send one after another, with Resume / Clear after a
-  Stop or error), Shift+Return adds a line (Return while typing with an
+- **Claude-style input:** Return sends. While Claude works, the message is read after the current
+  step of the same turn; ⌘↩ or **Send now** does not wait. Commands such as `/compact` run at the
+  end of the turn. Shift+Return adds a line (Return while typing with an
   input method only confirms the text), `/` shows commands
   (skills, `/compact`, `/clear`…), Esc stops, ⌘N starts new work, ⇧⌘N a new session in General.
 - **Info panel** (right): folder, provider, model, DeepSeek balance, session tokens, cache hit,

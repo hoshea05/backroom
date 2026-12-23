@@ -18,6 +18,14 @@ struct InspectorView: View {
         let provider = store.activeProvider
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                let processes = session.processes
+                if !processes.isEmpty {
+                    // First, so it is in view whenever something runs.
+                    section("Running (\(processes.count))") {
+                        ForEach(processes) { ProcessRow(session: session, process: $0) }
+                    }
+                }
+
                 section("Environment") {
                     // Effort and Mode show in the toolbar and the input bar.
                     row("Folder", URL(fileURLWithPath: project.path).lastPathComponent)
@@ -96,38 +104,6 @@ struct InspectorView: View {
                     .help("After a turn, compact when the context is over this size. Auto weighs the cost of compacting against what it saves on later steps, kept between 250K and 400K.")
                 }
 
-                let processes = session.processes
-                if !processes.isEmpty {
-                    section("Processes") {
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            VStack(alignment: .leading, spacing: 6) {
-                                ForEach(processes) { p in
-                                    HStack(spacing: 6) {
-                                        ProgressView().controlSize(.mini)
-                                        Text(p.kind == .background ? "Background" : p.name)
-                                            .foregroundStyle(.secondary).lineLimit(1)
-                                        Text(p.summary).lineLimit(1).truncationMode(.middle)
-                                        Spacer(minLength: 4)
-                                        Text(Self.duration(max(0, context.date.timeIntervalSince(p.startedAt))))
-                                            .ui(12).foregroundStyle(.secondary).monospacedDigit()
-                                        Button { _ = session.stopProcess(p.id) } label: {
-                                            Image(systemName: "stop.fill").font(.system(size: 9, weight: .bold))
-                                                .frame(width: 20, height: 20)
-                                                .background(Circle().fill(.quaternary.opacity(0.5)))
-                                                .overlay(Circle().stroke(.quaternary))
-                                        }
-                                        .buttonStyle(.plain)
-                                        .help(p.kind == .background ? "Stop this background task"
-                                              : "Stop the running tool (stops this turn)")
-                                    }
-                                    .ui(13)
-                                    .help(processHelp(p))
-                                }
-                            }
-                        }
-                    }
-                }
-
                 if !session.outputs.isEmpty {
                     section("Outputs") {
                         let all = Array(session.outputs.reversed())
@@ -158,14 +134,6 @@ struct InspectorView: View {
         .background(theme.inspectorBG)
         .task(id: provider.id) { await refreshBalance() }
         .onChange(of: session.busy) { if !session.busy { Task { await refreshBalance() } } }
-    }
-
-    private func processHelp(_ p: RunningProcess) -> String {
-        if p.kind == .background {
-            return "Background command" + (p.summary.isEmpty ? "" : ": " + p.summary)
-                + (p.outputPath.isEmpty ? "" : "\nOutput: " + p.outputPath)
-        }
-        return p.name + (p.summary.isEmpty ? "" : ": " + p.summary)
     }
 
     private var cacheHit: String {
@@ -207,5 +175,105 @@ struct InspectorView: View {
     static func duration(_ s: Double) -> String {
         let m = Int(s) / 60, sec = Int(s) % 60
         return m > 0 ? "\(m)m \(sec)s" : "\(sec)s"
+    }
+}
+
+/// Something running now: what it is in full, what it is doing, and for how long. A click shows
+/// the command or request with its output or steps.
+private struct ProcessRow: View {
+    @EnvironmentObject var store: AppStore
+    @ObservedObject var session: ClaudeSession
+    let process: RunningProcess
+    @State private var open = false
+
+    private var agent: Bool { process.kind == .background && process.name != "Bash" }
+    private var kind: String { process.kind == .background && !agent ? "Background" : process.name }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 7) {
+            ProgressView().controlSize(.mini).padding(.top, 2)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(process.summary.isEmpty ? kind : process.summary)
+                    .ui(13).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(kind + " · " + InspectorView.duration(max(0, context.date.timeIntervalSince(process.startedAt)))
+                         + (process.steps.isEmpty ? "" : " · \(process.steps.count) step\(process.steps.count == 1 ? "" : "s")"))
+                        .ui(12).foregroundStyle(.secondary).monospacedDigit()
+                }
+                if !process.detail.isEmpty {
+                    Text(process.detail).ui(12).foregroundStyle(.secondary).lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 4)
+            Button { _ = session.stopProcess(process.id) } label: {
+                Image(systemName: "stop.fill").font(.system(size: 9, weight: .bold))
+                    .frame(width: 20, height: 20)
+                    .background(Circle().fill(.quaternary.opacity(0.5)))
+                    .overlay(Circle().stroke(.quaternary))
+            }
+            .buttonStyle(.plain)
+            .help(process.kind == .background ? "Stop it; the rest goes on" : "Stop the running tool (stops this turn)")
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { open = true }
+        .help("Click for details")
+        .popover(isPresented: $open, arrowEdge: .leading) { ProcessDetail(process: process, local: !store.isRemote) }
+    }
+}
+
+private struct ProcessDetail: View {
+    let process: RunningProcess
+    /// Its output file is on this Mac.
+    let local: Bool
+    @State private var output = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(process.summary.isEmpty ? process.name : process.summary).ui(14, .semibold)
+                .fixedSize(horizontal: false, vertical: true)
+            if !process.request.isEmpty { block(process.request, limit: 140) }
+            if !process.steps.isEmpty {
+                Text("Steps").ui(12, .medium).foregroundStyle(.secondary)
+                block(process.steps.joined(separator: "\n"), limit: 220)
+            }
+            if !output.isEmpty {
+                Text("Output").ui(12, .medium).foregroundStyle(.secondary)
+                block(output, limit: 260)
+            }
+        }
+        .padding(14)
+        .frame(width: 460, alignment: .leading)
+        .task {
+            // Agents write a transcript there, not text for people.
+            guard local, process.name == "Bash", !process.outputPath.isEmpty else { return }
+            while !Task.isCancelled {
+                let path = process.outputPath
+                let text = await Task.detached { Self.tail(path) }.value
+                if text != output { output = text }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+    }
+
+    private func block(_ text: String, limit: CGFloat) -> some View {
+        let t = Text(text).ui(12, mono: true).textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+        return ViewThatFits(in: .vertical) {
+            t
+            ScrollView { t }.defaultScrollAnchor(.bottom)
+        }
+        .frame(maxHeight: limit)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary.opacity(0.5)))
+    }
+
+    /// The end of a file that may be very large.
+    nonisolated private static func tail(_ path: String) -> String {
+        guard let h = FileHandle(forReadingAtPath: path) else { return "" }
+        defer { try? h.close() }
+        let size = (try? h.seekToEnd()) ?? 0
+        try? h.seek(toOffset: size > 8000 ? size - 8000 : 0)
+        return String(decoding: (try? h.readToEnd()) ?? Data(), as: UTF8.self)
     }
 }

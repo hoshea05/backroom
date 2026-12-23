@@ -6,9 +6,12 @@ enum ClaudeFlags {
     private static let lock = NSLock()
     private static var snapshot = false
     private static var agentsFlag = false
+    private static var replay = false
 
     static var promptSnapshot: Bool { lock.lock(); defer { lock.unlock() }; return snapshot }
     static var agents: Bool { lock.lock(); defer { lock.unlock() }; return agentsFlag }
+    /// Claude Code says when it has read a message, so one can be sent while it works.
+    static var replayMessages: Bool { lock.lock(); defer { lock.unlock() }; return replay }
 
     /// Reads `claude --help`. Blocks; call it off the main thread.
     static func probe(_ claude: String, path: String) {
@@ -25,6 +28,7 @@ enum ClaudeFlags {
         p.waitUntilExit()
         lock.lock()
         snapshot = text.contains("--system-prompt-snapshot")
+        replay = text.contains("--replay-user-messages")
         agentsFlag = text.contains("--agents ")
         lock.unlock()
     }

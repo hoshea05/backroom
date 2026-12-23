@@ -222,6 +222,11 @@ enum SessionIndex {
             guard let o = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
                   (o["isSidechain"] as? Bool) != true, (o["isMeta"] as? Bool) != true else { return nil }
             let t = o["type"] as? String
+            // A message Claude read in the middle of a turn is stored as an attachment.
+            if t == "attachment", let a = o["attachment"] as? [String: Any], a["type"] as? String == "queued_command",
+               a["commandMode"] as? String == "prompt", let prompt = a["prompt"] {
+                return ["type": "user", "message": ["role": "user", "content": prompt] as [String: Any]]
+            }
             return (t == "user" || t == "assistant") ? o : nil
         }
     }

@@ -520,7 +520,7 @@ final class AppStore: ObservableObject {
 
     /// Conversations change many times a second; the sidebar only hears about what it shows.
     private func noteActivity(_ s: ClaudeSession) {
-        let now = "\(s.pending.isEmpty)|\(s.isWorking)|\(s.activeRole ?? "")"
+        let now = "\(s.pending.isEmpty)|\(s.isThinking)|\(s.activeRole ?? "")"
         if lastActivity[ObjectIdentifier(s)] != now {
             lastActivity[ObjectIdentifier(s)] = now
             activity += 1

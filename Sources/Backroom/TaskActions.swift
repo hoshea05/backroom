@@ -111,7 +111,7 @@ extension AppStore {
 
     func taskState(_ t: WorkTask) -> TaskState {
         let s = liveTaskSession(t)
-        return TaskState.of(t, working: s?.isWorking ?? false, waiting: !(s?.pending.isEmpty ?? true))
+        return TaskState.of(t, working: s?.isThinking ?? false, waiting: !(s?.pending.isEmpty ?? true))
     }
 
     /// Conversations change many times a second; the sidebar only hears about a new state.

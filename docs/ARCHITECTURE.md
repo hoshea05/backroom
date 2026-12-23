@@ -73,6 +73,12 @@ Backroom.app (SwiftUI)
 - `SelfTest.swift`: headless pipeline check used during development
   (`BACKROOM_SELFTEST_DIR=<empty dir> .build/debug/Backroom`).
 
+Messages during a turn are written to stdin right away with a `uuid`; Claude Code echoes one
+(`isReplay`) when the model gets it, which moves it from the queue into the chat. **Send now** uses
+the control requests `background_tasks` (a command is running) or `interrupt`; taking a message back
+uses `cancel_async_message`. What runs comes from the `background_tasks_changed` and `task_*` system
+events, because sub-agents run in the background by default and their tool call returns at once.
+
 Changing Effort or provider restarts the process on the same session, so the next
 turn uses the new setting without losing the conversation.
 
