@@ -33,6 +33,7 @@ The Windows app now does what the Mac app does. The window was rebuilt for it.
 - The cost of a conversation was counted twice after it was resumed.
 - Messages that start with `<` were missing from reopened conversations.
 - When Claude Code was killed in the middle of a turn, nothing was said. Error texts with Chinese characters could get lost.
+- An error that Claude Code explains is shown with its reason instead of "Error: unknown".
 - Deleting or moving a conversation at work could bring it back or cut it off; a new one had two entries.
 - Blocked folders: a link to a folder was not recognised, and `/x/foo-2` counted as `/x/foo`.
 - Files that cannot be read (projects, providers, spend) are kept aside instead of being overwritten.

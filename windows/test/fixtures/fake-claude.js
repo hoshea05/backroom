@@ -197,6 +197,11 @@ function handleUser(content) {
     return;
   }
 
+  if (text.includes('ERROR_LIST')) {
+    out({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['settings not loaded'], modelUsage: {} });
+    return;
+  }
+
   if (text.includes('ERROR_RESULT')) {
     out({ type: 'result', subtype: 'success', is_error: true, result: 'boom happened', modelUsage: msgUsage() });
     return;
