@@ -7,40 +7,6 @@ never rewritten.
 ## [Unreleased]
 
 ## [0.5.0] - 2026-12-25
-A review of the whole app: bugs, speed and structure.
-### Removed
-- Remote access over Tailscale, and the terminal selector. It showed only plain chats, without tasks or the project
-  page, and opened a network port. Everything on this Mac stays as it was.
-### Faster
-- Sending a picture, long command outputs and reading the lists of conversations no longer hold up the window.
-- A conversation that rests for 20 minutes gives its Claude Code process (a few hundred megabytes) back. The next
-  message picks it up where it was.
-- A long pasted text is laid out only as far as it is shown.
-### Changed
-- Quitting while an agent works asks first.
-- The cost of titles and Auto's checks counts towards the daily pace of the balance.
-### Fixed
-- Messages: ones that start with `<` were missing from reopened conversations; Backroom's own waiting messages counted as
-  yours, so Claude worked on longer without you; Stop at rest marked the next turn as stopped.
-- When Claude Code was killed in the middle of a turn, nothing was said and the project's chat waited for ever. Error
-  texts with Chinese characters could get lost.
-- Tasks: more than eight in one answer were dropped without a word; one that waits for a task listed after it started
-  at once; a message to a task that had not started was refused; a role without a description made the whole setup unreadable;
-  a waiting task counted as "Setup failed" after a restart.
-- A task whose plan waits for you said "No files changed" and offered to close it, and one with parts to go offered
-  **Merge**. The card now says what it waits for. A turn that fails before it starts says why instead of "unknown".
-- **Stop** and quitting left a check or setup command running when it did not listen.
-- Lists: a new conversation had two entries; deleting or moving a conversation at work could bring it back or cut it off; an older look
-  through the Claude Code conversations could replace a newer one; a project could not be dragged to the last place.
-- **Delete** in the sidebar with the project's chat selected threw the whole chat away.
-- Blocked folders: a link to a folder, or its name in other capitals, was not recognised, and conversations
-  read before a folder was blocked stayed visible. `/x/foo-2` no longer counts as `/x/foo`.
-- Files that cannot be read (projects, providers, spend) are kept aside instead of being overwritten.
-- Pasting from Excel, Word or Numbers inserts the text, not a picture of it.
-- Turning **Needs an API key** off and on again finds the saved key.
-- An output of `.zprofile` no longer ends up in the PATH. The day in the spend log follows the time zone.
-
-## [0.4.1] - 2026-12-24
 ### Added
 - Every project has one **Chat** that hands out the work: say what you want, and it splits it into tasks, starts
   them, looks at each result and tells you. Tasks show as cards under the chat with **Merge** and **See changes**,
@@ -60,12 +26,12 @@ A review of the whole app: bugs, speed and structure.
   on GitHub in `docs/manual`.
 - Incognito sessions, only in General (**New Incognito Session**, or ⌥⌘N): the conversation is not saved and
   is gone when you end it or quit Backroom, and Claude's memory is neither read nor written. Files it changes
-  stay changed, and its cost counts towards the balance estimate. Not visible on other machines. Needs a
-  Claude Code with `--no-session-persistence`.
+  stay changed, and its cost counts towards the balance estimate. Needs a Claude Code
+  with `--no-session-persistence`.
 ### Changed
 - The sidebar shows the chat, the project page, and tasks as Needs you, Working and Next. Finished tasks and old
   conversations are folded at the end.
-- Effort, Stops, permissions, side chat, the other machines and the manual are in one **…** menu. The panel with the
+- Effort, Stops, permissions, side chat and the manual are in one **…** menu. The panel with the
   numbers is closed until you choose **Show Details** there.
 - **Effort** is now how deep the model thinks: **Auto** (default) rates each message and part, or pick Low, High or
   Max. It replaces Quick / Standard / Thorough; Thorough asked for "medium", which DeepSeek takes for "high" on every step.
@@ -73,6 +39,12 @@ A review of the whole app: bugs, speed and structure.
 - Replies look like Claude's: clearer headings, lists, tables and quotes, and code blocks as cards with their
   language, colours and a copy button (without a language, long lines wrap). A whole reply can be selected
   at once up to the next code block, and bold text next to Chinese punctuation is shown as bold.
+- Quitting while an agent works asks first.
+- The cost of titles and Auto's checks counts towards the daily pace of the balance.
+- Sending a picture, long command outputs and reading the lists of conversations no longer hold up the window.
+- A conversation that rests for 20 minutes gives its Claude Code process (a few hundred megabytes) back. The next
+  message picks it up where it was.
+- A long pasted text is laid out only as far as it is shown.
 ### Fixed
 - Long conversations scrolled slowly and the input did not answer. The chat now lays out
   the newest part and adds earlier messages when you stop scrolling near its top. Scrolling itself no
@@ -84,8 +56,29 @@ A review of the whole app: bugs, speed and structure.
 - Two spinners showed while Claude was thinking or running a step.
 - Continuing a conversation after Backroom was restarted charged all its earlier turns again, so the
   cost was too high and the balance seemed to last shorter. Days already recorded are not changed.
+- Messages: ones that start with `<` were missing from reopened conversations; Backroom's own waiting messages counted as
+  yours, so Claude worked on longer without you; Stop at rest marked the next turn as stopped.
+- When Claude Code was killed in the middle of a turn, nothing was said and the project's chat waited for ever. Error
+  texts with Chinese characters could get lost.
+- Tasks: more than eight in one answer were dropped without a word; one that waits for a task listed after it started
+  at once; a message to a task that had not started was refused; a role without a description made the whole setup unreadable;
+  a waiting task counted as "Setup failed" after a restart.
+- A task whose plan waits for you said "No files changed" and offered to close it, and one with parts to go offered
+  **Merge**. The card now says what it waits for. A turn that fails before it starts says why instead of "unknown".
+- **Stop** and quitting left a check or setup command running when it did not listen.
+- Lists: a new conversation had two entries; deleting or moving a conversation at work could bring it back or cut it off; an older look
+  through the Claude Code conversations could replace a newer one; a project could not be dragged to the last place.
+- **Delete** in the sidebar with the project's chat selected threw the whole chat away.
+- Blocked folders: a link to a folder, or its name in other capitals, was not recognised, and conversations
+  read before a folder was blocked stayed visible. `/x/foo-2` no longer counts as `/x/foo`.
+- Files that cannot be read (projects, providers, spend) are kept aside instead of being overwritten.
+- Pasting from Excel, Word or Numbers inserts the text, not a picture of it.
+- Turning **Needs an API key** off and on again finds the saved key.
+- An output of `.zprofile` no longer ends up in the PATH. The day in the spend log follows the time zone.
 ### Removed
 - The Team list, the page for new tasks, and Triage as a step of its own: the chat learns the project while it works.
+- Remote access over Tailscale, and the terminal selector. It showed only plain chats, without tasks or the project
+  page, and opened a network port. Everything on this Mac stays as it was.
 
 ## [0.4.0] - 2026-12-23
 ### Added
