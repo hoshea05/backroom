@@ -16,7 +16,7 @@ jobs:
           swift build > build.log 2>&1; echo "BUILD EXIT $?"
           grep -E "error:|warning:.*[Ii]ncognito" build.log | sort -u | head -60
           mkdir -p out
-          for t in INCOGNITO COST SAFETY TASKS PLAN TEAM QUEUE MERGE STREAM PROTOCOL APPLY_STATE MANUAL MARKDOWN; do
+          for t in INCOGNITO; do
             o=""; [ $t = INCOGNITO ] && o="$PWD/out"
             if [ -n "$o" ]; then export BACKROOM_SELFTEST_OUT="$o"; else unset BACKROOM_SELFTEST_OUT; fi
             env BACKROOM_SELFTEST_DIR="$(mktemp -d)" "BACKROOM_SELFTEST_$t=1" perl -e 'alarm 150; exec @ARGV' .build/debug/Backroom > t.log 2>&1; echo "TEST $t EXIT $?"

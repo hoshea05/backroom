@@ -394,7 +394,12 @@ enum SelfTest {
             check("two turns are charged", s.tokensIn == 2_000_000 && s.costCNY >= 0, "\(s.tokensIn)")
 
             if let out = ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_OUT"] {
-                let window = ContentView().environmentObject(store).ui(13).frame(width: 1100, height: 640)
+                // Side by side: a split view does not draw its sidebar off screen.
+                let window = HStack(spacing: 0) {
+                    SidebarView(alert: .constant(nil), renaming: .constant(nil), renameText: .constant("")).frame(width: 260)
+                    ChatView(session: s, project: AppStore.general)
+                }
+                .environmentObject(store).ui(13).frame(width: 1100, height: 640)
                 snapshot(window, out + "/light.png", dark: false)
                 snapshot(window, out + "/dark.png", dark: true)
             }
