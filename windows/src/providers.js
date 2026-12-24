@@ -5,9 +5,10 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { EDIT_TOOLS } = require('./models');
-const { readJson, writeJson } = require('./jsonfile');
+const { EDIT_TOOLS, pricingCost, pricingMultiplier } = require('./models');
+const { readSaved, readJson, writeJson } = require('./jsonfile');
 const sessions = require('./sessions');
+const { sharedRepoRisk } = require('./worktree');
 
 function newId() {
   return crypto.randomUUID().toUpperCase();
@@ -67,6 +68,15 @@ function needsKey(provider) {
   return !!(provider && provider.keychainService);
 }
 
+// What `usage` (tokens per model, as Claude Code reports them) costs right now. Also goes into the
+// log behind "how long the balance lasts", which is only about DeepSeek's.
+function charge(provider, usage, log) {
+  const rate = provider.offPeakHalfPrice ? pricingMultiplier() : 1;
+  const cost = Object.entries(usage).reduce((sum, [model, use]) => sum + pricingCost(priceFor(provider, model), use), 0) * rate;
+  if (log && String(provider.baseURL || '').includes('api.deepseek.com')) log.add(cost);
+  return cost;
+}
+
 // Passed to `claude --settings`; overrides ~/.claude-ds/settings.json for this run only.
 // (On Windows the API key is passed to the child process as ANTHROPIC_API_KEY instead of a
 // Keychain helper command, so no apiKeyHelper is written here.)
@@ -94,7 +104,7 @@ class ProviderStore {
   }
 
   load() {
-    const saved = readJson(this.file, []);
+    const saved = readSaved(this.file, []);
     const list = Array.isArray(saved) ? saved.filter((p) => p && typeof p === 'object') : [];
     if (!list.length) return [deepSeek(), ollama()];
     return list.map((p) => ({
@@ -240,6 +250,16 @@ async function providerCall(provider, keyStore, { system, user, maxTokens = 120,
     );
     if (!res || res.status !== 200) return null;
     const o = await res.json();
+    const u = o && o.usage;
+    if (u && typeof u === 'object') {
+      const count = (k) => Number(u[k]) || 0;
+      const use = {
+        inputTokens: count('input_tokens') + count('cache_creation_input_tokens'),
+        cacheReadInputTokens: count('cache_read_input_tokens'),
+        outputTokens: count('output_tokens'),
+      };
+      charge(provider, { [body.model]: use }, deps.usageLog);
+    }
     const content = Array.isArray(o && o.content) ? o.content : null;
     if (!content) return null;
     const text = content
@@ -322,19 +342,44 @@ function insideProject(file, project, home) {
   return f.startsWith(p + '/');
 }
 
-async function autoJudge({ tool, input, project, provider, home, keyStore }, deps = {}) {
+function samePath(a, b) {
+  const x = path.resolve(a);
+  const y = path.resolve(b);
+  return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y;
+}
+
+// `task`: the conversation works in a task's worktree (see taskstore.js).
+// `allowedFile`: the one file the project's chat may write; changes are for tasks.
+async function autoJudge({ tool, input, project, provider, home, keyStore, task = null, allowedFile = null }, deps = {}) {
   if (READ_ONLY_TOOLS.has(tool)) return { allow: true, reason: 'read-only' };
   if (EDIT_TOOLS.has(tool)) {
     const f = (input && (input.file_path || input.notebook_path)) || '';
+    if (allowedFile) {
+      return f && samePath(f, allowedFile)
+        ? { allow: true, reason: "the project's setup" }
+        : { allow: false, reason: 'changes to files belong in a task' };
+    }
     return insideProject(f, project, home)
       ? { allow: true, reason: 'edit inside the project' }
       : { allow: false, reason: 'edits a file outside the project' };
   }
   if (tool === 'ExitPlanMode') return { allow: false, reason: 'plan needs your approval' };
-  return askJudge({ tool, input, project, provider, keyStore }, deps);
+  const risk = task && input && typeof input.command === 'string' ? sharedRepoRisk(input.command) : null;
+  if (risk) return { allow: false, reason: risk };
+  return askJudge({ tool, input, project, provider, keyStore, task }, deps);
 }
 
-async function askJudge({ tool, input, project, provider, keyStore }, deps) {
+// How much thought a request needs. Costs a tiny call; without a clear answer it is "low".
+async function judgeDepth(text, provider, keyStore, deps = {}) {
+  if ([...text].length < 6 || text.startsWith('/')) return 'low';
+  const system = `You rate one message an owner sends to a coding agent. Reply with one word only.
+high = hard to get right: a bug with an unclear cause, a design with real trade-offs, concurrency, security, data
+migration, or a change across many files. low = everything else: questions, small or ordinary changes, running something.`;
+  const answer = await providerCall(provider, keyStore, { system, user: text.slice(0, 4000), maxTokens: 5, timeout: 8 }, deps);
+  return answer && answer.toLowerCase().startsWith('high') ? 'high' : 'low';
+}
+
+async function askJudge({ tool, input, project, provider, keyStore, task }, deps) {
   const fail = { allow: false, reason: 'safety check unavailable' };
   let action = '{}';
   try {
@@ -343,6 +388,15 @@ async function askJudge({ tool, input, project, provider, keyStore }, deps) {
     action = '{}';
   }
   const where = process.platform === 'win32' ? "owner's Windows PC" : "owner's Mac";
+  // A task's agent works beside the owner's checkout and other tasks, in one repository.
+  const taskRule = task
+    ? `
+
+The project folder is a git worktree for one task, on branch ${task.branch}. Also ASK for any command that
+writes to, deletes in, or runs git changes in the owner's checkout ${task.repo}, or that switches to,
+changes or merges into another branch. Reading there is allowed.
+`
+    : '';
   const system = `You are a strict safety gate for a coding agent on the ${where}. Project folder: ${project}
 ALLOW only clearly low-risk, reversible, local actions: reading or listing files; builds, tests,
 linters and formatters; git status/diff/log/add/commit/branch/checkout/stash; running the project's
@@ -351,7 +405,7 @@ ASK for anything else, including: git push or any remote change; network uploads
 (curl/wget POST, scp, rsync to remote); deleting or moving files outside the project or recursively
 with wildcards; sudo; installing global packages; touching keychains, ~/.ssh, credentials, tokens or
 .env files; App Store / TestFlight / release scripts; changing system settings; killing processes
-that are not the agent's own; anything you are unsure about.
+that are not the agent's own; anything you are unsure about.${taskRule}
 Reply with JSON only: {"decision":"allow"|"ask","reason":"<max 12 words>"}`;
   const text = await providerCall(
     provider,
@@ -379,6 +433,7 @@ module.exports = {
   needsKey,
   settingsJSON,
   priceFor,
+  charge,
   ProviderStore,
   KeyStore,
   fetchBalance,
@@ -386,5 +441,6 @@ module.exports = {
   makeHandOff,
   makeTitle,
   autoJudge,
+  judgeDepth,
   insideProject,
 };

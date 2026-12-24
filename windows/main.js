@@ -1,7 +1,7 @@
 'use strict';
 // Electron main process: window, menu, IPC and all app state.
 
-const { app, BrowserWindow, Menu, clipboard, Tray, dialog, ipcMain, shell, safeStorage, nativeTheme, screen } = require('electron');
+const { app, BrowserWindow, Menu, clipboard, Tray, dialog, ipcMain, shell, safeStorage, nativeImage, nativeTheme, screen } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -10,16 +10,14 @@ const { Prefs } = require('./src/prefs');
 const providers = require('./src/providers');
 const { AppStore, GENERAL_ID } = require('./src/store');
 const models = require('./src/models');
-const tailscale = require('./src/tailscale');
-const { createHost } = require('./src/host');
 const { SessionView } = require('./src/sessionview');
-const { TerminalManager, countRunning, REMOTE_ALLOWED, LOCAL_ONLY_ACTIONS } = require('./src/terminals');
+const { inspect } = require('./src/worktree');
+const { pictureFolder, removeAll } = require('./src/incognito');
+const { readManual } = require('./src/manual');
 
 let win = null;
 let store = null;
 let prefs = null;
-let managerRef = null;
-let hostServerRef = null;
 
 // Crash / diagnostics log: %APPDATA%\Backroom\backroom-main.log (kept under 512 KB).
 function crashLog(message) {
@@ -101,8 +99,8 @@ function attachmentFromPath(filePath) {
   return { name: name + (stat.isDirectory() ? '/' : ''), isImage: false, path: filePath };
 }
 
-// Opening these runs them (Windows runs even a .js file), so a click in Outputs or a request
-// from a controlling machine shows them in the folder instead.
+// Opening these runs them (Windows runs even a .js file), so a click in Outputs shows them in the
+// folder instead.
 const RUNNABLE = /\.(exe|com|scr|pif|bat|cmd|ps1|psm1|vbs|vbe|js|jse|mjs|cjs|wsf|wsh|hta|msi|msp|msc|cpl|reg|lnk|url|jar|py|pyw|sh|application|appref-ms|scf|inf|chm)[\s.]*$/i;
 
 function openPath(p) {
@@ -136,7 +134,9 @@ function buildHandlers() {
     },
     select: (sel) => store.select(sel),
     newTask: (projectId) => store.newTask(projectId),
-    toggleProject: (id) => store.toggleProject(id),
+    openProject: (id) => store.openProject(id),
+    startNew: (id) => store.startNew(id),
+    openChat: ({ projectId, message }) => store.openChat(projectId, message || null),
     addProjectPath: ({ path: dirPath }) => store.addProjectPath(dirPath),
     addProject: async () => {
       const r = await dialog.showOpenDialog(win, {
@@ -158,6 +158,35 @@ function buildHandlers() {
     continueClaude: ({ info, projectId }) => store.continueClaude(info, projectId),
     continueFresh: () => store.continueFreshActive(),
     send: ({ text, attachments }) => store.sendActive(text, attachments),
+    sendQueuedNow: () => store.withActive((c) => c.sendQueuedNow()),
+    clearConversation: () => store.clearActive(),
+    askSide: (text) => store.askSideActive(text),
+    cancelSide: () => store.withActive((c) => c.cancelSide()),
+    clearSide: () => store.withActive((c) => c.clearSide()),
+    setThinking: (raw) => store.setThinking(raw),
+    newIncognito: () => store.newIncognito(),
+    endIncognito: (token) => store.endIncognito(token),
+    startTask: (id) => store.startNow(id),
+    setUpTask: ({ id, skipCommand }) => store.setUpTask(id, { skipCommand }),
+    continueTask: (id) => store.continueTask(id),
+    renameTask: ({ id, title }) => store.renameTask(id, title),
+    discardTask: (id) => store.discardTask(id),
+    reopenTask: (id) => store.reopenTask(id),
+    forgetTask: (id) => store.forgetTask(id),
+    loadChanges: (id) => store.loadChanges(id),
+    setComments: ({ id, comments }) => store.setComments(id, comments),
+    sendComments: (id) => store.sendComments(id),
+    mergeTask: ({ id, message }) => store.mergeTask(id, message),
+    resolveConflicts: ({ id, files }) => store.resolveConflicts(id, files),
+    startPart: (id) => store.startPart(id),
+    resumePart: (id) => store.resumePart(id),
+    undoPart: (id) => store.undoPart(id),
+    editSetup: ({ projectId, change }) => store.editSetup(projectId, change),
+    acceptDraft: (projectId) => store.acceptDraft(projectId),
+    dropDraft: (projectId) => store.dropDraft(projectId),
+    removeRole: ({ projectId, name }) => store.removeRole(projectId, name),
+    inspectRepo: (projectId) => inspect(store.project(projectId).path).catch((err) => ({ error: err.message })),
+    manual: () => readManual(path.join(__dirname, 'manual')),
     removeQueued: ({ id }) => store.removeQueuedActive(id),
     resumeQueue: () => store.resumeQueueActive(),
     clearQueue: () => store.clearQueueActive(),
@@ -174,20 +203,6 @@ function buildHandlers() {
     setPref: ({ key, value }) => store.setPref(key, value),
     setDraft: ({ key, text }) => store.setDraft(key, text),
     refreshBalance: () => store.refreshBalance(),
-    // A controlling client sends its raw daily spend so this host's shared pace includes it.
-    shareUsage: (payload) => {
-      const id = payload && typeof payload.id === 'string' ? payload.id : '';
-      if (!id || !store.usageLog) return null;
-      if (!payload.days || typeof payload.days !== 'object' || Array.isArray(payload.days)) return null;
-      if (store.usageLog.mergePeer(id, payload.days)) store.emitState();
-      return null;
-    },
-    // A controlling client could not apply an incremental session patch: forget every
-    // client's baseline and push the current state and conversation in full.
-    resyncSession: () => {
-      if (hostServerRef) hostServerRef.resync();
-      return null;
-    },
     openPath,
     showInFolder: (p) => shell.showItemInFolder(String(p || '')),
     openExternal: (url) => {
@@ -196,7 +211,9 @@ function buildHandlers() {
     openTempImage: ({ data, mediaType }) => {
       try {
         const ext = mediaType === 'image/jpeg' ? '.jpg' : '.png';
-        const file = path.join(app.getPath('temp'), 'backroom-' + crypto.randomUUID() + ext);
+        // Pictures from an incognito session go with it.
+        const secret = store.selection && store.selection.kind === 'incognito';
+        const file = path.join(secret ? pictureFolder() : app.getPath('temp'), 'backroom-' + crypto.randomUUID() + ext);
         fs.writeFileSync(file, Buffer.from(String(data || ''), 'base64'));
         shell.openPath(file);
       } catch {}
@@ -280,6 +297,15 @@ function showWindow() {
   win.focus();
 }
 
+// Quietly marks the taskbar button while the window is in the background: "!" when Backroom
+// needs an answer, a tick when something is done.
+function showAttention(kind) {
+  if (!win || win.isDestroyed() || win.isFocused() || process.platform !== 'win32') return;
+  const ask = kind === 'ask';
+  const icon = nativeImage.createFromPath(path.join(__dirname, 'assets', ask ? 'badge-ask.png' : 'badge-done.png'));
+  win.setOverlayIcon(icon, ask ? 'Backroom needs you' : 'Done');
+}
+
 function createTray() {
   if (tray) return;
   try {
@@ -314,7 +340,7 @@ function createWindow() {
     minHeight: 580,
     center: true,
     title: 'Backroom',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0D1428' : '#FFFFFF',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -361,6 +387,7 @@ function createWindow() {
       win.hide();
     }
   });
+  win.on('focus', () => win.setOverlayIcon(null, ''));
   win.on('closed', () => {
     win = null;
   });
@@ -372,11 +399,13 @@ function buildMenu() {
     {
       label: 'File',
       submenu: [
-        {
-          label: 'New Session',
-          accelerator: 'CmdOrCtrl+N',
-          click: () => store.newTask(GENERAL_ID),
-        },
+        { label: 'New', accelerator: 'CmdOrCtrl+N', click: () => store.startNew(store.page) },
+        { label: 'New General Session', accelerator: 'CmdOrCtrl+Shift+N', click: () => store.newTask(GENERAL_ID) },
+        { label: 'New Incognito Session', accelerator: 'CmdOrCtrl+Alt+N', click: () => store.newIncognito() },
+        { type: 'separator' },
+        { label: 'Switch Project…', accelerator: 'CmdOrCtrl+Shift+P', click: () => sendCommand('switch-project') },
+        { label: 'Add Project…', click: () => sendCommand('add-project') },
+        { type: 'separator' },
         {
           label: 'Settings…',
           accelerator: 'CmdOrCtrl+,',
@@ -400,14 +429,17 @@ function buildMenu() {
         { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: () => setZoom('out') },
         { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: () => setZoom('reset') },
         { type: 'separator' },
-        { label: 'Toggle Info Panel', click: () => store.setPref('showInspector', !(prefs.get('showInspector') !== false)) },
+        { label: 'Side Chat', accelerator: 'CmdOrCtrl+;', click: () => sendCommand('side-chat') },
+        { label: 'Changes', accelerator: 'CmdOrCtrl+Shift+D', click: () => sendCommand('changes') },
+        { label: 'Details', click: () => store.setPref('showDetails', !prefs.get('showDetails')) },
         ...(process.env.BACKROOM_CAPTURE ? [{ role: 'toggleDevTools' }] : []),
       ],
     },
     {
       label: 'Help',
       submenu: [
-        { label: 'Backroom FAQ', accelerator: 'CmdOrCtrl+Shift+/', click: () => sendCommand('open-faq') },
+        { label: 'Backroom Manual', accelerator: 'F1', click: () => sendCommand('open-manual') },
+        { label: 'Backroom FAQ', click: () => sendCommand('open-faq') },
       ],
     },
   ];
@@ -443,8 +475,8 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     crashLog('start ' + require('./package.json').version + ' electron ' + process.versions.electron + ' pid ' + process.pid);
-    // The Windows app is light-only (Daylight Native): keep native menus and controls light too.
-    nativeTheme.themeSource = 'light';
+    // Light or dark follows Windows; tests can fix one.
+    if (process.env.BACKROOM_THEME) nativeTheme.themeSource = process.env.BACKROOM_THEME;
 
     const home = process.env.BACKROOM_HOME || require('os').homedir();
     const configDir = process.env.BACKROOM_CONFIG_DIR || undefined;
@@ -458,129 +490,24 @@ if (!gotLock) {
         await shell.trashItem(file);
       },
       claudePath: process.env.BACKROOM_CLAUDE_PATH || null,
+      locale: app.getLocale(),
     };
     store = new AppStore({ paths, prefs, keyStore, deps });
     const handlers = buildHandlers();
 
-    // Remote terminal hosting and switching (Tailscale).
-    const hostName = require('os').hostname();
-    let hostServer = null;
-    let hostStatus = { enabled: prefs.get('allowRemote') === true, running: false, address: '', port: tailscale.DEFAULT_PORT, error: '' };
-
-    let hostQueue = Promise.resolve();
-    function queueHost(fn) {
-      const run = hostQueue.then(fn, fn);
-      hostQueue = run.catch(() => {});
-      return run;
-    }
-
-    function startHost() {
-      return queueHost(doStartHost);
-    }
-
-    function stopHost() {
-      return queueHost(doStopHost);
-    }
-
-    async function doStartHost() {
-      if (hostServer) return hostStatus;
-      const status = { enabled: true, running: false, address: '', port: tailscale.DEFAULT_PORT, error: '' };
-      try {
-        const st = await tailscale.getStatus();
-        const ip = st && st.self ? st.self.ip : '';
-        if (!ip) throw new Error(st && st.error ? st.error : 'Tailscale is not connected');
-        const version = require('./package.json').version;
-        const dispatch = (name, payload) => {
-          if (!REMOTE_ALLOWED.has(name)) throw new Error('Action not allowed: ' + name);
-          if (name === 'setPref' && payload && payload.key === 'allowBypass') throw new Error('Action not allowed: ' + name);
-          const fn = handlers[name];
-          if (!fn) throw new Error('Unknown action: ' + name);
-          return fn(payload);
-        };
-        hostServer = createHost({
-          store,
-          dispatch,
-          bindAddress: ip,
-          port: tailscale.DEFAULT_PORT,
-          info: { name: hostName, os: process.platform, version, running: () => countRunning(store), usage: () => store.usageLog.days() },
-        });
-        const bound = await hostServer.start();
-        hostServerRef = hostServer;
-        status.running = true;
-        status.address = bound.address;
-        status.port = bound.port;
-      } catch (err) {
-        if (hostServer) {
-          try {
-            await hostServer.close();
-          } catch {}
-          hostServer = null;
-          hostServerRef = null;
-        }
-        status.error = err && err.message ? err.message : String(err);
-      }
-      hostStatus = status;
-      return hostStatus;
-    }
-
-    async function doStopHost() {
-      if (hostServer) {
-        try {
-          await hostServer.close();
-        } catch {}
-        hostServer = null;
-        hostServerRef = null;
-      }
-      hostStatus = { enabled: false, running: false, address: '', port: tailscale.DEFAULT_PORT, error: '' };
-      return hostStatus;
-    }
-
-    const manager = new TerminalManager({
-      store,
-      handlers,
-      info: { name: hostName, os: process.platform },
-      prefs,
-      port: tailscale.DEFAULT_PORT,
-    });
-    managerRef = manager;
-    manager.hostStatus = hostStatus;
-    manager.onSetHost = async (enabled) => {
-      const next = enabled ? await startHost() : await stopHost();
-      manager.hostStatus = { ...next };
-    };
-    manager.on('state', (s) => safeSend('state', s));
-    const view = new SessionView({ send: (s) => safeSend('session', s) });
-    manager.on('session', (s) => view.push(s));
+    const view = new SessionView({ send: (x) => safeSend('session', x) });
+    store.on('state', (x) => safeSend('state', x));
+    store.on('session', (x) => view.push(x));
+    store.on('notice', (text) => safeSend('command', { name: 'notice', text }));
+    store.on('attention', showAttention);
     ipcMain.on('session-resend', () => view.resend());
     ipcMain.on('renderer-error', (_e, msg) => crashLog('renderer-error: ' + String(msg || '')));
-    store.on('state', (s) => manager.onLocalState(s));
-    store.on('session', (s) => manager.onLocalSession(s));
-    manager.startPolling();
-    async function resumeHost() {
-      if (!prefs.get('allowRemote') || hostServer) return;
-      const before = JSON.stringify(manager.hostStatus);
-      const st = await startHost();
-      // Turned off while it was starting: the switch has already reported that.
-      if (!prefs.get('allowRemote')) return;
-      manager.hostStatus = { ...st };
-      if (JSON.stringify(st) !== before) manager.reemit();
-    }
-    resumeHost();
-    // Tailscale often connects after Backroom starts with Windows; keep trying until it is up.
-    setInterval(resumeHost, 30000).unref();
-
     ipcMain.handle('action', async (_e, name, payload) => {
-      if (LOCAL_ONLY_ACTIONS.has(name)) {
-        if (name === 'ready') {
-          view.resend();
-          return await manager.ready();
-        }
-        const fn = handlers[name];
-        if (!fn) throw new Error('Unknown action: ' + name);
-        return await fn(payload);
-      }
-      return await manager.action(name, payload);
+      if (!Object.hasOwn(handlers, name)) throw new Error('Unknown action: ' + name);
+      if (name === 'ready') view.resend();
+      return await handlers[name](payload);
     });
+    store.launch();
 
     buildMenu();
     createWindow();
@@ -614,12 +541,7 @@ if (!gotLock) {
       } catch {}
       tray = null;
     }
-    if (managerRef) managerRef.stop();
-    if (hostServerRef && hostServerRef.close) {
-      try {
-        hostServerRef.close();
-      } catch {}
-    }
     if (store) store.stopAll();
+    removeAll();
   });
 }

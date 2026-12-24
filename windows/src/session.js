@@ -7,16 +7,22 @@ const path = require('path');
 const crypto = require('crypto');
 const os = require('os');
 const { EventEmitter } = require('events');
-const { spawnSync } = require('child_process');
 const { StringDecoder } = require('string_decoder');
-const crossSpawnModule = require('cross-spawn');
-const crossSpawn = crossSpawnModule.spawn || crossSpawnModule;
 const models = require('./models');
 const providers = require('./providers');
 const tools = require('./tools');
-const { prefixChars } = require('./sessions');
+const blocks = require('./blocks');
+const { prefixChars, isInternal } = require('./sessions');
+const { UsageMeter, savedTotal } = require('./usagemeter');
+const { crossSpawn, findClaude, killTree, ClaudeFlags } = require('./proc');
+const { isWorktree } = require('./worktree');
+const { taskPrompt, roleLabel } = require('./taskstore');
 
+// A block with this start is for Claude only and never shown.
 const HINT_PREFIX = '<backroom-hint>';
+const hint = (text) => `${HINT_PREFIX}\n${text}\n</backroom-hint>`;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function uuid() {
   return crypto.randomUUID();
@@ -35,54 +41,24 @@ function sameProvider(a, b) {
   return canonical(a) === canonical(b);
 }
 
-function findClaude(paths) {
-  const home = paths.home;
-  const isWin = paths.isWin;
-  const candidates = [];
-  if (process.env.BACKROOM_CLAUDE_PATH) candidates.push(process.env.BACKROOM_CLAUDE_PATH);
-  if (isWin) {
-    candidates.push(path.join(home, '.local', 'bin', 'claude.exe'));
-    candidates.push(path.join(home, '.local', 'bin', 'claude.cmd'));
-    const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
-    candidates.push(path.join(appData, 'npm', 'claude.cmd'));
-    candidates.push(path.join(appData, 'npm', 'claude.exe'));
-    candidates.push(path.join(home, '.claude', 'local', 'claude.exe'));
-  } else {
-    candidates.push(path.join(home, '.local', 'bin', 'claude'));
-    candidates.push('/opt/homebrew/bin/claude');
-    candidates.push('/usr/local/bin/claude');
-  }
-  for (const c of candidates) {
-    try {
-      if (c && fs.existsSync(c)) return c;
-    } catch {}
-  }
-  if (isWin) {
-    try {
-      const r = spawnSync('where.exe', ['claude'], { encoding: 'utf8', windowsHide: true });
-      if (r && r.status === 0 && r.stdout) {
-        const line = r.stdout.split(/\r?\n/).map((x) => x.trim()).find(Boolean);
-        if (line && fs.existsSync(line)) return line;
-      }
-    } catch {}
-  }
-  return null;
+// The file an edit tool is about to change; null for other tools.
+function editedFile(tool, input) {
+  return (models.EDIT_TOOLS.has(tool) && input && (input.file_path || input.notebook_path)) || null;
 }
 
-function killChild(child) {
-  if (!child) return;
-  if (process.platform === 'win32' && child.pid) {
-    try {
-      const r = spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], {
-        windowsHide: true,
-        stdio: 'ignore',
-      });
-      if (r && r.status === 0) return;
-    } catch {}
+// A message the way Claude Code takes it: pictures inline, other files by path.
+function messageContent(text, attachments) {
+  const pics = attachments.filter((a) => a && (a.isImage || a.data));
+  const files = attachments.filter((a) => a && !a.isImage && a.path).map((a) => a.path);
+  let prompt = text;
+  if (files.length) {
+    prompt += (prompt ? '\n\n' : '') + 'Attached files (read them with the Read tool):\n' + files.map((f) => '- ' + f).join('\n');
   }
-  try {
-    child.kill();
-  } catch {}
+  const images = pics.map((p) => ({ mediaType: p.mediaType || 'image/png', data: p.data }));
+  if (!images.length) return { content: prompt, images, files };
+  const content = images.map((p) => ({ type: 'image', source: { type: 'base64', media_type: p.mediaType, data: p.data } }));
+  if (prompt) content.push({ type: 'text', text: prompt });
+  return { content, images, files };
 }
 
 class ClaudeSession extends EventEmitter {
@@ -95,6 +71,7 @@ class ClaudeSession extends EventEmitter {
     this.usageLog = usageLog;
     this.fetchImpl = deps.fetchImpl || globalThis.fetch;
     this.spawnImpl = deps.spawnImpl || crossSpawn;
+    this.flags = deps.flags || new ClaudeFlags();
     this.claudePathOverride = deps.claudePath || null;
     this.project = project;
 
@@ -119,7 +96,61 @@ class ClaudeSession extends EventEmitter {
     this.activeSeconds = 0;
     this.compacting = false;
     this.mode = 'backroom-auto';
-    this.effort = 'standard';
+    // When it hands back to the owner (saved per session; new sessions start from Settings).
+    this.effort = 'natural';
+    // Thinking depth right now, and the owner's choice for this conversation (null = automatic).
+    this.thinking = 'low';
+    this.fixedThinking = null;
+    this.startedThinking = null;
+    // Counts the owner's messages, so a late answer about an old one is ignored.
+    this.ownerTurn = 0;
+
+    // Who this conversation works as: 'coder', 'triage' (the project's chat) or a sub-agent.
+    this.role = 'coder';
+    // Set when it works on a task (see taskstore.js); `project.path` is then the task's worktree.
+    this.task = null;
+    // The one file the project's chat may write.
+    this.allowedFile = null;
+    // IncognitoFiles for a session that is not kept: Claude Code runs without saving it, so its
+    // process is all there is and cannot be replaced without losing what was said.
+    this.incognito = null;
+    this.toldProvider = false;
+
+    // Work since the owner last said something, and over all stretches since then.
+    this.stretchSeconds = 0;
+    this.stretchLines = 0;
+    this.stretchAgents = 0;
+    this.aloneSeconds = 0;
+    // Tool calls of sub-agents over the limit; they are stopped as soon as they have an id.
+    this.extraAgents = new Set();
+    // How often the limit is looked at, and how long Claude has to wrap up (tests use less).
+    this.limitTick = 5000;
+    this.limitGrace = 60000;
+    this.idleDelay = 2000;
+    this.limitTimer = null;
+    this.wrapUpAt = null;
+    this.wrapUpID = null; // the request to wrap up, until Claude Code has read it
+    this.limitReason = null;
+
+    // How the last turn ended: { kind: 'finished' | 'stopped' | 'failed' | 'limit' | 'wrappedUp', reason }.
+    this.turnOutcome = { kind: 'finished' };
+    // What Claude wrote in the current or last turn.
+    this.turnText = '';
+    // Files the owner allowed although `editGate` asked.
+    this.allowedEdits = new Set();
+
+    // Side chat: questions about this conversation that do not become part of it.
+    this.side = []; // { id, question, answer, error }
+
+    // Live tools: tool call -> { name, main, startedAt, agent, background }.
+    this.liveTools = new Map();
+    // Commands the turn waits for that Claude Code can move to the background.
+    this.movable = new Set();
+    this.moveWhenPossible = false;
+    // The turn was cut short to send a message, not to stop the work.
+    this.redirecting = false;
+    // Claude Code reports its background work itself (else it is read from tool results).
+    this.reportsTasks = false;
 
     this.turnStart = null;
     this.stepIDs = new Set();
@@ -135,8 +166,9 @@ class ClaudeSession extends EventEmitter {
     this.stdin = null;
     this.buffer = '';
     this.decoder = new StringDecoder('utf8');
-    this.promptFile = null;
-    this.lastUsage = {};
+    this.startedSetup = '';
+    this.tempFiles = [];
+    this.meter = new UsageMeter();
     this.streamMid = null;
     this.streamBlocks = new Map();
     this.draft = '';
@@ -144,9 +176,22 @@ class ClaudeSession extends EventEmitter {
     this.replaying = false;
     this.destroyed = false;
 
+    this.places = null; // while an old conversation is read: item -> position
+
+    // Set by the store.
     this.onSessionID = null;
+    this.onTurnStart = null; // a turn was handed to Claude Code; its end calls onTurnEnd
     this.onTurnEnd = null;
+    this.onIdle = null; // its last sub-agent ended while no turn was running
     this.onModeChange = null;
+    this.onEffortChange = null;
+    this.onThinkingChange = null;
+    this.onAttention = null; // 'ask' = needs an answer, 'done' = a turn has ended
+    this.judgeDepth = null; // async (text) => how hard a message of the owner is
+    this.workLimit = null; // () => WorkLimit; null = no limit
+    this.editGate = null; // (file) => why Auto has to ask before it is edited, or null
+    this.agentSetup = null; // () => { prompt, agents }: the project's briefing and sub-agents
+    this.context = null; // () => what Claude has to know with every message, e.g. the open tasks
 
     if (resume && resume.id) {
       this.sessionID = resume.id;
@@ -173,8 +218,30 @@ class ClaudeSession extends EventEmitter {
     if (!this.destroyed) this.emit('change');
   }
 
+  note(text) {
+    this.items.push({ type: 'note', id: uuid(), text });
+  }
+
+  attention(kind) {
+    if (this.onAttention && !this.replaying) this.onAttention(kind);
+  }
+
+  // An agent is at work. A server it left running in the background does not count.
+  get isThinking() {
+    return this.busy || this.bgTasks.some((t) => t.role);
+  }
+
+  // The sub-agent at work, if any.
+  get activeRole() {
+    const bg = this.bgTasks.filter((t) => t.role).pop();
+    if (bg) return bg.role;
+    const live = [...this.liveTools.values()].filter((t) => t.agent).pop();
+    return live ? live.agent : null;
+  }
+
   replay(events) {
     this.replaying = true;
+    this.places = { map: new Map(), upTo: 0 };
     try {
       for (const o of events) {
         if (o && o.type === 'user' && o.message && typeof o.message === 'object') {
@@ -195,11 +262,11 @@ class ClaudeSession extends EventEmitter {
           text = String(text || '').trim();
           if (text.startsWith('This session is being continued from a previous conversation')) {
             this.items.push({ type: 'note', id: uuid(), text: 'Conversation compacted (earlier part summarized)' });
-          } else if ((text && !text.startsWith('<')) || pics.length > 0) {
+          } else if ((text && !isInternal(text)) || pics.length > 0) {
             this.items.push({
               type: 'user',
               id: uuid(),
-              text: text.startsWith('<') ? '' : text,
+              text: isInternal(text) ? '' : text,
               images: pics,
               files: [],
             });
@@ -209,6 +276,7 @@ class ClaudeSession extends EventEmitter {
       }
     } finally {
       this.replaying = false;
+      this.places = null;
     }
   }
 
@@ -217,76 +285,109 @@ class ClaudeSession extends EventEmitter {
     return findClaude(this.paths);
   }
 
-  start(effortRaw, provider, resume) {
-    if (this.process) return;
-    if (this.paths.isBlocked(this.project.path)) {
-      this.appendNote('Blocked folder. Backroom will not run here.');
-      return;
+  // A text or JSON argument. Windows command lines cannot reliably carry a long or multi-line one
+  // (cmd shims), so there it goes through a small file.
+  tempFile(name, text) {
+    const file = path.join(os.tmpdir(), `backroom-${name}-${uuid()}.txt`);
+    fs.writeFileSync(file, text, { mode: 0o600 });
+    this.tempFiles.push(file);
+    return file;
+  }
+
+  // Why it cannot run here, or null.
+  refusal(claude) {
+    if (this.paths.isBlocked(this.project.path)) return 'Blocked folder. Backroom will not run here.';
+    // Without its worktree the agent would run in another folder, or not at all.
+    if (this.task && !isWorktree(this.task.worktree)) return `The task's worktree is missing: ${this.task.worktree}`;
+    if (!claude) return 'Claude Code (claude) not found. Install it first.';
+    if (this.incognito) {
+      this.flags.probeNow(claude);
+      // Never fall back to a session that is saved.
+      if (!this.flags.noPersistence) {
+        return 'Incognito needs a newer Claude Code. Update it with `claude update`, then restart Backroom.';
+      }
     }
-    const claude = this.resolveClaude();
-    if (!claude) {
-      this.appendNote('Claude Code (claude) not found. Install it first.');
-      return;
-    }
-    const effort = models.getEffort(effortRaw);
-    const mode = models.getPermissionMode(this.mode);
+    return null;
+  }
+
+  setup() {
+    return (this.agentSetup && this.agentSetup()) || { prompt: null, agents: null };
+  }
+
+  startArgs(effort, provider, resume, setup) {
     const args = [
       '-p', '--input-format', 'stream-json', '--output-format', 'stream-json',
       '--verbose', '--include-partial-messages', '--permission-prompt-tool', 'stdio',
-      '--permission-mode', mode.cliMode, '--allow-dangerously-skip-permissions',
+      '--permission-mode', models.getPermissionMode(this.mode).cliMode, '--allow-dangerously-skip-permissions',
       '--settings', providers.settingsJSON(provider),
     ];
-    const worker = provider.mainModel || '';
-    if (worker) args.push('--model', worker);
-    if (effort.protocolText) {
-      if (this.paths.isWin) {
-        // Windows command lines cannot reliably carry a multi-line argument (cmd shims);
-        // pass the same text through a small temp file instead.
-        try {
-          if (this.promptFile) {
-            try {
-              fs.unlinkSync(this.promptFile);
-            } catch {}
-            this.promptFile = null;
-          }
-          const file = path.join(os.tmpdir(), 'backroom-prompt-' + uuid() + '.txt');
-          fs.writeFileSync(file, effort.protocolText);
-          this.promptFile = file;
-          args.push('--append-system-prompt-file', file);
-        } catch {
-          args.push('--append-system-prompt', effort.protocolText);
-        }
-      } else {
-        args.push('--append-system-prompt', effort.protocolText);
-      }
+    // A resumed conversation keeps its old model name otherwise.
+    if (provider.mainModel) args.push('--model', provider.mainModel);
+    // The project's chat has rules of its own, not the ones for changing code.
+    const rules =
+      this.role === 'triage'
+        ? null
+        : models.protocolText(effort, { inTask: !!this.task, limit: this.workLimit ? this.workLimit() : undefined });
+    const extra = [rules, this.task && taskPrompt(this.task), setup.prompt].filter(Boolean).join('\n\n');
+    if (extra && this.paths.isWin) args.push('--append-system-prompt-file', this.tempFile('prompt', extra));
+    else if (extra) args.push('--append-system-prompt', extra);
+    // Claude Code otherwise keeps the prompt of the conversation's first message, so a changed
+    // Effort would only change the thinking depth and not the way of working.
+    if (this.flags.promptSnapshot) args.push('--system-prompt-snapshot', 'off');
+    if (this.flags.agents && setup.agents) {
+      args.push('--agents', this.paths.isWin && this.flags.agentsFile ? this.tempFile('agents', setup.agents) : setup.agents);
     }
-    if (resume) args.push('--resume', resume);
+    if (this.flags.replayMessages) args.push('--replay-user-messages');
+    if (this.flags.effort) args.push('--effort', this.thinking);
+    if (this.incognito) args.push('--no-session-persistence');
+    else if (resume) args.push('--resume', resume);
+    return args;
+  }
 
+  startEnv(provider) {
     const env = { ...process.env };
     for (const k of Object.keys(env)) {
-      const lk = k.toLowerCase();
-      if (lk === 'anthropic_api_key' || lk === 'anthropic_auth_token') delete env[k];
+      if (['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_EFFORT_LEVEL'].includes(k.toUpperCase())) delete env[k];
     }
     env.CLAUDE_CONFIG_DIR = this.paths.configDir;
-    env.CLAUDE_CODE_EFFORT_LEVEL = effort.thinking;
-    if (providers.needsKey(provider)) {
-      if (this.keyStore) {
-        const key = this.keyStore.readKey(provider.keychainService);
-        if (key) env.ANTHROPIC_API_KEY = key;
-      }
-    } else {
+    // The variable would also overrule the effort of every sub-agent.
+    if (!this.flags.effort) env.CLAUDE_CODE_EFFORT_LEVEL = this.thinking;
+    if (this.incognito) {
+      this.incognito.create();
+      env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1';
+      env.CLAUDE_CODE_TMPDIR = this.incognito.folder;
+    }
+    if (!providers.needsKey(provider)) {
       // Keyless endpoints (Ollama, local custom servers) still need some credential value.
       env.ANTHROPIC_API_KEY = 'local';
+    } else {
+      const key = this.keyStore && this.keyStore.readKey(provider.keychainService);
+      if (key) env.ANTHROPIC_API_KEY = key;
     }
     const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path') || (this.paths.isWin ? 'Path' : 'PATH');
-    const currentPath = env[pathKey] || '';
-    if (this.paths.isWin) {
-      const extra = path.join(this.paths.home, '.local', 'bin');
-      env[pathKey] = currentPath + path.delimiter + extra;
-    } else {
-      const fallback = `${this.paths.home}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`;
-      env[pathKey] = (currentPath ? currentPath + ':' : '') + fallback;
+    const extra = this.paths.isWin
+      ? [path.join(this.paths.home, '.local', 'bin')]
+      : [`${this.paths.home}/.local/bin`, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'];
+    env[pathKey] = [env[pathKey], ...extra].filter(Boolean).join(path.delimiter);
+    return env;
+  }
+
+  start(effort, provider, resume) {
+    if (this.process) return;
+    const claude = this.resolveClaude();
+    const why = this.refusal(claude);
+    if (why) {
+      this.appendNote(why);
+      return;
     }
+    if (this.incognito && this.sessionID) {
+      this.sessionID = null;
+      this.contextUsed = 0;
+      this.note('Claude Code had stopped. Incognito is not saved, so Claude does not know what was said above.');
+    }
+    const setup = this.setup();
+    const args = this.startArgs(effort, provider, resume, setup);
+    const env = this.startEnv(provider);
 
     let child;
     try {
@@ -303,7 +404,12 @@ class ClaudeSession extends EventEmitter {
     this.process = child;
     this.stdin = child.stdin;
     this.running = true;
-    this.startedEffort = effortRaw;
+    this.meter.processStarted();
+    this.reportsTasks = false;
+    this.toldProvider = false;
+    this.startedEffort = effort;
+    this.startedThinking = this.thinking;
+    this.startedSetup = JSON.stringify(setup);
     this.startedProvider = { ...provider };
     this.provider = { ...provider };
     this.buffer = '';
@@ -315,12 +421,16 @@ class ClaudeSession extends EventEmitter {
         this.consume(chunk);
       });
     }
+    // Whole lines only: a piece can end in the middle of a character.
+    let errorText = '';
+    const errorDecoder = new StringDecoder('utf8');
     if (child.stderr) {
       child.stderr.on('data', (chunk) => {
         if (this.process !== child) return;
-        const line = String(chunk).trim();
-        if (!line || line.includes('unrecognized_model')) return;
-        this.appendNote(line);
+        errorText += errorDecoder.write(chunk);
+        const lines = errorText.split('\n');
+        errorText = lines.pop();
+        this.errorLines(lines);
       });
     }
     if (child.stdin) {
@@ -333,34 +443,101 @@ class ClaudeSession extends EventEmitter {
     });
     child.on('exit', (code, signal) => {
       if (this.process !== child) return;
-      this.endRun();
-      if (code !== 0 && code !== null && !signal) {
-        this.appendNote(`Session ended (exit ${code}).`);
-      } else {
-        this.emitChange();
-      }
+      // Its last words can still be on their way. A command it left in the background can hold
+      // the output open for good, so this does not wait long.
+      let done = false;
+      const ended = () => {
+        if (done || this.process !== child) return;
+        done = true;
+        this.errorLines([errorText]);
+        this.ended(code, signal);
+      };
+      child.once('close', ended);
+      setTimeout(ended, 1000);
     });
   }
 
-  appendNote(text) {
-    this.items.push({ type: 'note', id: uuid(), text });
+  errorLines(lines) {
+    // Known harmless warning for non-Claude model names.
+    const text = lines.map((l) => l.trim()).filter((l) => l && !l.includes('unrecognized_model')).join('\n');
+    if (text) this.appendNote(text);
+  }
+
+  // Claude Code ended by itself: it crashed, was killed, or refused to start.
+  ended(code, signal) {
+    const working = this.busy;
+    this.endRun();
+    if (working) {
+      this.note(`Claude Code stopped in the middle of its work (${signal ? 'signal ' + signal : 'exit ' + code}). Send a message to go on.`);
+      if (this.onBroken) this.onBroken();
+    } else if (code && !signal) this.note(`Session ended (exit ${code}).`);
     this.emitChange();
   }
 
-  cleanupPromptFile() {
-    if (!this.promptFile) return;
-    try {
-      fs.unlinkSync(this.promptFile);
-    } catch {}
-    this.promptFile = null;
+  // Nothing would be lost if its process ended now.
+  get isResting() {
+    return (
+      this.running &&
+      !this.isThinking &&
+      !this.bgTasks.length &&
+      !this.loading &&
+      !this.incognito &&
+      !this.pending.length &&
+      !this.queue.length &&
+      !this.judging.size &&
+      !this.side.some((q) => !q.answer && !q.error)
+    );
+  }
+
+  appendNote(text) {
+    this.note(text);
+    this.emitChange();
   }
 
   stop() {
     const child = this.process;
     if (!child) return;
     this.process = null; // its exit event is expected; don't report it
-    killChild(child);
+    killTree(child);
     this.endRun();
+  }
+
+  // Stops and waits until Claude Code is really gone, so nothing writes to its folder any more.
+  // It is asked to end by itself first (Windows has no softer way than ending the process by
+  // force), so that it can save what the conversation has cost.
+  async stopAndWait(ms = 1500) {
+    const child = this.process;
+    if (!child) return;
+    const gone = child.exitCode !== null || child.signalCode ? Promise.resolve() : new Promise((r) => child.once('exit', r));
+    if (this.busy) this.control({ subtype: 'interrupt' });
+    this.process = null; // its exit event is expected; don't report it
+    this.endRun();
+    try {
+      child.stdin.end();
+    } catch {}
+    if (await Promise.race([gone.then(() => true), sleep(ms)])) return;
+    killTree(child);
+    if (await Promise.race([gone.then(() => true), sleep(2000)])) return;
+    try {
+      child.kill('SIGKILL');
+    } catch {}
+    await Promise.race([gone, sleep(2000)]);
+  }
+
+  // Ends an incognito session and removes its files. A running turn is stopped first, so that
+  // Claude Code still says what it cost.
+  async endIncognito() {
+    this.onTurnEnd = null;
+    this.onIdle = null;
+    this.clearQueue();
+    if (this.busy) {
+      this.interrupt();
+      for (let i = 0; i < 50 && this.busy; i++) await sleep(100);
+    }
+    await this.stopAndWait();
+    this.items = [];
+    this.side = [];
+    if (this.incognito) this.incognito.remove();
   }
 
   // The process is gone: nothing it was doing can still be running, waiting for an answer
@@ -373,6 +550,7 @@ class ClaudeSession extends EventEmitter {
     this.interrupted = false;
     this.compacting = false;
     this.compactTurn = false;
+    this.redirecting = false;
     this.turnStart = null;
     this.streamMid = null;
     this.streamBlocks.clear();
@@ -380,11 +558,26 @@ class ClaudeSession extends EventEmitter {
     this.judging.clear();
     this.finishRunningTools();
     this.bgTasks = [];
-    this.cleanupPromptFile();
+    this.wrapUpID = null;
+    // Messages it had not read yet wait here again.
+    this.queue = this.queue.map((q) => (q.handedOver ? { ...q, handedOver: false } : q));
+    for (const q of this.side) if (!q.answer && !q.error) this.answerSide(q.id, null, 'Claude Code stopped before it answered.');
+    for (const f of this.tempFiles) fs.rm(f, { force: true }, () => {});
+    this.tempFiles = [];
   }
 
   // Position of an item; the one being updated is nearly always near the end.
   itemIndex(id, type) {
+    // An old conversation asks this for every tool result, so its rows are looked up in a table.
+    if (this.places) {
+      const { map } = this.places;
+      for (; this.places.upTo < this.items.length; this.places.upTo++) {
+        const it = this.items[this.places.upTo];
+        map.set(it.type + it.id, this.places.upTo);
+      }
+      const at = map.get(type + id);
+      return at === undefined ? -1 : at;
+    }
     for (let i = this.items.length - 1; i >= 0; i--) {
       const it = this.items[i];
       if (it && it.id === id && it.type === type) return i;
@@ -392,7 +585,7 @@ class ClaudeSession extends EventEmitter {
     return -1;
   }
 
-  // Items are always replaced, never edited in place: the window and the remote host compare
+  // Items are always replaced, never edited in place: the window compares
   // references to find what changed.
   upsertItem(item) {
     const i = this.itemIndex(item.id, item.type);
@@ -403,82 +596,331 @@ class ClaudeSession extends EventEmitter {
   // Tools that were still running when a turn ended are no longer active; don't let them
   // linger in the Processes list (the chat keeps its own running state from `result`).
   finishRunningTools() {
-    for (let i = 0; i < this.items.length; i++) {
-      const it = this.items[i];
-      if (it && it.type === 'tool' && it.result == null && it.startedAt) {
-        this.items[i] = { ...it, result: '' };
-      }
+    if (this.liveTools.size) {
+      this.items = this.items.map((it) => (it.type === 'tool' && it.result == null && this.liveTools.has(it.id) ? { ...it, result: '' } : it));
     }
+    this.liveTools.clear();
+    this.movable.clear();
   }
 
-  ensure(effortRaw, provider) {
-    if (this.running && effortRaw === this.startedEffort && sameProvider(provider, this.startedProvider)) return;
-    if (this.running) this.stop();
-    this.start(effortRaw, provider, this.sessionID);
-  }
-
-  send(text, images = [], effortRaw, provider) {
-    if (this.busy) {
-      this.enqueue(text, images);
+  // Settings changed: restart on the same session so the next turn uses them.
+  ensure(effort, provider) {
+    const same = sameProvider(provider, this.startedProvider);
+    if (this.running && this.incognito) {
+      this.applyThinking();
+      if (!same && !this.toldProvider) {
+        this.toldProvider = true;
+        this.note(
+          `This incognito session stays on ${this.provider.name}, with the settings it started with. Start a new one to use the changed provider.`
+        );
+      }
       return;
     }
+    if (
+      this.running &&
+      same &&
+      effort === this.startedEffort &&
+      JSON.stringify(this.setup()) === this.startedSetup &&
+      this.applyThinking()
+    ) {
+      return;
+    }
+    // A new start would end the sub-agents that are at work.
+    if (this.running && same && this.isThinking && this.applyThinking()) return;
+    this.stop();
+    this.start(effort, provider, this.sessionID);
+  }
+
+  control(request) {
+    return this.write({ type: 'control_request', request_id: uuid(), request });
+  }
+
+  // Changes the thinking depth without a restart, which would end background commands.
+  applyThinking() {
+    if (this.thinking === this.startedThinking) return true;
+    if (!this.flags.effort) return false;
+    if (!this.control({ subtype: 'apply_flag_settings', settings: { effortLevel: this.thinking } })) return false;
+    this.startedThinking = this.thinking;
+    return true;
+  }
+
+  // The owner picks the thinking depth, or leaves it to Backroom (null).
+  fixThinking(value) {
+    if (value === this.fixedThinking) return;
+    this.fixedThinking = value;
+    if (this.onThinkingChange) this.onThinkingChange(value);
+    this.useDepth(value || 'low');
+    this.emitChange();
+  }
+
+  // For a conversation that is opened again.
+  restoreThinking(value) {
+    this.fixedThinking = value;
+    this.thinking = value || this.thinking;
+  }
+
+  // Also while Claude works: it counts from the next step on.
+  useDepth(value) {
+    this.thinking = this.fixedThinking || value;
+    if (this.running) this.applyThinking();
+  }
+
+  // MARK: Send
+
+  // `stretch`: who the message comes from, for the limits. 'owner', or Backroom itself, which goes
+  // on with the 'same' stretch of work or starts the 'next' one.
+  // `depth`: how hard the work is, when that is known already.
+  // Returns false when the message was not sent, so the caller can keep the text.
+  send(text, attachments = [], effort, provider, { stretch = 'owner', depth = null } = {}) {
+    // The old messages would land behind the new one.
+    if (this.loading) return false;
+    if (this.busy) {
+      this.enqueue(text, attachments, { stretch, depth });
+      return true;
+    }
+    this.interrupted = false;
     const trimmed = String(text || '').trim();
-    const pics = images.filter((a) => a && (a.isImage || a.data));
-    if (!trimmed && pics.length === 0) return;
-    this.ensure(effortRaw, provider);
-    if (!this.running) return;
-    const files = images.filter((a) => a && !a.isImage && a.path).map((a) => a.path);
-    this.items.push({
-      type: 'user',
-      id: uuid(),
-      text: trimmed,
-      images: pics.map((p) => ({ mediaType: p.mediaType || 'image/png', data: p.data })),
-      files,
-    });
-    let prompt = trimmed;
-    if (files.length) {
-      prompt +=
-        (prompt ? '\n\n' : '') +
-        'Attached files (read them with the Read tool):\n' +
-        files.map((f) => '- ' + f).join('\n');
-    }
-    if (pics.length === 0) {
-      this.write({ type: 'user', message: { role: 'user', content: prompt } });
-    } else {
-      const blocks = pics.map((p) => ({
-        type: 'image',
-        source: { type: 'base64', media_type: p.mediaType || 'image/png', data: p.data },
-      }));
-      if (prompt) blocks.push({ type: 'text', text: prompt });
-      this.write({ type: 'user', message: { role: 'user', content: blocks } });
-    }
+    const { content, images, files } = messageContent(trimmed, attachments);
+    if (!trimmed && !images.length && !files.length) return false;
+    if (stretch === 'owner' || depth) this.thinking = this.fixedThinking || depth || 'low';
+    this.ensure(effort, provider);
+    if (!this.running) return false;
+    const context = !trimmed.startsWith('/') && this.context ? this.context() : null;
+    const blocksOf = (c) => (Array.isArray(c) ? c : [{ type: 'text', text: c }]);
+    const full = context ? [{ type: 'text', text: hint(context) }, ...blocksOf(content)] : content;
+    if (!this.write({ type: 'user', message: { role: 'user', content: full } })) return false;
+    if (!isInternal(trimmed)) this.items.push({ type: 'user', id: uuid(), text: trimmed, images, files });
     if (trimmed === '/compact') {
       this.compacting = true;
       this.compactTurn = true;
+    } else {
+      if (stretch !== 'same') this.resetStretch();
+      if (stretch === 'owner') this.aloneSeconds = 0;
+      this.ownerTurn += 1;
+      if (stretch === 'owner' && !depth && !this.fixedThinking && this.judgeDepth) this.judge(trimmed, this.ownerTurn);
     }
-    this.busy = true;
-    this.turnStart = Date.now();
-    this.stepIDs = new Set();
+    this.beginTurn();
+    this.emitChange();
+    return true;
+  }
+
+  // Asked while Claude already works on the message.
+  async judge(text, turn) {
+    const depth = await this.judgeDepth(text).catch(() => 'low');
+    if (this.ownerTurn !== turn || !this.busy || depth === 'low') return;
+    this.useDepth(depth);
     this.emitChange();
   }
 
-  enqueue(text, attachments = []) {
+  // For Backroom's own messages: an old conversation is read from disk first.
+  async sendWhenLoaded(text, provider, stretch = 'owner') {
+    while (this.loading && !this.destroyed) await sleep(100);
+    if (!this.destroyed) this.send(text, [], this.effort, provider, { stretch });
+  }
+
+  beginTurn() {
+    this.busy = true;
+    this.lastUsed = Date.now();
+    this.turnStart = Date.now();
+    this.stepIDs = new Set();
+    this.turnText = '';
+    if (this.onTurnStart) this.onTurnStart();
+    this.watchLimit();
+  }
+
+  // The plan in the last turn's text, handed out once.
+  takePlan() {
+    const parts = blocks.parsePlan(this.turnText);
+    if (parts) this.turnText = '';
+    return parts;
+  }
+
+  // The work handed out in the last turn, once.
+  takeWork() {
+    const work = blocks.parseWork(this.turnText);
+    if (work) this.turnText = '';
+    return work;
+  }
+
+  // The last turn had to stop because it got long. True once, so nobody answers it twice.
+  takeLimit() {
+    if (!['limit', 'wrappedUp'].includes(this.turnOutcome.kind)) return false;
+    this.turnOutcome = { kind: 'finished' };
+    return true;
+  }
+
+  // MARK: Limit
+
+  resetStretch() {
+    this.stretchSeconds = 0;
+    this.stretchLines = 0;
+    this.stretchAgents = 0;
+    this.wrapUpAt = null;
+    this.limitReason = null;
+  }
+
+  // Counts while an agent works. Time in which it waits for the owner does not count.
+  watchLimit() {
+    if (this.limitTimer || !this.workLimit) return;
+    let last = Date.now();
+    const tick = this.limitTick;
+    this.limitTimer = setInterval(() => {
+      if (!this.isThinking || this.destroyed) {
+        clearInterval(this.limitTimer);
+        this.limitTimer = null;
+        return;
+      }
+      const now = Date.now();
+      // A PC that was asleep did not work.
+      if (!this.pending.length && !this.compactTurn) {
+        const worked = Math.min(now - last, tick * 2) / 1000;
+        this.stretchSeconds += worked;
+        this.aloneSeconds += worked;
+      }
+      last = now;
+      this.checkLimit(now);
+    }, tick);
+    if (this.limitTimer.unref) this.limitTimer.unref();
+  }
+
+  // Close to the limit Claude is asked to wrap up; if it is still at work past the limit, it is stopped.
+  checkLimit(now) {
+    if (!this.workLimit || this.compactTurn || this.pending.length) return;
+    const limit = this.workLimit();
+    const used = limit.used(this.stretchSeconds, this.stretchLines);
+    if (this.wrapUpAt === null) {
+      if (used < 0.8) return;
+      this.wrapUpAt = now;
+      if (!this.busy || !this.flags.replayMessages) return;
+      const id = uuid();
+      if (this.write({ type: 'user', uuid: id, message: { role: 'user', content: hint(limit.wrapUp) } })) {
+        this.wrapUpID = id;
+        this.appendNote('Time for a check: Claude was asked to finish its step');
+      }
+      return;
+    }
+    if (used < 1 || now - this.wrapUpAt < this.limitGrace) return;
+    this.wrapUpAt = now;
+    const reason = limit.reason(this.stretchSeconds);
+    if (!this.limitReason) this.note('Stopped by Backroom: ' + reason);
+    this.limitReason = reason;
+    for (const t of this.bgTasks) if (t.role) this.stopProcess('bg-' + t.id);
+    if (this.busy) this.interrupt();
+    this.emitChange();
+  }
+
+  // MARK: Side chat
+
+  // Asks about the conversation without adding to it, also while Claude works. The answer comes
+  // from what is already in the conversation; it uses no tools.
+  askSide(text, provider) {
+    const question = String(text || '').trim();
+    if (!question || !this.sessionID) return;
+    const history = this.side.filter((q) => q.answer).map((q) => ({ question: q.question, response: q.answer })).slice(-20);
+    const id = uuid();
+    this.side = [...this.side, { id, question, answer: null, error: null }];
+    // A new process would know nothing of an incognito session.
+    if (!this.running && !this.incognito) this.start(this.effort, provider, this.sessionID);
+    const sent =
+      this.running && this.write({ type: 'control_request', request_id: id, request: { subtype: 'side_question', question, history } });
+    if (!sent) this.answerSide(id, null, 'Claude Code could not be started.');
+    this.emitChange();
+  }
+
+  cancelSide(id) {
+    this.write({ type: 'control_cancel_request', request_id: id });
+    this.side = this.side.filter((q) => q.id !== id);
+    this.emitChange();
+  }
+
+  clearSide() {
+    this.side = this.side.filter((q) => !q.answer && !q.error);
+    this.emitChange();
+  }
+
+  answerSide(id, answer, error) {
+    this.side = this.side.map((q) => (q.id === id ? { ...q, answer: answer || null, error: answer ? null : error || 'No answer.' } : q));
+  }
+
+  // MARK: Queue
+
+  enqueue(text, attachments = [], { stretch = 'owner', depth = null } = {}) {
     const trimmed = String(text || '').trim();
     const atts = (attachments || []).filter((a) => a && (a.isImage || a.data || a.path));
     if (!trimmed && atts.length === 0) return;
-    this.queue.push({ id: uuid(), text: trimmed, attachments: atts, queuedAt: Date.now() });
+    // handedOver: Claude Code has it and reads it after its current step. Otherwise it waits here
+    // for the end of the turn.
+    const q = { id: uuid(), text: trimmed, attachments: atts, queuedAt: Date.now(), handedOver: false, stretch, depth };
+    // Claude Code reads a message between two steps of the same turn. Commands such as /compact
+    // need a turn of their own, and what is behind one keeps its place.
+    if (
+      this.busy &&
+      this.running &&
+      this.flags.replayMessages &&
+      !this.compacting &&
+      !this.compactTurn &&
+      !trimmed.startsWith('/') &&
+      this.queue.every((x) => x.handedOver)
+    ) {
+      const { content } = messageContent(trimmed, atts);
+      q.handedOver = this.write({ type: 'user', uuid: q.id, message: { role: 'user', content } });
+    }
+    this.queue.push(q);
     this.emitChange();
   }
 
+  // Do not wait for the current step: a running command or sub-agent goes on in the background and
+  // Claude reads the messages in the same turn; a reply being written is cut short.
+  sendQueuedNow() {
+    if (!this.busy || !this.queue.some((q) => q.handedOver)) {
+      this.resumeQueue();
+      return;
+    }
+    if (this.movable.size) this.moveToBackground();
+    // It can be moved a few seconds after it started; a short one ends by itself.
+    else if (!this.pending.length && [...this.liveTools.values()].some((t) => t.main && t.name === 'Bash')) this.moveWhenPossible = true;
+    else {
+      this.redirecting = true;
+      this.control({ subtype: 'interrupt' });
+    }
+  }
+
+  moveToBackground() {
+    this.moveWhenPossible = false;
+    this.control({ subtype: 'background_tasks' });
+  }
+
+  // Claude Code has read a message that was sent while it worked: it is part of the chat now.
+  delivered(id) {
+    if (id === this.wrapUpID) {
+      this.wrapUpID = null;
+      return;
+    }
+    const q = this.queue.find((x) => x.id === id);
+    if (!q) return;
+    this.queue = this.queue.filter((x) => x !== q);
+    if (q.stretch !== 'same') this.resetStretch();
+    if (q.stretch === 'owner') this.aloneSeconds = 0;
+    if (q.depth) this.useDepth(q.depth);
+    if (isInternal(q.text)) return;
+    const { images, files } = messageContent(q.text, q.attachments);
+    this.items.push({ type: 'user', id: uuid(), text: q.text, images, files });
+  }
+
+  takeBack(id) {
+    this.control({ subtype: 'cancel_async_message', message_uuid: id });
+  }
+
   removeQueued(id) {
-    const before = this.queue.length;
-    this.queue = this.queue.filter((q) => q.id !== id);
-    if (this.queue.length !== before) this.emitChange();
+    // Claude Code may be reading it right now; its answer ("cancelled") removes the row.
+    if (this.queue.some((q) => q.id === id && q.handedOver)) this.takeBack(id);
+    else this.queue = this.queue.filter((q) => q.id !== id);
+    this.emitChange();
   }
 
   clearQueue() {
-    if (!this.queue.length) return;
-    this.queue = [];
+    for (const q of this.queue) if (q.handedOver) this.takeBack(q.id);
+    this.queue = this.queue.filter((q) => q.handedOver);
     this.emitChange();
   }
 
@@ -489,14 +931,13 @@ class ClaudeSession extends EventEmitter {
   }
 
   drainQueue() {
-    if (this.destroyed || this.busy) return false;
-    if (!this.queue.length || this.pending.length) return false;
-    const cfg = this.sendConfig
-      ? this.sendConfig()
-      : { effort: this.startedEffort, provider: this.startedProvider };
+    if (this.destroyed || this.busy || !this.queue.length || this.pending.length) return false;
+    // What Claude Code already has goes first, and it starts that turn itself.
+    if (this.queue.some((q) => q.handedOver)) return false;
+    const cfg = this.sendConfig ? this.sendConfig() : { effort: this.startedEffort, provider: this.startedProvider };
     if (!cfg || !cfg.provider || !cfg.effort) return false;
     const next = this.queue.shift();
-    this.send(next.text, next.attachments || [], cfg.effort, cfg.provider);
+    this.send(next.text, next.attachments || [], cfg.effort, cfg.provider, { stretch: next.stretch, depth: next.depth });
     if (!this.busy) {
       // The process could not be started; keep the message queued.
       this.queue.unshift(next);
@@ -506,15 +947,17 @@ class ClaudeSession extends EventEmitter {
     return true;
   }
 
-  // Change this conversation's Effort level (saved per session; the store sets the default
-  // for new conversations).
+  // Changing when it stops needs a new process, which an incognito session cannot have.
+  get stopsFixed() {
+    return !!this.incognito && this.running;
+  }
+
+  // When this conversation hands back to the owner (the store saves it and sets the default for
+  // new conversations).
   setEffort(raw) {
-    if (!models.EFFORT_ORDER.includes(raw)) return;
-    if (this.effort === raw) return;
+    if (!models.EFFORT_ORDER.includes(raw) || this.effort === raw || this.stopsFixed) return;
     this.effort = raw;
-    if (this.sessionID && this.sessionIndex && typeof this.sessionIndex.setEffort === 'function') {
-      this.sessionIndex.setEffort(this.sessionID, raw);
-    }
+    if (this.onEffortChange) this.onEffortChange(raw);
     this.emitChange();
   }
 
@@ -522,11 +965,7 @@ class ClaudeSession extends EventEmitter {
     this.mode = models.getPermissionMode(rawMode).raw;
     if (this.running) {
       const m = models.getPermissionMode(this.mode);
-      this.write({
-        type: 'control_request',
-        request_id: uuid(),
-        request: { subtype: 'set_permission_mode', mode: m.cliMode },
-      });
+      this.control({ subtype: 'set_permission_mode', mode: m.cliMode });
     }
   }
 
@@ -543,12 +982,9 @@ class ClaudeSession extends EventEmitter {
   }
 
   interrupt() {
-    this.interrupted = this.busy;
-    this.write({
-      type: 'control_request',
-      request_id: uuid(),
-      request: { subtype: 'interrupt' },
-    });
+    if (!this.busy) return;
+    this.interrupted = true;
+    this.control({ subtype: 'interrupt' });
   }
 
   // Stop one entry from the Processes panel: a background shell through the CLI's
@@ -558,12 +994,7 @@ class ClaudeSession extends EventEmitter {
     const key = String(procId || '');
     if (!key) return false;
     if (key.startsWith('bg-')) {
-      const taskId = key.slice(3);
-      return this.write({
-        type: 'control_request',
-        request_id: uuid(),
-        request: { subtype: 'stop_task', task_id: taskId },
-      });
+      return this.control({ subtype: 'stop_task', task_id: key.slice(3) });
     }
     this.interrupt();
     return true;
@@ -576,6 +1007,8 @@ class ClaudeSession extends EventEmitter {
       if (always && req.suggestions && req.suggestions.length) {
         inner.updatedPermissions = req.suggestions;
       }
+      const file = editedFile(req.toolName, req.input);
+      if (file) this.allowedEdits.add(file);
     } else {
       inner = { behavior: 'deny', message: 'The owner denied this action in Backroom.' };
     }
@@ -588,6 +1021,7 @@ class ClaudeSession extends EventEmitter {
       if (this.onModeChange) this.onModeChange(models.PERMISSION_MODES.auto.raw);
     }
     this.pending = this.pending.filter((p) => p.id !== req.id);
+    this.aloneSeconds = 0;
     this.items.push({
       type: 'note',
       id: uuid(),
@@ -607,6 +1041,7 @@ class ClaudeSession extends EventEmitter {
       },
     });
     this.pending = this.pending.filter((p) => p.id !== req.id);
+    this.aloneSeconds = 0;
     const summary = Object.keys(answers || {})
       .map((k) => `${k} → ${answers[k]}`)
       .join('; ');
@@ -624,6 +1059,7 @@ class ClaudeSession extends EventEmitter {
       },
     });
     this.pending = this.pending.filter((p) => p.id !== req.id);
+    this.aloneSeconds = 0;
     this.items.push({ type: 'note', id: uuid(), text: 'Skipped: AskUserQuestion' });
     this.emitChange();
   }
@@ -767,7 +1203,19 @@ class ClaudeSession extends EventEmitter {
         return;
       }
       switch (o.type) {
+        case 'control_response': {
+          const r = o.response;
+          if (r && r.request_id) this.answerSide(r.request_id, r.response && r.response.response, r.error);
+          break;
+        }
+        case 'command_lifecycle': {
+          if (o.state === 'cancelled') this.queue = this.queue.filter((q) => q.id !== o.command_uuid);
+          break;
+        }
         case 'system': {
+          // A turn Claude Code starts itself: a message it still had, or background work that ended.
+          if (o.subtype === 'init' && !this.busy && !this.replaying) this.beginTurn();
+          this.taskEvent(o.subtype, o);
           if (o.subtype === 'init' && typeof o.session_id === 'string') {
             this.sessionID = o.session_id;
             if (this.onSessionID) this.onSessionID(o.session_id);
@@ -816,6 +1264,7 @@ class ClaudeSession extends EventEmitter {
             } else if (block.type === 'text') {
               const t = String(block.text || '');
               if (!t || isSub) continue;
+              if (!this.replaying) this.turnText += t + '\n';
               const sb = this.takeStreamBlock(mid, 'text');
               const old = this.items[this.itemIndex(mid, 'assistant')];
               const base = sb ? sb.base : old ? old.text : '';
@@ -841,9 +1290,9 @@ class ClaudeSession extends EventEmitter {
                 result: null,
                 isError: false,
                 meta,
-                bgRequested: raw === 'Bash' && input.run_in_background === true,
                 startedAt: this.replaying ? null : now,
               });
+              if (!this.replaying) this.toolStarted(tid, raw, input, meta, isSub, now);
             }
           }
           break;
@@ -851,6 +1300,10 @@ class ClaudeSession extends EventEmitter {
         case 'user': {
           const msg = o.message;
           if (!msg || typeof msg !== 'object') return;
+          if (o.isReplay === true) {
+            this.delivered(o.uuid);
+            return;
+          }
           if (typeof msg.content === 'string') {
             if (msg.content.includes('<task-notification>')) this.handleTaskNotification(msg.content);
             return;
@@ -866,10 +1319,14 @@ class ClaudeSession extends EventEmitter {
             const tid = typeof block.tool_use_id === 'string' ? block.tool_use_id : '';
             const isErr = !!block.is_error;
             const text = ClaudeSession.textOf(block.content);
+            if (this.incognito) this.incognito.noteOutput(text);
             const idx = this.itemIndex(tid, 'tool');
             if (idx >= 0) {
               this.items[idx] = { ...this.items[idx], result: prefixChars(text, 4000), isError: isErr };
-              if (!this.replaying) this.trackBackgroundResult(this.items[idx], text, now);
+              if (!this.replaying) {
+                this.trackBackgroundResult(this.items[idx], text, now);
+                this.liveTools.delete(tid);
+              }
             }
           }
           break;
@@ -877,7 +1334,7 @@ class ClaudeSession extends EventEmitter {
         case 'control_request': {
           const rid = o.request_id;
           const req = o.request;
-          if (typeof rid !== 'string' || !req || req.subtype !== 'can_use_tool') return;
+          if (!this.running || typeof rid !== 'string' || !req || req.subtype !== 'can_use_tool') return;
           const name = typeof req.tool_name === 'string' ? req.tool_name : 'tool';
           const input = req.input !== undefined && req.input !== null ? req.input : {};
           const detail = ClaudeSession.detail(name, input && typeof input === 'object' ? input : {}, this.paths.home);
@@ -889,11 +1346,24 @@ class ClaudeSession extends EventEmitter {
             suggestions: Array.isArray(req.permission_suggestions) ? req.permission_suggestions : [],
             reason: '',
           };
-          if (name === 'AskUserQuestion') {
+          const ask = () => {
             this.pending.push(request);
+            this.attention('ask');
+          };
+          // Not a permission check: the owner must pick an answer, in every mode.
+          if (name === 'AskUserQuestion') {
+            ask();
             return;
           }
-          if (this.mode === models.PERMISSION_MODES.auto.raw) {
+          const auto = this.mode === models.PERMISSION_MODES.auto.raw;
+          const file = editedFile(name, input);
+          const why = auto && file && !this.allowedEdits.has(file) && this.editGate ? this.editGate(file) : null;
+          if (why) {
+            request.reason = why;
+            ask();
+            return;
+          }
+          if (auto) {
             const dict = input && typeof input === 'object' ? input : {};
             const projPath = this.project.path;
             const prov = this.provider || this.startedProvider || providers.deepSeek();
@@ -907,8 +1377,10 @@ class ClaudeSession extends EventEmitter {
                   provider: prov,
                   home: this.paths.home,
                   keyStore: this.keyStore,
+                  task: this.task,
+                  allowedFile: this.allowedFile,
                 },
-                { fetchImpl: this.fetchImpl }
+                { fetchImpl: this.fetchImpl, usageLog: this.usageLog }
               )
               .catch(() => ({ allow: false, reason: 'safety check unavailable' }))
               .then((v) => {
@@ -930,13 +1402,13 @@ class ClaudeSession extends EventEmitter {
                   });
                 } else {
                   request.reason = v.reason;
-                  this.pending.push(request);
+                  ask();
                 }
                 this.emitChange();
               });
             return;
           }
-          this.pending.push(request);
+          ask();
           break;
         }
         case 'control_cancel_request': {
@@ -947,10 +1419,14 @@ class ClaudeSession extends EventEmitter {
         }
         case 'result': {
           this.busy = false;
+          this.lastUsed = Date.now();
           this.streamMid = null;
           this.streamBlocks.clear();
           const wasInterrupted = this.interrupted;
           this.interrupted = false;
+          const redirected = this.redirecting;
+          this.redirecting = false;
+          this.moveWhenPossible = false;
           const wasCompacting = this.compacting || this.compactTurn;
           this.compacting = false;
           this.compactTurn = false;
@@ -962,9 +1438,22 @@ class ClaudeSession extends EventEmitter {
             this.activeSeconds += (now - this.turnStart) / 1000;
             this.turnStart = null;
           }
+          // Not read before the turn ended: it would start a turn of its own.
+          if (this.wrapUpID) {
+            this.takeBack(this.wrapUpID);
+            this.wrapUpID = null;
+          }
+          if (!wasCompacting) {
+            if (this.limitReason) this.turnOutcome = { kind: 'limit', reason: this.limitReason };
+            else if (wasInterrupted) this.turnOutcome = { kind: 'stopped' };
+            else if (o.is_error === true && !redirected) this.turnOutcome = { kind: 'failed' };
+            // Asked to wrap up: it ended by itself, but only because of that.
+            else this.turnOutcome = { kind: this.wrapUpAt === null ? 'finished' : 'wrappedUp' };
+          }
           if (this.onTurnEnd) this.onTurnEnd();
+          this.attention('done');
           if (o.modelUsage && typeof o.modelUsage === 'object') {
-            this.addCost(o.modelUsage);
+            this.addCost(o);
             let w = 0;
             for (const u of Object.values(o.modelUsage)) {
               const cw = Number(u && u.contextWindow) || 0;
@@ -980,6 +1469,8 @@ class ClaudeSession extends EventEmitter {
             this.pending = [];
             this.judging.clear();
             paused = true;
+          } else if (redirected) {
+            // Cut short for a message, which starts the next turn.
           } else if (o.is_error === true) {
             const r = o.result;
             this.items.push({
@@ -999,16 +1490,14 @@ class ClaudeSession extends EventEmitter {
               this.startedEffort &&
               this.startedProvider
             ) {
-              this.items.push({
-                type: 'note',
-                id: uuid(),
-                text: `Auto-compacting: ${Math.floor(this.contextUsed / 1000)}K over the ${Math.floor(limit / 1000)}K limit`,
-              });
               const effort = this.startedEffort;
               const prov = this.startedProvider;
               compactScheduled = true;
               setTimeout(() => {
-                if (!this.destroyed) this.compact(effort, prov);
+                // The next part, or a message, may have started in the meantime.
+                if (this.destroyed || this.busy) return;
+                this.note(`Auto-compacting: ${Math.floor(this.contextUsed / 1000)}K over the ${Math.floor(limit / 1000)}K limit`);
+                this.compact(effort, prov);
               }, 0);
             }
           }
@@ -1023,71 +1512,138 @@ class ClaudeSession extends EventEmitter {
     }
   }
 
-  addCost(mu) {
-    const provider = this.provider || this.startedProvider;
+  // Charges what is new in a `result` (see usagemeter.js).
+  addCost(result) {
+    const provider = this.provider;
     if (!provider) return;
-    const mult = provider.offPeakHalfPrice ? models.pricingMultiplier() : 1.0;
-    let added = 0;
-    for (const model of Object.keys(mu)) {
-      const u = mu[model] || {};
-      const delta = {};
-      for (const key of ['inputTokens', 'cacheReadInputTokens', 'outputTokens']) {
-        const now = Number(u[key]) || 0;
-        const before = Number(this.lastUsage[model] && this.lastUsage[model][key]) || 0;
-        delta[key] = now >= before ? now - before : now;
-      }
-      const cost = models.pricingCost(providers.priceFor(provider, model), delta) * mult;
-      this.costCNY += cost;
-      added += cost;
-      this.tokensIn += delta.inputTokens || 0;
-      this.tokensCached += delta.cacheReadInputTokens || 0;
-      this.tokensOut += delta.outputTokens || 0;
+    const fresh = this.meter.charge(result, () =>
+      savedTotal(this.sessionID && this.sessionIndex.transcript(this.sessionID, this.project.path))
+    );
+    for (const use of Object.values(fresh)) {
+      this.tokensIn += Number(use.inputTokens) || 0;
+      this.tokensCached += Number(use.cacheReadInputTokens) || 0;
+      this.tokensOut += Number(use.outputTokens) || 0;
     }
-    this.lastUsage = mu;
-    if (String(provider.baseURL || '').includes('api.deepseek.com') && this.usageLog) {
-      this.usageLog.add(added);
+    this.costCNY += providers.charge(provider, fresh, this.usageLog);
+  }
+
+  // MARK: Processes
+
+  toolStarted(id, name, input, meta, isSub, now) {
+    this.stretchLines += meta.added + meta.removed;
+    const isAgent = !isSub && (name === 'Agent' || name === 'Task');
+    this.liveTools.set(id, {
+      name,
+      main: !isSub,
+      startedAt: now,
+      agent: isAgent ? input.subagent_type || 'general-purpose' : null,
+      background: name === 'Bash' && input.run_in_background === true,
+    });
+    if (!isAgent) return;
+    this.stretchAgents += 1;
+    const limit = this.workLimit ? this.workLimit() : null;
+    if (limit && this.stretchAgents > limit.agents) {
+      this.extraAgents.add(id);
+      this.note(`Stopped a sub-agent: at most ${limit.agents} per part`);
     }
   }
 
   trackBackgroundResult(item, text, now) {
-    if (!item || !text) return;
-    const idm = text.match(/(?:Command running in background with ID:|moved to the background \(ID:)\s*([A-Za-z0-9_-]+)/);
-    if (!idm) {
-      // A background shell whose start text uses wording we don't know yet: keep tracking it
-      // under the tool call id so it still shows in Processes and can be stopped.
-      if (item.bgRequested && !item.isError) {
-        const label = (item.meta && item.meta.label) || item.summary || 'Bash';
-        if (!this.bgTasks.some((t) => t.id === item.id)) {
-          this.bgTasks.push({
-            id: item.id,
-            summary: label,
-            command: item.summary || '',
-            outputPath: '',
-            startedAt: item.startedAt || now,
-            status: 'running',
-          });
-        }
-      }
+    const live = this.liveTools.get(item.id) || {};
+    const task = (id, outputPath) => ({
+      id,
+      summary: (item.meta && item.meta.label) || item.summary || item.name,
+      outputPath,
+      startedAt: live.startedAt || now,
+      status: 'running',
+      role: null, // name of the sub-agent; null = a command
+      toolID: item.id,
+      detail: '',
+      request: (item.meta && item.meta.detail) || '',
+      steps: [],
+    });
+    const m = text.match(
+      /(?:Command running in background with ID:|moved to the background \(ID:|manually backgrounded by user with ID:)\s*([A-Za-z0-9_-]+)/
+    );
+    if (m) {
+      const out =
+        text.match(/Output is (?:being )?written to:\s*([^\n]+?)(?:\.\s*(?:You will be notified|$))/) ||
+        text.match(/Output is (?:being )?written to:\s*([^\n]+?)\.?(?:\n|$)/);
+      const outputPath = out ? out[1].trim() : '';
+      if (this.bgTasks.some((t) => t.id === m[1])) this.updateBackground(m[1], { outputPath });
+      // Without a row although Claude Code reports them itself: it has ended already.
+      else if (!this.reportsTasks) this.bgTasks.push(task(m[1], outputPath));
       return;
     }
-    const id = idm[1];
-    if (this.bgTasks.some((t) => t.id === id)) return;
-    let outputPath = '';
-    const pm = text.match(/Output is (?:being )?written to:\s*([^\n]+?)(?:\.\s*(?:You will be notified|$))/);
-    if (pm) outputPath = pm[1].trim();
-    if (!outputPath) {
-      const pm2 = text.match(/Output is (?:being )?written to:\s*([^\n]+)/);
-      if (pm2) outputPath = pm2[1].trim().replace(/\.$/, '');
+    // A background shell whose start text uses other wording: keep tracking it under the tool call
+    // id so it still shows in Running and can be stopped.
+    if (!this.reportsTasks && live.background && !item.isError && !this.bgTasks.some((t) => t.id === item.id)) {
+      this.bgTasks.push(task(item.id, ''));
     }
-    const label = (item.meta && item.meta.label) || item.summary || 'Bash';
-    this.bgTasks.push({
-      id,
-      summary: label,
-      command: item.summary || '',
-      outputPath,
-      startedAt: item.startedAt || now,
-      status: 'running',
-    });
+  }
+
+  updateBackground(id, change) {
+    this.bgTasks = this.bgTasks.map((t) => (t.id === id ? { ...t, ...change } : t));
+  }
+
+  // Claude Code's own reports about sub-agents and commands. Sub-agents run in the background by
+  // default: their tool call returns at once, long before the work is done.
+  taskEvent(kind, o) {
+    if (this.replaying) return;
+    const id = String(o.task_id || '');
+    const wasThinking = this.isThinking;
+    const known = this.bgTasks.find((t) => t.id === id);
+    if (kind === 'background_tasks_changed') {
+      this.reportsTasks = true;
+      this.bgTasks = (Array.isArray(o.tasks) ? o.tasks : [])
+        .filter((t) => t && t.task_id)
+        .map((t) => {
+          const type = String(t.task_type || '');
+          const role = t.subagent_type || (type !== 'local_bash' && type.includes('agent') ? 'general-purpose' : null);
+          return (
+            this.bgTasks.find((x) => x.id === t.task_id) || {
+              id: t.task_id,
+              summary: t.description || '',
+              outputPath: '',
+              startedAt: Number(t.start_time) || Date.now(),
+              status: 'running',
+              role,
+              toolID: '',
+              detail: '',
+              request: '',
+              steps: [],
+            }
+          );
+        });
+    } else if (kind === 'task_started') {
+      // A sub-agent's own commands belong to its row.
+      if (o.owned_by_subagent === true) return;
+      const tool = String(o.tool_use_id || '');
+      if (this.extraAgents.delete(tool)) this.stopProcess('bg-' + id);
+      if (o.is_backgrounded === false) {
+        this.movable.add(id);
+        if (this.moveWhenPossible) this.moveToBackground();
+      }
+      if (known) {
+        const item = this.items[this.itemIndex(tool, 'tool')];
+        this.updateBackground(id, { toolID: tool, request: o.prompt || (item && item.meta && item.meta.detail) || '' });
+      }
+    } else if (kind === 'task_progress') {
+      if (!known || typeof o.description !== 'string') return;
+      const steps = known.steps[known.steps.length - 1] === o.description ? known.steps : [...known.steps, o.description].slice(-50);
+      this.updateBackground(id, { detail: o.description, steps });
+    } else if (kind === 'task_updated') {
+      if (o.patch && o.patch.is_backgrounded === true) this.movable.delete(id);
+    } else if (kind === 'task_notification') {
+      this.movable.delete(id);
+      this.bgTasks = this.bgTasks.filter((t) => t.id !== id);
+    } else return;
+    // Claude Code usually answers with a turn of its own; without one nobody else would notice.
+    if (wasThinking && !this.isThinking) {
+      setTimeout(() => {
+        if (!this.destroyed && !this.isThinking && this.onIdle) this.onIdle();
+      }, this.idleDelay);
+    }
   }
 
   handleTaskNotification(text) {
@@ -1101,37 +1657,25 @@ class ClaudeSession extends EventEmitter {
       const status = stm ? stm[1].trim() : 'completed';
       const i = this.bgTasks.findIndex((t) => t.id === id);
       if (i < 0) continue;
-      if (status === 'running') this.bgTasks[i].status = 'running';
-      else this.bgTasks.splice(i, 1);
+      if (status !== 'running') this.bgTasks.splice(i, 1);
     }
   }
 
-  // What is running right now in this conversation: live tools/subagents and background shells.
+  // What is running right now in this conversation: live tools, sub-agents and background shells.
   processes() {
     const out = [];
-    for (const it of this.items) {
-      if (it && it.type === 'tool' && it.result == null && it.startedAt && !String(it.name || '').startsWith('↳ ')) {
-        const m = it.meta || {};
-        out.push({
-          id: it.id,
-          kind: 'tool',
-          name: String(it.name || 'tool'),
-          summary: m.label || it.summary || '',
-          startedAt: it.startedAt,
-        });
-      }
+    const shown = new Set(this.bgTasks.map((t) => t.toolID));
+    for (const [id, live] of this.liveTools) {
+      const it = live.main && !shown.has(id) ? this.items[this.itemIndex(id, 'tool')] : null;
+      if (!it || it.result != null) continue;
+      const m = it.meta || {};
+      const summary = m.label || it.summary || '';
+      out.push({ id, kind: 'tool', name: it.name, summary, startedAt: live.startedAt, outputPath: '', detail: '', request: m.detail || '', steps: [] });
     }
     for (const t of this.bgTasks) {
-      if (!t || t.status !== 'running') continue;
-      out.push({
-        id: 'bg-' + t.id,
-        kind: 'background',
-        name: 'Bash',
-        summary: t.summary || '',
-        startedAt: t.startedAt,
-        outputPath: t.outputPath || '',
-        taskId: t.id,
-      });
+      const { summary, startedAt, outputPath, detail, request, steps } = t;
+      const name = t.role ? roleLabel(t.role) : 'Bash';
+      out.push({ id: 'bg-' + t.id, kind: 'background', name, summary, startedAt, outputPath, taskId: t.id, detail, request, steps });
     }
     return out;
   }
@@ -1155,6 +1699,13 @@ class ClaudeSession extends EventEmitter {
       compacting: this.compacting,
       mode: this.mode,
       effort: this.effort,
+      stopsFixed: this.stopsFixed,
+      thinking: this.thinking,
+      fixedThinking: this.fixedThinking,
+      isThinking: this.isThinking,
+      incognito: !!this.incognito,
+      side: this.side,
+      autoCompactLimit: this.autoCompactLimit(),
       stepsPerTurn: this.stepsPerTurn,
       draft: this.draft,
       queue: this.queue.map((q) => ({
@@ -1162,6 +1713,7 @@ class ClaudeSession extends EventEmitter {
         text: q.text,
         attachments: (q.attachments || []).map((a) => ({ name: a.name || '', isImage: !!a.isImage })),
         queuedAt: q.queuedAt,
+        handedOver: q.handedOver,
       })),
       processes: this.processes(),
     };
@@ -1212,4 +1764,4 @@ class ClaudeSession extends EventEmitter {
   }
 }
 
-module.exports = { ClaudeSession, findClaude, sameProvider };
+module.exports = { ClaudeSession, sameProvider };

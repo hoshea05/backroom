@@ -3,6 +3,12 @@
 // Fake `claude` for headless tests: speaks the stream-json protocol on stdin/stdout.
 
 const fs = require('fs');
+const path = require('path');
+
+if (process.argv.includes('--help')) {
+  process.stdout.write('--agents <json-or-file> --effort <level> --replay-user-messages --no-session-persistence --system-prompt-snapshot\n');
+  process.exit(0);
+}
 
 function out(obj) {
   process.stdout.write(JSON.stringify(obj) + '\n');
@@ -10,7 +16,21 @@ function out(obj) {
 
 let buffer = '';
 let pendingTool = null;
-let sessionId = process.env.FAKE_SESSION_ID || '11111111-2222-3333-4444-555555555555';
+let turnOpen = false; // a turn that waits for STOP_WAITING, an interrupt or a message read in between
+let last = '';
+
+function record(obj) {
+  if (process.env.FAKE_ARGS_FILE) fs.appendFileSync(process.env.FAKE_ARGS_FILE, JSON.stringify(obj) + '\n');
+}
+
+// FAKE_REPLIES names a JSON file with [{ match, write: { file: text }, say, wait, events }]: the
+// first rule whose `match` is in the message answers it.
+function rule(text) {
+  if (!process.env.FAKE_REPLIES) return null;
+  return JSON.parse(fs.readFileSync(process.env.FAKE_REPLIES, 'utf8')).find((r) => text.includes(r.match)) || null;
+}
+const resumed = process.argv[process.argv.indexOf('--resume') + 1];
+let sessionId = process.env.FAKE_SESSION_ID === 'random' ? (process.argv.includes('--resume') ? resumed : require('crypto').randomUUID()) : process.env.FAKE_SESSION_ID || '11111111-2222-3333-4444-555555555555';
 
 function handleUser(content) {
   let text = '';
@@ -34,6 +54,7 @@ function handleUser(content) {
     out({ type: 'result', subtype: 'success', is_error: false, modelUsage: { 'deepseek-flash[1m]': { inputTokens: 100, cacheReadInputTokens: 200, outputTokens: 50, contextWindow: 1000000 } } });
     return;
   }
+  last = text;
   out({ type: 'system', subtype: 'init', session_id: sessionId, slash_commands: ['compact', 'clear', 'context', 'init', 'review'] });
   const mid = 'msg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
   out({
@@ -47,6 +68,29 @@ function handleUser(content) {
       usage: { input_tokens: 1000, cache_read_input_tokens: 500, cache_creation_input_tokens: 0 },
     },
   });
+
+  if (text.includes('DIE_NOW')) {
+    // Killed in the middle of a turn, with its last words cut in the middle of a character.
+    const words = Buffer.from('找不到文件\n');
+    process.stderr.write(words.subarray(0, 4));
+    setTimeout(() => process.stderr.write(words.subarray(4), () => process.kill(process.pid, 'SIGKILL')), 60);
+    return;
+  }
+
+  const r = rule(text);
+  if (r) {
+    for (const [file, body] of Object.entries(r.write || {})) {
+      fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
+      fs.writeFileSync(file, body);
+      out({ type: 'assistant', message: { id: mid + '_w', content: [{ type: 'tool_use', id: 'toolu_' + file, name: 'Write', input: { file_path: path.resolve(file), content: body } }] } });
+      out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_' + file, content: 'ok' }] } });
+    }
+    for (const e of r.events || []) out(e);
+    if (r.say) out({ type: 'assistant', message: { id: mid + '_s', content: [{ type: 'text', text: r.say }] } });
+    if (r.wait) turnOpen = true;
+    else finish(msgUsage());
+    return;
+  }
 
   if (text.includes('ASK_QUESTION')) {
     const rid = 'req_q_' + Math.random().toString(36).slice(2, 8);
@@ -193,7 +237,14 @@ process.stdin.on('data', (chunk) => {
     } catch {
       continue;
     }
-    if (o.type === 'user') {
+    if (o.type === 'user' && turnOpen) {
+      record({ during: o.message.content, uuid: o.uuid });
+      if (last.includes('NEVER_READS')) continue;
+      out({ ...o, isReplay: true });
+      if (JSON.stringify(o.message.content).includes('backroom-hint') && last.includes('IGNORES_LIMIT')) continue;
+      turnOpen = false;
+      finish(msgUsage());
+    } else if (o.type === 'user') {
       handleUser(o.message && o.message.content);
     } else if (o.type === 'control_response' && pendingTool) {
       const respId = o.response && o.response.request_id;
@@ -218,8 +269,17 @@ process.stdin.on('data', (chunk) => {
         finish(msgUsage());
       }
     } else if (o.type === 'control_request') {
-      if (o.request && o.request.subtype === 'interrupt') {
+      const sub = o.request && o.request.subtype;
+      if (sub !== 'interrupt' && sub !== 'set_permission_mode') record({ control: o.request });
+      if (sub === 'interrupt' && turnOpen) {
+        turnOpen = false;
+        out({ type: 'result', subtype: 'error_during_execution', is_error: true, modelUsage: msgUsage() });
       }
+      if (sub === 'side_question') {
+        const answer = 'Side: ' + o.request.question + ' #' + o.request.history.length;
+        out({ type: 'control_response', response: { subtype: 'success', request_id: o.request_id, response: { response: answer } } });
+      }
+      if (sub === 'cancel_async_message') out({ type: 'command_lifecycle', state: 'cancelled', command_uuid: o.request.message_uuid });
       if (o.request && o.request.subtype === 'stop_task') {
         const taskId = String(o.request.task_id || '');
         out({ type: 'control_response', response: { subtype: 'success', request_id: o.request_id, response: { task_id: taskId, stopped: true } } });
