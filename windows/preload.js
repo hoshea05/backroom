@@ -41,7 +41,7 @@ contextBridge.exposeInMainWorld('backroom', {
     } catch {}
   },
   config: {
-    efforts: models.EFFORT_ORDER.map((k) => ({ raw: k, label: models.EFFORTS[k].label, help: models.EFFORTS[k].help })),
+    efforts: models.EFFORT_ORDER.map((k) => ({ raw: k, ...models.EFFORTS[k] })),
     permModes: models.PERMISSION_ORDER.map((k) => ({ ...models.PERMISSION_MODES[k] })),
     autoCompactChoices: models.AUTO_COMPACT_CHOICES,
     textZoomSteps: models.TEXT_ZOOM_STEPS,

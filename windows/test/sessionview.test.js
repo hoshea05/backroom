@@ -9,7 +9,6 @@ const { ClaudeSession } = require('../src/session');
 const { AppStore } = require('../src/store');
 const { Prefs } = require('../src/prefs');
 const { createPaths } = require('../src/paths');
-const { hostAllowed } = require('../src/host');
 const { readJson, writeJson } = require('../src/jsonfile');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -77,6 +76,7 @@ function makeSession(judge) {
     deps: { fetchImpl: judge },
   });
   s.provider = { mainModel: 'm', baseURL: 'http://x', keychainService: '' };
+  s.running = true;
   s.writes = [];
   s.write = (o) => s.writes.push(o);
   return s;
@@ -137,11 +137,6 @@ test('store: turning bypass off reaches background conversations too', () => {
   assert.equal(background.mode, 'backroom-auto');
   assert.equal(active.mode, 'backroom-auto');
   store.destroy();
-});
-
-test('host: only IPs and tailnet names are served', () => {
-  for (const ok of ['100.64.0.1:47810', '127.0.0.1:5', 'localhost:1', 'my-mac:47810', 'mac.tail1234.ts.net:47810']) assert.equal(hostAllowed(ok), true, ok);
-  for (const bad of ['evil.example:47810', 'x.ts.net.evil.com', '100.64.0.1.evil.com', '', undefined]) assert.equal(hostAllowed(bad), false, String(bad));
 });
 
 test('json files: replaced in one step, broken ones fall back', () => {

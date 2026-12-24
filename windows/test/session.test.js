@@ -83,7 +83,7 @@ test('send: replies, session id, cost and usage log', async (t) => {
   const ctx = setup(t);
   const s = makeSession(ctx);
   s.mode = 'default';
-  s.send('hello there', [], 'quick', testProvider());
+  s.send('hello there', [], 'natural', testProvider());
   assert.equal(s.busy, true);
   assert.equal(s.items[0].type, 'user');
   assert.equal(s.items[0].text, 'hello there');
@@ -115,7 +115,7 @@ test('plan permission: approval bar and tool result', async (t) => {
   const ctx = setup(t);
   const s = makeSession(ctx);
   s.mode = 'plan';
-  s.send('please USE_TOOL now', [], 'standard', testProvider());
+  s.send('please USE_TOOL now', [], 'natural', testProvider());
   await waitFor(() => s.pending.length === 1, 8000, 'pending request');
   const req = s.pending[0];
   assert.equal(req.toolName, 'Bash');
@@ -139,7 +139,7 @@ test('deny permission; allowing an edit with always keeps the mode', async (t) =
   s.mode = 'plan';
   const modeChanges = [];
   s.onModeChange = (m) => modeChanges.push(m);
-  s.send('USE_TOOL', [], 'quick', testProvider());
+  s.send('USE_TOOL', [], 'natural', testProvider());
   await waitFor(() => s.pending.length === 1, 8000, 'pending');
   const editReq = { id: 'plan-edit', toolName: 'Edit', detail: '', input: { file_path: ctx.projectDir + '/a' }, suggestions: [{ type: 'setMode', mode: 'acceptEdits' }] };
   s.pending.push(editReq);
@@ -163,7 +163,7 @@ test('auto mode lets the fast model judge risky tools', async (t) => {
   const ctx = setup(t, { fetchImpl });
   const s = makeSession(ctx);
   s.mode = 'backroom-auto';
-  s.send('USE_TOOL', [], 'quick', testProvider());
+  s.send('USE_TOOL', [], 'natural', testProvider());
   await waitFor(() => s.items.some((i) => i.type === 'note' && i.text.startsWith('Auto-allowed Bash')), 8000, 'auto allow');
   await waitFor(() => !s.busy, 8000, 'end');
   assert.equal(s.pending.length, 0);
@@ -176,7 +176,7 @@ test('auto mode asks when the judge says no or fails', async (t) => {
   const fetchImpl = async () => ({ status: 200, json: async () => ({ content: [{ text: '{"decision":"ask","reason":"runs echo"}' }] }) });
   const ctx = setup(t, { fetchImpl });
   const s = makeSession(ctx);
-  s.send('USE_TOOL', [], 'quick', testProvider());
+  s.send('USE_TOOL', [], 'natural', testProvider());
   await waitFor(() => s.pending.length === 1, 8000, 'pending');
   assert.equal(s.pending[0].reason, 'runs echo');
   s.answer(s.pending[0], true);
@@ -188,14 +188,14 @@ test('AskUserQuestion: answer and skip', async (t) => {
   const ctx = setup(t);
   const s = makeSession(ctx);
   s.mode = 'bypassPermissions';
-  s.send('ASK_QUESTION', [], 'quick', testProvider());
+  s.send('ASK_QUESTION', [], 'natural', testProvider());
   await waitFor(() => s.pending.length === 1, 8000, 'question pending');
   const req = s.pending[0];
   assert.equal(req.toolName, 'AskUserQuestion');
   s.answerQuestion(req, { 'Which direction?': 'Alpha' });
   await waitFor(() => !s.busy && s.items.some((i) => i.type === 'assistant' && i.text.includes('Alpha')), 8000, 'answered');
   assert.ok(s.items.some((i) => i.type === 'note' && i.text.startsWith('Answered: Which direction?')));
-  s.send('ASK_QUESTION', [], 'quick', testProvider());
+  s.send('ASK_QUESTION', [], 'natural', testProvider());
   await waitFor(() => s.pending.length === 1 && s.pending[0].toolName === 'AskUserQuestion', 8000, 'question 2');
   s.skipQuestion(s.pending[0]);
   await waitFor(() => !s.busy, 8000, 'skip end');
@@ -207,12 +207,14 @@ test('compact command and error results', async (t) => {
   const ctx = setup(t);
   const s = makeSession(ctx);
   s.mode = 'default';
-  s.send('/compact', [], 'quick', testProvider());
+  s.send('/compact', [], 'natural', testProvider());
   await waitFor(() => !s.busy && s.items.some((i) => i.type === 'note' && i.text.startsWith('Compacted:')), 8000, 'compact');
   assert.equal(s.contextUsed, 20000);
   assert.ok(s.items.some((i) => i.text === 'Compacted: 120,000 → 20,000 tokens'));
-  s.send('ERROR_RESULT', [], 'quick', testProvider());
+  s.send('ERROR_RESULT', [], 'natural', testProvider());
   await waitFor(() => !s.busy && s.items.some((i) => i.type === 'note' && i.text === 'Error: boom happened'), 8000, 'error note');
+  s.send('ERROR_LIST', [], 'natural', testProvider());
+  await waitFor(() => !s.busy && s.items.some((i) => i.type === 'note' && i.text === 'Error: settings not loaded'), 8000, 'error from the list');
   s.stop();
 });
 
@@ -227,7 +229,7 @@ test('images and file attachments are sent by path / inline', async (t) => {
       { name: 'pic.png', isImage: true, mediaType: 'image/png', data: 'aGVsbG8=' },
       { name: 'notes.txt', isImage: false, path: path.join(ctx.projectDir, 'notes.txt') },
     ];
-    s.send('look at these', images, 'quick', testProvider());
+    s.send('look at these', images, 'natural', testProvider());
     await waitFor(() => !s.busy && s.items.some((i) => i.type === 'assistant' && i.text === 'Done.'), 8000, 'reply');
     const user = s.items[0];
     assert.equal(user.images.length, 1);
@@ -243,7 +245,7 @@ test('images and file attachments are sent by path / inline', async (t) => {
     const settingsIdx = recorded.args.indexOf('--settings');
     const settings = JSON.parse(recorded.args[settingsIdx + 1]);
     assert.equal(settings.env.ANTHROPIC_MODEL, 'deepseek-flash[1m]');
-    assert.ok(systemPrompt(recorded.args).includes('WORKING STYLE'));
+    assert.ok(systemPrompt(recorded.args).includes('HOW YOU WORK'));
     s.stop();
   } finally {
     delete process.env.FAKE_ARGS_FILE;
@@ -287,10 +289,10 @@ test('ensure restarts the process with --resume on effort change; bypassed folde
   try {
     const s = makeSession(ctx);
     s.mode = 'default';
-    s.send('first', [], 'quick', testProvider());
+    s.send('first', [], 'natural', testProvider());
     await waitFor(() => !s.busy && s.sessionID, 8000, 'first turn');
     const before = fs.readFileSync(argsFile, 'utf8').trim().split('\n').length;
-    s.send('second', [], 'thorough', testProvider());
+    s.send('second', [], 'steps', testProvider());
     await waitFor(() => !s.busy, 8000, 'second turn');
     const lines = fs.readFileSync(argsFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.args);
     assert.ok(lines.length >= 2);
@@ -298,7 +300,7 @@ test('ensure restarts the process with --resume on effort change; bypassed folde
     const rIdx = second.args.indexOf('--resume');
     assert.ok(rIdx > 0);
     assert.equal(second.args[rIdx + 1], s.sessionID);
-    assert.ok(systemPrompt(second.args).includes('Mode THOROUGH'));
+    assert.ok(systemPrompt(second.args).includes('wants to see every part'));
     s.stop();
   } finally {
     delete process.env.FAKE_ARGS_FILE;
@@ -307,7 +309,7 @@ test('ensure restarts the process with --resume on effort change; bypassed folde
   const blockedCtx = setup(t);
   fs.writeFileSync(path.join(blockedCtx.configDir, 'blocked-paths.txt'), blockedCtx.projectDir + '\n');
   const s2 = makeSession(blockedCtx);
-  s2.send('hi', [], 'quick', testProvider());
+  s2.send('hi', [], 'natural', testProvider());
   assert.ok(s2.items.some((i) => i.type === 'note' && i.text.includes('Blocked folder')));
   assert.equal(s2.running, false);
 });
@@ -328,7 +330,7 @@ test('queue: messages sent while busy run in order after the turn', async (t) =>
   const ctx = setup(t);
   const s = makeSession(ctx);
   s.mode = 'default';
-  s.send('first SLOW', [], 'quick', testProvider());
+  s.send('first SLOW', [], 'natural', testProvider());
   assert.equal(s.busy, true);
   s.enqueue('second', []);
   s.enqueue('third', [{ name: 'notes.txt', isImage: false, path: path.join(ctx.projectDir, 'notes.txt') }]);
@@ -348,7 +350,7 @@ test('queue: remove, clear and serialize keep attachment payloads out of state',
   const ctx = setup(t);
   const s = makeSession(ctx);
   s.mode = 'default';
-  s.send('first SLOW', [], 'quick', testProvider());
+  s.send('first SLOW', [], 'natural', testProvider());
   s.enqueue('second', [{ name: 'pic.png', isImage: true, mediaType: 'image/png', data: 'aGVsbG8=' }]);
   s.enqueue('third', []);
   assert.equal(s.serialize().queue[0].attachments[0].data, undefined);
@@ -367,7 +369,7 @@ test('queue: pauses after an error or Stop and resumes on request', async (t) =>
   const ctx = setup(t);
   const s = makeSession(ctx);
   s.mode = 'default';
-  s.send('SLOW ERROR_RESULT', [], 'quick', testProvider());
+  s.send('SLOW ERROR_RESULT', [], 'natural', testProvider());
   s.enqueue('after failure', []);
   await waitFor(() => !s.busy && s.items.some((i) => i.type === 'note' && i.text === 'Error: boom happened'), 8000, 'error');
   assert.equal(s.queue.length, 1, 'queue paused after error');
@@ -376,7 +378,7 @@ test('queue: pauses after an error or Stop and resumes on request', async (t) =>
   await waitFor(() => !s.busy && s.queue.length === 0, 8000, 'resumed turn');
   assert.ok(s.items.some((i) => i.type === 'user' && i.text === 'after failure'));
 
-  s.send('SLOW stop', [], 'quick', testProvider());
+  s.send('SLOW stop', [], 'natural', testProvider());
   s.enqueue('after stop', []);
   await waitFor(() => s.busy, 2000, 'busy');
   s.interrupt();
@@ -392,7 +394,7 @@ test('processes: live tools and background shells appear and clear', async (t) =
   const ctx = setup(t);
   const s = makeSession(ctx);
   s.mode = 'default';
-  s.send('USE_TOOL', [], 'quick', testProvider());
+  s.send('USE_TOOL', [], 'natural', testProvider());
   await waitFor(() => s.pending.length === 1, 8000, 'pending');
   let procs = s.serialize().processes;
   assert.equal(procs.length, 1);
@@ -403,7 +405,7 @@ test('processes: live tools and background shells appear and clear', async (t) =
   await waitFor(() => !s.busy, 8000, 'end');
   assert.equal(s.serialize().processes.length, 0);
 
-  s.send('BG_START', [], 'quick', testProvider());
+  s.send('BG_START', [], 'natural', testProvider());
   await waitFor(() => !s.busy && s.bgTasks.length === 1, 8000, 'background started');
   procs = s.serialize().processes;
   assert.equal(procs.length, 1);
@@ -429,7 +431,7 @@ test('processes: background task can be stopped from the panel', async (t) => {
   const ctx = setup(t);
   const s = makeSession(ctx);
   s.mode = 'plan';
-  s.send('BG_START', [], 'quick', testProvider());
+  s.send('BG_START', [], 'natural', testProvider());
   await waitFor(() => !s.busy && s.bgTasks.length === 1, 8000, 'background started');
   const procs = s.serialize().processes;
   assert.equal(procs.length, 1);
@@ -492,15 +494,197 @@ test('streaming: partial deltas grow text; final assistant blocks replace withou
   assert.ok(!s.items.some((i) => i.id === 'msg_empty'));
 });
 
-test('effort: saved per session in the efforts file and serialized in the snapshot', () => {
+test('effort: kept per session and serialized in the snapshot', () => {
   const ctx = setup(null);
   const s = makeSession(ctx);
   s.sessionID = 'sess-effort-1';
-  assert.equal(s.serialize().effort, 'standard');
-  s.setEffort('thorough');
-  assert.equal(s.effort, 'thorough');
-  assert.equal(s.serialize().effort, 'thorough');
-  assert.equal(ctx.sessionIndex.efforts()['sess-effort-1'], 'thorough');
+  assert.equal(s.serialize().effort, 'natural');
+  s.setEffort('steps');
+  assert.equal(s.effort, 'steps');
+  assert.equal(s.serialize().effort, 'steps');
   s.setEffort('bogus');
-  assert.equal(s.effort, 'thorough');
+  assert.equal(s.effort, 'steps');
+});
+
+// MARK: Work while a turn runs
+
+const { ClaudeFlags } = require('../src/proc');
+const { IncognitoFiles } = require('../src/incognito');
+const ALL_FLAGS = { promptSnapshot: true, agents: true, effort: true, replayMessages: true, noPersistence: true };
+
+// A session against a fake Claude Code that knows all options and answers by `rules`.
+function modern(t, rules = [], opts = {}) {
+  const ctx = setup(t, opts);
+  const log = path.join(ctx.home, 'log.jsonl');
+  const replies = path.join(ctx.home, 'replies.json');
+  fs.writeFileSync(replies, JSON.stringify(rules));
+  fs.writeFileSync(log, '');
+  process.env.FAKE_ARGS_FILE = log;
+  process.env.FAKE_REPLIES = replies;
+  t.after(() => {
+    delete process.env.FAKE_ARGS_FILE;
+    delete process.env.FAKE_REPLIES;
+  });
+  const s = makeSession(ctx, { deps: { flags: new ClaudeFlags(ALL_FLAGS) } });
+  s.mode = 'default';
+  const provider = testProvider();
+  const read = () => fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  return { ctx, s, read, go: (text, how) => s.send(text, [], s.effort, provider, how) };
+}
+const texts = (s, type) => s.items.filter((i) => i.type === type).map((i) => i.text);
+
+test('a message sent while Claude works is read in the same turn', async (t) => {
+  const { s, go } = modern(t, [{ match: 'work', wait: true }]);
+  go('work');
+  await waitFor(() => texts(s, 'assistant').length > 0, 4000, 'turn');
+  s.enqueue('also this', []);
+  assert.equal(s.serialize().queue[0].handedOver, true);
+  assert.deepEqual(texts(s, 'user'), ['work']);
+  await waitFor(() => !s.busy, 4000, 'end');
+  assert.deepEqual(texts(s, 'user'), ['work', 'also this']);
+  assert.equal(s.queue.length, 0);
+});
+
+test('a message Claude has not read can be taken back, and Send now cuts the reply short', async (t) => {
+  const { s, go, read } = modern(t, [{ match: 'NEVER_READS', wait: true }]);
+  go('NEVER_READS');
+  await waitFor(() => texts(s, 'assistant').length > 0, 4000, 'turn');
+  s.enqueue('one', []);
+  s.enqueue('/compact', []);
+  s.enqueue('two', []);
+  assert.deepEqual(s.queue.map((q) => q.handedOver), [true, false, false], 'what is behind a command keeps its place');
+  s.removeQueued(s.queue[0].id);
+  await waitFor(() => s.queue.length === 2, 4000, 'taken back');
+  s.clearQueue();
+  assert.equal(s.queue.length, 0);
+  s.enqueue('now', []);
+  s.sendQueuedNow();
+  await waitFor(() => !s.busy, 4000, 'cut short');
+  assert.equal(s.turnOutcome.kind, 'finished');
+  assert.ok(!texts(s, 'note').some((x) => x.startsWith('Error')));
+  assert.ok(read().some((l) => l.control && l.control.subtype === 'cancel_async_message'));
+});
+
+test('thinking depth changes without a restart; the owner\'s choice wins', async (t) => {
+  const { s, go, read } = modern(t, [{ match: 'hard', wait: true }]);
+  let depth = 'high';
+  s.judgeDepth = async () => depth;
+  go('hard one');
+  await waitFor(() => s.thinking === 'high' && read().some((l) => l.control), 4000, 'judged');
+  assert.deepEqual(read().find((l) => l.control).control, { subtype: 'apply_flag_settings', settings: { effortLevel: 'high' } });
+  s.enqueue('go on', []);
+  await waitFor(() => !s.busy, 4000, 'end');
+  const args = read()[0].args;
+  assert.equal(args[args.indexOf('--effort') + 1], 'low');
+  const chosen = [];
+  s.onThinkingChange = (v) => chosen.push(v);
+  s.fixThinking('max');
+  go('easy');
+  await waitFor(() => !s.busy, 4000, 'end 2');
+  assert.equal(s.thinking, 'max');
+  s.fixThinking(null);
+  assert.deepEqual(chosen, ['max', null]);
+  assert.equal(read().filter((l) => l.args).map((l) => l.args.length).every((n) => n === args.length), true, 'one process');
+});
+
+test('the limit: Claude is asked to wrap up, and stopped when it does not', async (t) => {
+  const { s, go } = modern(t, [{ match: 'IGNORES_LIMIT', wait: true }, { match: 'obeys', wait: true }]);
+  s.workLimit = () => new models.WorkLimit({ minutes: 0.005, lines: 1000 }); // 0.3 s
+  s.limitTick = 20;
+  s.limitGrace = 100;
+  go('IGNORES_LIMIT');
+  await waitFor(() => !s.busy, 6000, 'stopped');
+  assert.equal(s.turnOutcome.kind, 'limit');
+  assert.ok(texts(s, 'note').some((x) => x.startsWith('Time for a check')));
+  assert.ok(texts(s, 'note').some((x) => x.startsWith('Stopped by Backroom: it took longer')));
+  assert.equal(s.takeLimit(), true);
+  assert.equal(s.takeLimit(), false);
+  go('obeys');
+  assert.equal(s.stretchSeconds, 0);
+  await waitFor(() => !s.busy, 6000, 'wrapped up');
+  assert.equal(s.turnOutcome.kind, 'wrappedUp');
+  assert.ok(!texts(s, 'user').some((x) => x.includes('backroom-hint')));
+  assert.ok(s.aloneSeconds > 0);
+});
+
+test('one sub-agent too many is stopped; a running one keeps the conversation at work', async (t) => {
+  const agent = (id) => ({ type: 'assistant', message: { id: 'm' + id, content: [{ type: 'tool_use', id, name: 'Agent', input: { description: 'look', subagent_type: 'reviewer' } }] } });
+  const task = { task_id: 'a1', task_type: 'local_agent', subagent_type: 'rules-checker', description: 'look' };
+  const { s, go, read } = modern(t, [
+    { match: 'agents', events: [agent('t1'), { type: 'system', subtype: 'background_tasks_changed', tasks: [task] }, { type: 'system', subtype: 'task_started', task_id: 'a1', tool_use_id: 't1', prompt: 'Check it' }, { type: 'system', subtype: 'task_progress', task_id: 'a1', description: 'Reading a.js' }, agent('t2'), { type: 'system', subtype: 'task_started', task_id: 'a2', tool_use_id: 't2' }] },
+  ]);
+  s.workLimit = () => new models.WorkLimit();
+  s.idleDelay = 10;
+  let idle = 0;
+  s.onIdle = () => (idle += 1);
+  go('agents');
+  await waitFor(() => !s.busy, 4000, 'end');
+  assert.equal(s.isThinking, true);
+  assert.equal(s.activeRole, 'rules-checker');
+  const [p] = s.serialize().processes;
+  assert.deepEqual([p.name, p.detail, p.request, p.steps], ['Rules checker', 'Reading a.js', 'Check it', ['Reading a.js']]);
+  await waitFor(() => read().some((l) => l.control && l.control.task_id === 'a2'), 4000, 'second stopped');
+  s.consume(JSON.stringify({ type: 'system', subtype: 'task_notification', task_id: 'a1' }) + '\n');
+  assert.equal(s.isThinking, false);
+  await waitFor(() => idle === 1, 2000, 'idle');
+});
+
+test('side chat answers without adding to the conversation', async (t) => {
+  const { s, go } = modern(t);
+  s.askSide('too early', testProvider());
+  assert.equal(s.side.length, 0);
+  go('hello');
+  await waitFor(() => !s.busy, 4000, 'end');
+  const n = s.items.length;
+  s.askSide('why?', testProvider());
+  await waitFor(() => s.side[0].answer, 4000, 'answer');
+  s.askSide('and?', testProvider());
+  await waitFor(() => s.side[1].answer, 4000, 'answer 2');
+  assert.deepEqual(s.side.map((q) => q.answer), ['Side: why? #0', 'Side: and? #1']);
+  assert.equal(s.items.length, n);
+  s.clearSide();
+  assert.equal(s.side.length, 0);
+});
+
+test('what Claude has to know goes along unseen; edits outside the plan ask', async (t) => {
+  const { s, go, read } = modern(t);
+  s.context = () => 'Open tasks now: none';
+  s.agentSetup = () => ({ prompt: 'ROLE: X', agents: '{"a":{}}' });
+  go('hello');
+  await waitFor(() => !s.busy, 4000, 'end');
+  assert.deepEqual(texts(s, 'user'), ['hello']);
+  const [first] = read();
+  assert.ok(first.text.startsWith('<backroom-hint>\nOpen tasks now: none'));
+  assert.ok(systemPrompt(first.args).includes('ROLE: X'));
+  assert.ok(first.args.includes('--agents'));
+  s.mode = 'backroom-auto';
+  s.editGate = () => 'not in the plan for this part';
+  const file = path.join(s.project.path, 'x.js');
+  const ask = (id) => s.consume(JSON.stringify({ type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: 'Edit', input: { file_path: file } } }) + '\n');
+  ask('r1');
+  assert.equal(s.pending[0].reason, 'not in the plan for this part');
+  s.answer(s.pending[0], true);
+  ask('r2');
+  await waitFor(() => texts(s, 'note').some((x) => x.startsWith('Auto-allowed Edit')), 2000, 'allowed after that');
+});
+
+test('incognito: nothing is saved, and it cannot be replaced', async (t) => {
+  const { ctx, s, go, read } = modern(t);
+  s.incognito = new IncognitoFiles(ctx.configDir);
+  go('secret');
+  await waitFor(() => !s.busy, 4000, 'end');
+  assert.ok(read()[0].args.includes('--no-session-persistence'));
+  assert.ok(fs.existsSync(s.incognito.folder));
+  s.setEffort('steps');
+  assert.equal(s.effort, 'natural');
+  s.send('again', [], 'natural', { ...testProvider(), name: 'Other' });
+  await waitFor(() => !s.busy, 4000, 'end 2');
+  assert.ok(texts(s, 'note').some((x) => x.includes('stays on DeepSeek')));
+  await s.endIncognito();
+  assert.equal(s.items.length, 0);
+  assert.equal(fs.existsSync(s.incognito.folder), false);
+  const old = makeSession(ctx, { deps: { flags: new ClaudeFlags({}) } });
+  old.incognito = new IncognitoFiles(ctx.configDir);
+  assert.equal(old.send('x', [], 'natural', testProvider()), false);
+  assert.ok(texts(old, 'note')[0].includes('needs a newer Claude Code'));
 });

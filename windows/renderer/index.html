@@ -12,17 +12,17 @@
   <body>
     <div id="app">
       <aside id="sidebar" tabindex="0">
+        <div id="project-picker"></div>
         <div id="sidebar-scroll"></div>
-        <div id="sidebar-bottom">
-          <button class="add-project-btn" data-action="add-project" type="button">
-            <span class="icon-slot"></span><span>Add Project</span>
-          </button>
-        </div>
+        <div id="sidebar-bottom"></div>
       </aside>
       <main id="main">
         <header id="toolbar"></header>
         <div id="content-row">
+          <div id="page" class="hidden"><div id="page-inner"></div></div>
           <div id="chat-col">
+            <div id="chat-head"></div>
+            <div id="changes" class="hidden"></div>
             <div id="chat-scroll-wrap">
               <div id="chat-scroll"><div id="chat-inner"></div></div>
               <button id="jump-btn" class="away" type="button" title="Jump to the newest message"></button>
@@ -34,31 +34,48 @@
               <div id="attachments" class="hidden"></div>
               <div id="composer-box">
                 <div class="composer-input-wrap">
-                  <textarea id="composer" rows="1" spellcheck="false" autocomplete="off"></textarea>
-                  <div id="placeholder">Message…   ⇧↩ new line · / commands</div>
+                  <textarea id="composer" rows="1" spellcheck="false" autocomplete="off" aria-label="Message"></textarea>
+                  <div id="placeholder"></div>
                 </div>
                 <div id="composer-bar">
                   <button id="attach-btn" class="icon-btn" type="button" title="Attach files or images (or drop / paste them)"></button>
                   <span class="spacer"></span>
-                  <div class="mode-wrap">
-                    <button id="mode-chip" type="button"></button>
-                    <div id="mode-menu" class="popover hidden"></div>
-                  </div>
+                  <span id="mode-note" class="hidden"></span>
                   <button id="stop-btn" class="icon-btn send stop hidden" type="button" title="Stop (Esc)"></button>
                   <button id="send-btn" class="icon-btn send" type="button"></button>
                 </div>
               </div>
             </div>
           </div>
-          <aside id="inspector"></aside>
+          <aside id="inspector" class="hidden"></aside>
+          <aside id="side" class="hidden">
+            <div id="side-head"></div>
+            <div id="side-list"></div>
+            <textarea id="side-text" rows="1" placeholder="Ask on the side…"></textarea>
+          </aside>
         </div>
       </main>
     </div>
+    <div id="popover-root"></div>
     <div id="menu-root"></div>
     <div id="modal-root"></div>
     <script src="icons.js"></script>
+    <script src="highlight.js"></script>
     <script src="markdown.js"></script>
     <script src="../src/tools.js"></script>
+    <script src="../src/blocks.js"></script>
+    <script src="base.js"></script>
+    <script src="sidebar.js"></script>
+    <script src="chat.js"></script>
+    <script src="task.js"></script>
+    <script src="changes.js"></script>
+    <script src="cards.js"></script>
+    <script src="composer.js"></script>
+    <script src="project.js"></script>
+    <script src="inspector.js"></script>
+    <script src="modals.js"></script>
+    <script src="faq.js"></script>
+    <script src="settings.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

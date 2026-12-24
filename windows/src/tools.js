@@ -81,7 +81,7 @@ function makeMeta(name, input, detail) {
     case 'Agent':
       return {
         kind: 'agent',
-        label: typeof dict.description === 'string' ? dict.description : 'Subagent',
+        label: agentLabel(dict),
         path: '',
         added: 0,
         removed: 0,
@@ -90,6 +90,13 @@ function makeMeta(name, input, detail) {
     default:
       return { kind: 'other', label: name, path: '', added: 0, removed: 0, detail };
   }
+}
+
+// "Reviewer: check the diff", so the chat says who did it.
+function agentLabel(input) {
+  const what = typeof input.description === 'string' ? input.description : 'Subagent';
+  const who = typeof input.subagent_type === 'string' ? input.subagent_type.replace(/-/g, ' ') : '';
+  return who && who !== 'general purpose' ? `${who[0].toUpperCase()}${who.slice(1)}: ${what}` : what;
 }
 
 function thought(seconds) {

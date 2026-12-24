@@ -41,35 +41,36 @@ The Electron app in `windows/` mirrors the Swift sources file by file and uses t
 
 ```
 windows/
-  main.js            Electron window, menu, IPC handlers (dialogs, shell, safeStorage keys)
+  main.js            Electron windows (app, manual), menu, tray, IPC handlers (dialogs, shell, safeStorage keys)
   preload.js         contextBridge API: actions, state/session events, pure helper functions
   src/
     paths.js         Paths (blocked folders, ~ expansion)
-    jsonfile.js      read/write small JSON files (written through a temp file)
-    sessionview.js   paces session pushes to the window; sends only the changed tail of the items
-    models.js        Effort, PermissionMode, Pricing, AutoCompact, AskUserQuestion, ListContinuation, SlashCommands
-    providers.js     ProviderStore, KeyStore, Balance, ProviderCall, HandOff, TitleMaker, AutoJudge
-    sessions.js      SessionIndex (list, replay history, excerpt/tail, rename/efforts, trash)
+    jsonfile.js      read/write small JSON files (through a temp file; unreadable ones are kept aside)
+    prefs.js         settings of the app
+    models.js        effort, permission modes, prices, auto-compact, questions, slash commands
+    providers.js     ProviderStore, KeyStore, Balance, small provider calls (titles, Auto checks, depth, hand-off)
+    proc.js          starting claude and other programs, ending them with their children; what this Claude Code can do
+    sessions.js      SessionIndex (list, replay history, excerpt/tail, rename, trash)
     claudeimport.js  ClaudeImport (config links/junctions, conversation assignment, copyForResume)
-    tools.js         ToolMeta, StepBuilder rows/headline/live line, DisplayBlock grouping
-                     (also loaded by the window, so no Node modules in it)
-    session.js       ClaudeSession: spawns `claude` via cross-spawn, stream-json + partial deltas, approvals
-    usage.js         UsageLog and the balance ETA; merges local + peer daily spend into one shared pace
-    store.js         AppStore: projects, conversations, sessions, providers, balances
-    tailscale.js     lists machines on the tailnet (`tailscale status --json`) and this PC's address
-    host.js          embedded host: HTTP + SSE (/ping, /events, /rpc, /image), bound to the Tailscale IP only;
-                     GET /events?patch=1 opts into incremental session snapshots: after the first full
-                     snapshot (and any key change), session pushes are { key, state (no items), itemsFrom,
-                     items } where items replaces the tail from itemsFrom onward; the event stream is
-                     gzip-compressed when Accept-Encoding includes gzip; patch clients get user-image data
-                     as "" placeholders and fetch raw bytes from GET /image?key=&item=&index= (item ids
-                     matched case-insensitively); other clients get full snapshots with inline images.
-                     RPC resyncSession resets baselines and pushes a full snapshot.
-    remote.js        client for another machine's host (state/session stream + RPC); requests ?patch=1,
-                     merges incremental snapshots, asks to resync when out of step, and fills stripped
-                     user images lazily via /image
-    terminals.js     TerminalManager: picks the local store or a remote host; routes actions and events
-  renderer/          index.html, styles.css (light theme, text zoom), app.js, markdown.js, icons.js
+    session.js       ClaudeSession: one `claude` process over stream-json, approvals, waiting messages, side chat
+    sessionview.js   paces session pushes to the window; sends only the changed tail of the items
+    coordinator.js   how long Claude works on its own, self-checks, the depth of each message
+    incognito.js     conversations that leave nothing behind
+    tools.js         tool rows, headlines, grouping (also loaded by the window, so no Node modules in it)
+    blocks.js        the blocks the chat and the agents answer with: work, plan, setup (also loaded by the window)
+    worktree.js      git: a task's own copy, merging, undo
+    changes.js       a task's changes as files and lines
+    team.js          the project's setup and the instructions of each role
+    taskplan.js      a task's plan, part by part
+    taskstore.js     tasks on disk and their states
+    usage.js, usagemeter.js   spend per day, what one turn cost
+    manual.js        the pages of the manual
+    store.js         AppStore: projects, conversations, providers, balances
+    storetasks.js    AppStore: tasks from start to merge
+    storechat.js     AppStore: the project's chat, handing out work and hearing back
+  renderer/          index.html, styles.css (light and dark); classic scripts that share one scope, in the order
+                     index.html loads them: base (state, menus, patching), one file per part of the window, app (start)
+  manual/            the manual in Windows wording (the source is docs/manual on the Mac line)
   test/              node --test suites + fake claude + Electron smoke test
 ```
 

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'"
+    />
+    <title>Backroom Manual</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="manual">
+      <aside id="manual-side">
+        <input type="search" id="manual-query" class="text-input" placeholder="Search" />
+        <div id="manual-pages"></div>
+      </aside>
+      <main id="manual-page"></main>
+    </div>
+    <script src="highlight.js"></script>
+    <script src="markdown.js"></script>
+    <script src="manual.js"></script>
+  </body>
+</html>

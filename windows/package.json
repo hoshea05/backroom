@@ -1,7 +1,7 @@
 {
   "name": "backroom-windows",
   "productName": "Backroom",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "private": true,
   "description": "Backroom for Windows: Claude Code on cheaper models",
   "main": "main.js",
@@ -32,6 +32,7 @@
       "renderer/**/*",
       "src/**/*",
       "assets/**/*",
+      "manual/**/*",
       "package.json",
       "!test/**"
     ],

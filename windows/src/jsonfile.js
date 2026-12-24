@@ -15,6 +15,30 @@ function readJson(file, fallback) {
   }
 }
 
+// The same for lists that are written back as a whole: a file that cannot be read is kept aside
+// first, or the next save would replace it.
+function readSaved(file, fallback) {
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    if (err.code !== 'ENOENT') setAside(file);
+    return fallback;
+  }
+  try {
+    const d = JSON.parse(text);
+    if (d && typeof d === 'object' && Array.isArray(d) === Array.isArray(fallback)) return d;
+  } catch {}
+  setAside(file);
+  return fallback;
+}
+
+function setAside(file) {
+  try {
+    fs.renameSync(file, `${file}.unreadable-${Math.floor(Date.now() / 1000)}`);
+  } catch {}
+}
+
 // True when the file was written.
 function writeJson(file, data, { indent, mode } = {}) {
   const text = JSON.stringify(data, null, indent);
@@ -40,4 +64,4 @@ function writeJson(file, data, { indent, mode } = {}) {
   }
 }
 
-module.exports = { readJson, writeJson };
+module.exports = { readSaved, readJson, writeJson };

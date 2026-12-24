@@ -110,7 +110,7 @@ test('list continuation matches SelfTest samples', () => {
 
 test('slash suggestions', () => {
   const known = ['compact', 'clear', 'context', 'init', 'model', 'review'];
-  assert.deepEqual(models.slashSuggestions(known, '/'), ['compact', 'clear', 'context', 'init', 'review']);
+  assert.deepEqual(models.slashSuggestions(known, '/'), ['compact', 'clear', 'context', 'init', 'review', 'btw']);
   assert.ok(models.slashSuggestions(known, '/co').includes('compact'));
   assert.ok(models.slashSuggestions(known, '/co').includes('context'));
   assert.equal(models.slashSuggestions(known, '/model').length, 0);
@@ -150,21 +150,6 @@ test('usage log and balance ETA', () => {
   const log2 = new UsageLog(tmpDir());
   log2.add(3, early);
   assert.equal(log2.dailyPace(early), null);
-
-  // Shared daily spend: local + peer maps are summed and share one pace calculation.
-  const log3 = new UsageLog(tmpDir());
-  log3.add(1, new Date(2026, 11, 17, 12, 0, 0));
-  assert.equal(log3.mergePeer('100.64.0.2', { '2026-12-17': 3, bad: 'x' }), true);
-  assert.equal(log3.mergePeer('100.64.0.2', { '2026-12-17': 3 }), false); // unchanged: no rewrite
-  assert.deepEqual(log3.days(), { '2026-12-17': 1 });
-  assert.deepEqual(log3.loadPeers(), { '100.64.0.2': { '2026-12-17': 3 } });
-  assert.deepEqual(log3.combinedDays(), { '2026-12-17': 4 });
-  const shared = log3.combinedPace(now);
-  assert.equal(shared.days, 1);
-  assert.ok(Math.abs(shared.perDay - 4 / 0.5) < 1e-9);
-  // A fresh instance reloads the peer cache from disk (survives restarts / offline peers).
-  const again = new UsageLog(path.dirname(log3.file));
-  assert.deepEqual(again.combinedDays(), { '2026-12-17': 4 });
 });
 
 test('session titles survive a pasted image in the first message', () => {

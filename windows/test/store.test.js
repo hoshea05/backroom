@@ -97,7 +97,7 @@ test('store: new task becomes a saved session after claude init', async (t) => {
   const state = store.serializeState();
   assert.ok(state.projects[0].id === GENERAL_ID);
   assert.equal(state.selectionKey, `s:${ctx.idA}:${SID}`);
-  assert.equal(state.prefs.effort, 'standard');
+  assert.equal(state.prefs.effort, 'natural');
   assert.equal(state.activeProviderId, 'TESTPROV');
   const sess = store.activeSessionState();
   assert.equal(sess.key, `s:${ctx.idA}:${SID}`);
@@ -136,11 +136,14 @@ test('store: projects add, rename, reorder, remove and blocked folders', async (
   assert.equal(store.project(c.id).name, 'Gamma');
   store.renameProject(c.id, '   ');
   assert.equal(store.project(c.id).name, 'Gamma');
-  // Reorder: drop gamma onto General moves it to the top; drop alpha onto beta places before beta.
+  // Reorder: drop gamma onto General moves it to the top; a project dragged down lands behind the row,
+  // so that the last place can be reached.
   assert.equal(store.drop([`project:${c.id}`], GENERAL_ID), true);
   assert.equal(store.projects[0].id, c.id);
   assert.equal(store.drop([`project:${ctx.idA}`], ctx.idB), true);
-  assert.equal(store.projects.findIndex((p) => p.id === ctx.idA) < store.projects.findIndex((p) => p.id === ctx.idB), true);
+  assert.equal(store.projects.findIndex((p) => p.id === ctx.idA), 2);
+  assert.equal(store.drop([`project:${ctx.idA}`], ctx.idB), true);
+  assert.equal(store.projects.findIndex((p) => p.id === ctx.idA), 1);
   // Blocked destination refuses a move.
   const fileA = path.join(ctx.home, '.claude-ds', 'projects', 'x.jsonl');
   fs.mkdirSync(path.dirname(fileA), { recursive: true });
@@ -320,16 +323,50 @@ test('store: effort is per conversation; Settings keeps the default for new ones
   const s = store.sessionFor(store.selection);
   assert.equal(s.effort, store.effort);
   const before = store.effort;
-  store.setEffort('quick');
-  assert.equal(s.effort, 'quick');
+  store.setEffort('steps');
+  assert.equal(s.effort, 'steps');
   assert.equal(store.effort, before); // the default did not change
   s.sessionID = SID;
-  store.setEffort('thorough');
-  assert.equal(ctx.store.sessionIndex.efforts()[SID], 'thorough');
+  store.setEffort('natural');
+  store.setEffort('steps');
+  assert.equal(ctx.store.sessionIndex.efforts()[SID], 'steps');
   // A fresh conversation starts from the default, not the last session's choice.
-  store.setDefaultEffort('standard');
-  assert.equal(store.effort, 'standard');
+  store.setDefaultEffort('natural');
+  assert.equal(store.effort, 'natural');
   const s2 = store.sessionFor({ kind: 'newTask', projectId: ctx.idA, token: 'another' });
-  assert.equal(s2.effort, 'standard');
-  assert.equal(s.effort, 'thorough');
+  assert.equal(s2.effort, 'natural');
+  assert.equal(s.effort, 'steps');
+});
+
+test('store: a list that cannot be read is kept, and a rested conversation stops its process', async (t) => {
+  const ctx = setup(t);
+  const file = path.join(ctx.configDir, 'backroom-projects.json');
+  const { store } = ctx;
+  process.env.FAKE_SESSION_ID = SID;
+  store.newTask(ctx.idA);
+  const s = store.sessionFor(store.selection);
+  store.sendActive('hello', []);
+  await waitFor(() => s.running && !s.busy && store.selection.kind === 'session', 8000, 'turn');
+  assert.equal([...store.sessions.values()].filter((x) => x === s).length, 1, 'one row for one conversation');
+  store.stopIdle(Date.now() + 1000);
+  assert.equal(s.running, true, 'the one on screen stays');
+  store.newTask(GENERAL_ID);
+  store.stopIdle(Date.now() - 60000);
+  assert.equal(s.running, true, 'used a moment ago');
+  store.stopIdle(Date.now() + 1000);
+  assert.equal(s.running, false);
+  assert.equal(s.sessionID, SID, 'the next message goes on there');
+  fs.writeFileSync(file, '[{"id": "x"');
+  const again = new AppStore({ paths: ctx.paths, prefs: ctx.prefs, keyStore: ctx.keyStore });
+  t.after(() => again.destroy());
+  assert.equal(again.projects.length, 0);
+  const kept = fs.readdirSync(ctx.configDir).find((f) => f.startsWith('backroom-projects.json.unreadable-'));
+  assert.equal(fs.readFileSync(path.join(ctx.configDir, kept), 'utf8'), '[{"id": "x"');
+});
+
+test('providers: small calls are charged from the usage in the answer', async (t) => {
+  const usage = { input_tokens: 1_000_000, cache_read_input_tokens: 0, output_tokens: 0 };
+  const ctx = setup(t, { fetchImpl: async () => ({ status: 200, json: async () => ({ usage, content: [{ text: 'low' }] }) }) });
+  await providers.judgeDepth('Please find out why the build fails', ctx.store.activeProvider, ctx.keyStore, { fetchImpl: ctx.store.fetchImpl, usageLog: ctx.store.usageLog });
+  assert.deepEqual(Object.values(JSON.parse(fs.readFileSync(ctx.store.usageLog.file, 'utf8'))), [2]);
 });

@@ -4,14 +4,19 @@
 const { readJson, writeJson } = require('./jsonfile');
 
 const DEFAULTS = {
-  effort: 'standard',
+  effort: 'natural',
   permMode: 'backroom-auto',
   activeProvider: '',
   allowBypass: false,
-  allowRemote: false,
   autoCompact: 'auto',
   textZoom: 1.0,
-  showInspector: true,
+  showDetails: false,
+  // How far Claude goes before it checks itself, and how long without the owner.
+  partMinutes: 8,
+  partLines: 150,
+  partAgents: 1,
+  aloneMinutes: 30,
+  lastProject: '',
   slashCommands: ['compact', 'clear', 'context', 'init'],
 };
 

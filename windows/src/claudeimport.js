@@ -7,6 +7,9 @@ const path = require('path');
 const sessions = require('./sessions');
 const { readJson, writeJson } = require('./jsonfile');
 
+// Raised when conversations are matched to projects in another way: look at all of them again.
+const INDEX_VERSION = 2;
+
 const SKIPPED_SKILLS = new Set(['deepseek-delegate', 'ds']);
 const UNSUPPORTED_BLOCKS = new Set([
   'tool_reference', 'tool_addition', 'tool_definition', 'redacted_thinking', 'search_result',
@@ -155,6 +158,7 @@ function createClaudeImport(paths, sessionIndex) {
     return out;
   }
 
+  // How often a path is in `data`; `/x/foobar` and `/x/foo-2` do not count for `/x/foo`.
   function occurrences(needle, data, limit = Infinity) {
     if (!needle) return 0;
     let count = 0;
@@ -162,8 +166,9 @@ function createClaudeImport(paths, sessionIndex) {
     while (count < limit) {
       const i = data.indexOf(needle, start);
       if (i < 0) break;
-      count++;
       start = i + needle.length;
+      if (/[\p{L}\p{N}_-]/u.test(data.charAt(start))) continue;
+      count++;
     }
     return count;
   }
@@ -203,7 +208,10 @@ function createClaudeImport(paths, sessionIndex) {
       for (const v of list) {
         if (!v) continue;
         out.add(v);
-        if (v.includes('\\')) out.add(v.replace(/\\/g, '\\\\'));
+        if (v.includes('\\')) {
+          out.add(v.replace(/\\/g, '\\\\'));
+          out.add(v.replace(/\\/g, '/'));
+        }
       }
       return [...out];
     };
@@ -217,7 +225,7 @@ function createClaudeImport(paths, sessionIndex) {
     }
     const blockedNeedles = withEscaped(blockedVariants);
     const blockedSig = blockedNeedles.join('\n');
-    const metaOk = !!(cache.__meta && cache.__meta.blocked === blockedSig);
+    const metaOk = !!(cache.__meta && cache.__meta.version === INDEX_VERSION && cache.__meta.blocked === blockedSig);
     const manual = overrides();
     const custom = sessionIndex.names();
     let dirty = !metaOk;
@@ -274,7 +282,9 @@ function createClaudeImport(paths, sessionIndex) {
             const varied = withEscaped([p, String(p).split(paths.home).join('~')]);
             counts[p] = varied.reduce((sum, needle) => sum + occurrences(needle, data), 0);
           }
-          const touches = blockedNeedles.some((root) => occurrences(root, data, 1) > 0);
+          // Windows does not tell upper and lower case apart in a path.
+          const lower = data.toLowerCase();
+          const touches = blockedNeedles.some((root) => occurrences(root.toLowerCase(), lower, 1) > 0);
           entry = { mtime, size, cwd: h.cwd, title: h.title, counts, touchesBlocked: touches };
         }
         newCache[file] = entry;
@@ -310,7 +320,7 @@ function createClaudeImport(paths, sessionIndex) {
         });
       }
     }
-    newCache.__meta = { blocked: blockedSig };
+    newCache.__meta = { version: INDEX_VERSION, blocked: blockedSig };
     if (dirty || Object.keys(newCache).length !== Object.keys(cache).length) writeJson(cacheFile, newCache);
     return result;
   }

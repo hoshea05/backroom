@@ -5,6 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const { readJson, writeJson } = require('./jsonfile');
+const { asThinking } = require('./models');
 
 function chars(s) {
   return [...String(s || '')];
@@ -40,10 +41,32 @@ function readHistory(file) {
       continue;
     }
     if (!o || o.isSidechain === true || o.isMeta === true) continue;
+    // A message Claude read in the middle of a turn is stored as an attachment.
+    const a = o.type === 'attachment' ? o.attachment : null;
+    if (a && a.type === 'queued_command' && a.commandMode === 'prompt' && a.prompt) {
+      out.push({ type: 'user', message: { role: 'user', content: a.prompt } });
+      continue;
+    }
     if (o.type === 'user' || o.type === 'assistant') out.push(o);
   }
   return out;
 }
+
+// Not every "user" message was written by the owner: Claude Code and Backroom put notices of
+// their own there. They start with a known tag; anything else in angle brackets is the owner's.
+const INTERNAL = [
+  '<backroom-',
+  '<task-notification',
+  '<command-',
+  '<local-command',
+  '<system-reminder',
+  '<bash-',
+  '<user-prompt-submit-hook',
+  '<ide_',
+  '<user-memory',
+  '[Request interrupted by user',
+];
+const isInternal = (text) => INTERNAL.some((tag) => text.startsWith(tag));
 
 function excerptText(o) {
   const msg = o.message;
@@ -54,11 +77,11 @@ function excerptText(o) {
     text = msg.content
       .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
       .map((b) => b.text)
-      .filter((t) => !t.startsWith('<'))
+      .filter((t) => !isInternal(t))
       .join(' ');
   }
   text = text.trim();
-  if (!text || text.startsWith('<')) return '';
+  if (!text || isInternal(text)) return '';
   return text;
 }
 
@@ -152,12 +175,12 @@ function titleFromLine(line) {
     text = msg.content
       .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
       .map((b) => b.text)
-      .filter((t) => !t.startsWith('<backroom-hint>'))
+      .filter((t) => !isInternal(t))
       .join(' ');
     hasImage = msg.content.some((b) => b && b.type === 'image');
   }
   text = text.trim();
-  if (!text || text.startsWith('<')) return hasImage ? 'Image' : null;
+  if (!text || isInternal(text)) return hasImage ? 'Image' : null;
   const one = text.replace(/\n/g, ' ');
   const c = chars(one);
   return c.length > 24 ? c.slice(0, 24).join('') + '…' : one;
@@ -191,10 +214,24 @@ function excerpt(file, limit = 2500) {
 function createSessionIndex(paths) {
   const namesFile = path.join(paths.configDir, 'backroom-session-names.json');
   const effortsFile = path.join(paths.configDir, 'backroom-session-efforts.json');
+  const thinkingFile = path.join(paths.configDir, 'backroom-session-thinking.json');
   const titleCache = new Map();
 
   function folderFor(projectPath) {
     return path.join(paths.configDir, 'projects', slug(projectPath));
+  }
+
+  // The transcript of a conversation that ran in `workdir`. Claude Code names its folders itself,
+  // so when the expected one does not have it, the others are searched. null = there is none.
+  function transcript(id, workdir) {
+    const expected = path.join(folderFor(workdir), id + '.jsonl');
+    if (fs.existsSync(expected)) return expected;
+    const root = path.join(paths.configDir, 'projects');
+    try {
+      return fs.readdirSync(root).map((d) => path.join(root, d, id + '.jsonl')).find((f) => fs.existsSync(f)) || null;
+    } catch {
+      return null;
+    }
   }
 
   function names() {
@@ -220,6 +257,19 @@ function createSessionIndex(paths) {
     if (d[id] === raw) return;
     d[id] = String(raw);
     writeJson(effortsFile, d);
+  }
+
+  // Thinking depth the owner picked for a conversation; null = automatic.
+  function thinking(id) {
+    return asThinking(readJson(thinkingFile, {})[id]);
+  }
+
+  function setThinking(id, value) {
+    const d = readJson(thinkingFile, {});
+    if (!id || (d[id] || null) === (value || null)) return;
+    if (value) d[id] = value;
+    else delete d[id];
+    writeJson(thinkingFile, d);
   }
 
   function firstPrompt(file) {
@@ -251,9 +301,10 @@ function createSessionIndex(paths) {
         title = custom[id];
       } else {
         // Reading every transcript's first prompt on each refresh made the sidebar stall on
-        // projects with many or large conversations; cache it until the file changes.
+        // projects with many or large conversations; cache it. A
+        // file only grows, so the first message stays what it is.
         const cached = titleCache.get(file);
-        if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+        if (cached && ((cached.title && stat.size >= cached.size) || (cached.mtimeMs === stat.mtimeMs && cached.size === stat.size))) {
           title = cached.title;
         } else {
           title = firstPrompt(file);
@@ -276,7 +327,7 @@ function createSessionIndex(paths) {
     rename(s.id, '');
   }
 
-  return { namesFile, effortsFile, folderFor, names, rename, efforts, setEffort, firstPrompt, history: readHistory, tail, excerpt, list, trash };
+  return { namesFile, effortsFile, folderFor, transcript, thinking, setThinking, names, rename, efforts, setEffort, firstPrompt, history: readHistory, tail, excerpt, list, trash };
 }
 
-module.exports = { slug, createSessionIndex, prefixChars, chars, history: readHistory, tail, excerpt, scanLines };
+module.exports = { slug, createSessionIndex, isInternal, prefixChars, chars, history: readHistory, tail, excerpt, scanLines };

@@ -2,74 +2,107 @@
 // Effort levels, permission modes, pricing, auto-compact, AskUserQuestion, list continuation,
 // slash commands. Mirrors Sources/Backroom/Models.swift, AutoCompact.swift, Composer.swift.
 
-const REPORTING = `WORKING STYLE (set by the owner in the Backroom app):
-- Keep the owner posted while you work: after each meaningful step write ONE short line of plain text,
-  e.g. "Step 2/4 done: ETA math in UsageLog.swift. Next: info panel." No long prose between steps.
-- If the plan changes, you take a detour, or something unexpected happens, say so in one line before continuing.`;
+const { planRules } = require('./blocks');
 
-const COMMON = REPORTING + "\n" + `REVIEW MODE (set by the owner in the Backroom app). For any task that changes files:
-- First read the project's CLAUDE.md, CLAUDE.local.md and the docs they point to. Follow documented scripts step by step.
-- Run the project's own build/test command after changes and report the real output.
-- Before git push, app uploads or any other outward action, stop and ask the owner, unless the owner's
-  own global CLAUDE.md allows that exact action without asking.
-- Reviewer subagents get the plan or diff plus the relevant rules, review independently, and report only concrete problems.
-- Finish with a short table: each review finding, verdict (fixed / rejected with reason).
-Run every step of this mode for ANY task that writes or edits files, however small it looks.
-Skip the steps only for pure questions, or when the owner's message says "quick".
-Use the Agent/Task tool for subagents. Subagents default to the fast model.`;
+// How deep the model thinks. DeepSeek knows these three; it takes "medium" for "high".
+const THINKING = ['low', 'high', 'max'];
 
+function asThinking(v) {
+  return THINKING.includes(v) ? v : null;
+}
+
+function raisedThinking(v) {
+  return v === 'low' ? 'high' : 'max';
+}
+
+// When Claude hands back to the owner. How deep it thinks is a separate choice, automatic by default.
 const EFFORTS = {
-  quick: {
-    raw: 'quick',
-    label: 'Quick',
-    help: 'Just do it, with a one-line progress note after each step. Low thinking. Questions, one-line fixes, running a script.',
-    thinking: 'low',
-    protocolText: REPORTING,
+  natural: {
+    raw: 'natural',
+    label: 'When it matters',
+    help: 'Just works, and asks only about real choices or when it is not sure. After each stretch it checks itself, and stops when something is wrong.',
   },
-  standard: {
-    raw: 'standard',
-    label: 'Standard',
-    help: 'Asks a direction card when the task is unclear; 2-line plan, build, run tests; re-reads its own diff once instead of calling a reviewer. Low thinking. Everyday changes, small fixes.',
-    thinking: 'low',
-    protocolText:
-      COMMON +
-      `
-
-Mode STANDARD:
-0. Direction: restate the task in 1-2 lines. If the request is unclear, or there is more than one reasonable approach,
-   ask with the AskUserQuestion tool (2-4 concrete options, recommended first, each with its trade-off) and wait.
-   Otherwise start right away.
-1. Write a short plan (2 lines at most), then implement. Run tests.
-2. Re-read your own diff once against the request and project rules; fix real issues once.
-   Do not start reviewer subagents on this level.
-`,
-  },
-  thorough: {
-    raw: 'thorough',
-    label: 'Thorough',
-    help: 'Asks a direction card when the task is unclear; short plan, build; one fast reviewer when the diff is over ~20 lines. Progress notes as it goes. Medium thinking. Everyday changes, small features.',
-    thinking: 'medium',
-    protocolText:
-      COMMON +
-      `
-
-Mode THOROUGH:
-0. Direction: restate the task in 1-2 lines. If the request is unclear, or there is more than one reasonable approach,
-   ask with the AskUserQuestion tool (2-4 concrete options, recommended first, each with its trade-off) and wait.
-   Otherwise start right away.
-1. Write a short plan yourself (3-6 lines), then implement. Run tests.
-2. Check the size of your change (git diff --stat, or count the lines you wrote).
-   Over ~20 changed lines: one reviewer subagent (default fast model — do NOT pass opus) reviews the diff against the request and project rules.
-   20 lines or fewer: skip the subagent; re-read your own diff once against the request.
-3. Fix real issues once.
-`,
+  steps: {
+    raw: 'steps',
+    label: 'After every part',
+    help: 'Shows a plan for larger work, and waits for you before every part.',
   },
 };
+const EFFORT_ORDER = ['natural', 'steps'];
 
-const EFFORT_ORDER = ['quick', 'standard', 'thorough'];
+// Versions before 0.5.0 saved Quick, Standard or Thorough. null = unknown.
+function asEffort(raw) {
+  if (EFFORT_ORDER.includes(raw)) return raw;
+  if (raw === 'quick' || raw === 'standard') return 'natural';
+  return raw === 'thorough' ? 'steps' : null;
+}
 
 function getEffort(raw) {
-  return EFFORTS[raw] || EFFORTS.standard;
+  return EFFORTS[asEffort(raw) || 'natural'];
+}
+
+// How long one stretch of work may get before Claude has to hand back.
+class WorkLimit {
+  constructor({ minutes = 8, lines = 150, agents = 1, wrapUp } = {}) {
+    this.minutes = minutes;
+    this.lines = lines;
+    // Sub-agents it may start; each one reads the files again and costs accordingly.
+    this.agents = agents;
+    // What Claude is told shortly before the limit.
+    this.wrapUp =
+      wrapUp ||
+      'Time for a stop, set by Backroom. Finish the step you are in, leave the code in a working state, and end your turn with at most 4 lines: what you did, what is left, what you are unsure about. Do not start anything new.';
+  }
+
+  // Time or lines used, as a share of what is allowed.
+  used(seconds, lines) {
+    return Math.max(seconds / (this.minutes * 60), lines / this.lines);
+  }
+
+  reason(seconds) {
+    return seconds >= this.minutes * 60 ? `it took longer than ${this.minutes} minutes` : `it changed more than ${this.lines} lines`;
+  }
+}
+
+// Appended to Claude Code's system prompt. Subagents default to the fast model.
+function protocolText(effort, { inTask = false, limit = new WorkLimit() } = {}) {
+  const natural = getEffort(effort).raw === 'natural';
+  const asking = natural
+    ? `HOW YOU WORK (set by the owner in the Backroom app). Be like a capable colleague:
+- Do the obvious thing without asking, and never ask for permission to go on. Small decisions are yours: take the usual
+  choice and mention it in half a line.
+- Ask when the answer changes the result and you cannot find it yourself: approaches with really different outcomes, an
+  unclear goal, or something very complex or hard to take back. Ask once, with the AskUserQuestion tool: 2-4 concrete
+  options, recommended first, each with its trade-off.
+- Do not run in the wrong direction for long. After about ${limit.minutes} minutes or ${limit.lines} changed lines Backroom asks you
+  to stop and check yourself. If you notice earlier that something does not fit, stop and say so.`
+    : `HOW YOU WORK (set by the owner in the Backroom app). The owner wants to see every part before the next one:
+- Work in small parts of at most ${limit.minutes} minutes and ${limit.lines} changed lines. After a part, stop and hand back.
+- If the request is unclear, or there is more than one reasonable approach, ask with the AskUserQuestion tool
+  (2-4 concrete options, recommended first, each with its trade-off) before you change anything.`;
+  const common =
+    asking +
+    `
+- After each meaningful step write ONE short line of plain text about what you did and what is next. If you take a
+  detour or something unexpected happens, say so before you go on.
+- State only what you checked: name the file and line, or the command and its real output. If you are not sure, say so.
+  Never guess names, versions, options or results.
+- Before the first change read the project's CLAUDE.md, CLAUDE.local.md and the docs they point to. Follow documented
+  scripts step by step.
+- Before git push, app uploads or any other outward action, stop and ask the owner, unless the owner's
+  own global CLAUDE.md allows that exact action without asking.
+- Start at most ${limit.agents} subagent${limit.agents === 1 ? '' : 's'} (Agent/Task tool) per part; Backroom stops any more. Subagents are expensive, so do
+  reading and searching yourself. They default to the fast model. The owner asks you to start one with effort "high" for a
+  single hard question, such as a bug whose cause is unclear. Reviewer subagents get the diff and the relevant rules
+  and report only concrete problems, each with file and line.`;
+  if (inTask) return common + '\n\n' + planRules(!natural);
+  return natural
+    ? common
+    : common +
+        `
+
+- For work that needs more than one part, first list the parts and wait for the owner's go. Then do one part at a time.
+  After each part run the project's build or test command and report the real output.`;
 }
 
 const PERMISSION_MODES = {
@@ -209,6 +242,7 @@ const SLASH_HIDDEN = new Set([
 ]);
 
 const SLASH_DESCRIPTIONS = {
+  btw: 'Ask in the side chat, next to the conversation',
   compact: 'Summarize the conversation to free context',
   clear: 'Start a new task',
   context: 'Show what fills the context',
@@ -223,7 +257,7 @@ const SLASH_DESCRIPTIONS = {
 function slashSuggestions(known, draft) {
   if (typeof draft !== 'string' || !draft.startsWith('/') || draft.includes(' ') || draft.includes('\n')) return [];
   const q = draft.slice(1).toLowerCase();
-  const all = [...(known || ['compact', 'clear', 'context', 'init']), 'clear'].filter((c) => !SLASH_HIDDEN.has(c));
+  const all = [...(known || ['compact', 'clear', 'context', 'init']), 'clear', 'btw'].filter((c) => !SLASH_HIDDEN.has(c));
   const seen = new Set();
   const out = [];
   for (const c of all) {
@@ -239,8 +273,12 @@ function slashSuggestions(known, draft) {
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 
 module.exports = {
-  REPORTING,
-  COMMON,
+  THINKING,
+  asThinking,
+  raisedThinking,
+  WorkLimit,
+  protocolText,
+  asEffort,
   EFFORTS,
   EFFORT_ORDER,
   getEffort,

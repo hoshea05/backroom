@@ -2,6 +2,8 @@
 // Small, safe Markdown renderer for chat, plans and the FAQ (headings, tables, code blocks,
 // lists, emphasis, links, blockquotes). Remote images are never fetched; a label is shown.
 
+const { highlight } = typeof window === 'undefined' ? require('./highlight') : window.BackroomCode;
+
 function escapeHtml(s) {
   return String(s)
     .replace(/&/g, '&amp;')
@@ -10,6 +12,9 @@ function escapeHtml(s) {
     .replace(/"/g, '&quot;');
 }
 
+// Where the pictures and pages a text names are, while the manual is rendered.
+let folder = null;
+
 function inline(src) {
   const codeSpans = [];
   let text = String(src).replace(/`([^`]+)`/g, (_m, code) => {
@@ -17,8 +22,9 @@ function inline(src) {
     return '\u0000CODE' + (codeSpans.length - 1) + '\u0000';
   });
   text = escapeHtml(text);
-  // Images: never fetch; show a photo label instead.
+  // Images: never fetch; show a photo label instead. The manual brings its own.
   text = text.replace(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, (_m, alt, url) => {
+    if (folder && /^[\w./-]+$/.test(url) && !url.includes('..')) return `<img class="md-image" src="${folder}/${url}" alt="${alt}" />`;
     let name = alt || '';
     if (!name) {
       try {
@@ -32,7 +38,7 @@ function inline(src) {
   });
   // Links.
   text = text.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label, url) => {
-    if (/^https?:\/\//i.test(url)) {
+    if (/^https?:\/\//i.test(url) || (folder && /^[\w-]+\.md$/.test(url))) {
       return '<a href="#" class="md-link" data-href="' + url.replace(/"/g, '&quot;') + '">' + label + '</a>';
     }
     return label;
@@ -139,6 +145,14 @@ function renderList(lines) {
   return html;
 }
 
+// The language, a Copy button and the code in colours.
+function codeBlock(code, lang) {
+  return (
+    `<div class="code-card${lang ? '' : ' plain'}"><div class="code-head"><span>${escapeHtml(lang)}</span><button type="button" class="code-copy" title="Copy code">Copy</button></div>` +
+    `<pre class="md-code"><code>${highlight(code, lang)}</code></pre></div>`
+  );
+}
+
 function renderBlocks(src) {
   const lines = String(src).replace(/\r\n?/g, '\n').split('\n');
   let html = '';
@@ -160,12 +174,7 @@ function renderBlocks(src) {
         i++;
       }
       if (i < lines.length) i++;
-      html +=
-        '<pre class="md-code"><code' +
-        (lang ? ' data-lang="' + escapeHtml(lang) + '"' : '') +
-        '>' +
-        escapeHtml(code.join('\n')) +
-        '</code></pre>';
+      html += codeBlock(code.join('\n'), lang);
       continue;
     }
     // Heading.
@@ -234,8 +243,14 @@ function renderBlocks(src) {
   return html;
 }
 
-function renderMarkdownImpl(src) {
-  return renderBlocks(src || '');
+// `from`: a folder of ours that relative links and pictures in the text belong to.
+function renderMarkdownImpl(src, from = null) {
+  folder = from;
+  try {
+    return renderBlocks(src || '');
+  } finally {
+    folder = null;
+  }
 }
 
 if (typeof window !== 'undefined') window.BackroomMarkdown = { renderMarkdown: renderMarkdownImpl };
