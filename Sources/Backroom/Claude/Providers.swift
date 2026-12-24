@@ -1,0 +1,190 @@
+import Foundation
+
+/// An Anthropic-compatible model endpoint that Claude Code can talk to.
+struct Provider: Identifiable, Codable, Hashable {
+    var id = UUID()
+    var name: String
+    var baseURL: String
+    /// Keychain service holding the API key. Empty = no key needed (e.g. local Ollama).
+    var keychainService: String
+    var mainModel: String        // default model (and "sonnet" slot)
+    var proModel: String         // "opus" slot (optional; no default level calls it)
+    var fastModel: String        // "haiku" slot and subagents
+    /// CNY (or any currency) per 1M tokens.
+    var mainPrice = Price()
+    var proPrice = Price()
+    var offPeakHalfPrice = false
+
+    struct Price: Codable, Hashable {
+        var cacheHit: Double = 0
+        var input: Double = 0
+        var output: Double = 0
+    }
+
+    var needsKey: Bool { !keychainService.isEmpty }
+
+    /// Passed to `claude --settings`; overrides ~/.claude-ds/settings.json for this run only.
+    func settingsJSON() -> String {
+        let helper = needsKey
+            ? "/usr/bin/security find-generic-password -s '\(keychainService)' -w"
+            : "echo local"
+        let obj: [String: Any] = [
+            "apiKeyHelper": helper,
+            "env": [
+                "ANTHROPIC_BASE_URL": baseURL,
+                "ANTHROPIC_MODEL": mainModel,
+                "ANTHROPIC_DEFAULT_SONNET_MODEL": mainModel,
+                "ANTHROPIC_DEFAULT_OPUS_MODEL": proModel,
+                "ANTHROPIC_DEFAULT_HAIKU_MODEL": fastModel,
+                "CLAUDE_CODE_SUBAGENT_MODEL": fastModel,
+            ],
+        ]
+        let data = (try? JSONSerialization.data(withJSONObject: obj)) ?? Data()
+        return String(data: data, encoding: .utf8) ?? "{}"
+    }
+
+    /// What `usage` (tokens per model, as Claude Code reports them) costs right now. Also goes into
+    /// the log behind "how long the balance lasts", which is only about DeepSeek's.
+    func charge(_ usage: UsageMeter.Usage) -> Double {
+        let rate = offPeakHalfPrice ? Pricing.multiplier() : 1
+        let cost = usage.reduce(0) { $0 + Pricing.cost(price(for: $1.key), usage: $1.value) } * rate
+        if baseURL.contains("api.deepseek.com") { UsageLog.add(cost) }
+        return cost
+    }
+
+    func price(for model: String) -> Price {
+        let m = model.replacingOccurrences(of: "[1m]", with: "")
+        return (!proModel.isEmpty && m == proModel.replacingOccurrences(of: "[1m]", with: "")) ? proPrice : mainPrice
+    }
+
+    static let deepSeek = Provider(
+        name: "DeepSeek",
+        baseURL: "https://api.deepseek.com/anthropic",
+        keychainService: "deepseek-api-key",
+        mainModel: "deepseek-flash[1m]",
+        proModel: "deepseek-v4-pro",
+        fastModel: "deepseek-flash",
+        mainPrice: Price(cacheHit: 0.04, input: 2.0, output: 8.0),
+        proPrice: Price(cacheHit: 0.3, input: 9.0, output: 27.0),
+        offPeakHalfPrice: true)
+
+    static let ollama = Provider(
+        name: "Ollama (local)",
+        baseURL: "http://localhost:11434",
+        keychainService: "",
+        mainModel: "qwen3-coder",
+        proModel: "qwen3-coder",
+        fastModel: "qwen3-coder")
+
+    static func custom() -> Provider {
+        Provider(name: "Custom", baseURL: "https://", keychainService: "backroom-custom-\(UUID().uuidString.prefix(8))",
+                 mainModel: "", proModel: "", fastModel: "")
+    }
+}
+
+enum ProviderStore {
+    static var file: String { Paths.configDir + "/backroom-providers.json" }
+
+    static func load() -> [Provider] {
+        guard let list = SafeFile.read([Provider].self, from: file), !list.isEmpty else { return [.deepSeek, .ollama] }
+        return list
+    }
+
+    static func save(_ list: [Provider]) {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? enc.encode(list) {
+            SafeFile.write(data, to: file)
+        }
+    }
+}
+
+/// Keys live in the login Keychain, written and read through /usr/bin/security so the
+/// apiKeyHelper (also /usr/bin/security) can read them without extra prompts.
+enum KeyStore {
+    /// Asking starts a system program, so the answer is kept for a while (a missing key only
+    /// briefly, in case it is added outside Backroom).
+    static func hasKey(_ service: String) -> Bool {
+        lock.lock()
+        let known = cache[service]
+        lock.unlock()
+        if let known, Date().timeIntervalSince(known.at) < (known.has ? 300 : 5) { return known.has }
+        let has = run(["find-generic-password", "-s", service]) == 0
+        lock.lock()
+        cache[service] = (has, Date())
+        lock.unlock()
+        return has
+    }
+
+    private static let lock = NSLock()
+    private static var cache: [String: (has: Bool, at: Date)] = [:]
+
+    @discardableResult
+    static func save(_ key: String, service: String) -> Bool {
+        defer {
+            lock.lock()
+            cache[service] = nil
+            lock.unlock()
+        }
+        // Remove every older item with this service (any account), so readers get the new key.
+        var guardCount = 0
+        while run(["delete-generic-password", "-s", service]) == 0 && guardCount < 10 { guardCount += 1 }
+        return run(["add-generic-password", "-U", "-s", service, "-a", NSUserName(), "-w", key]) == 0
+    }
+
+    /// Reads a key (used only to ask the provider for the account balance).
+    static func read(_ service: String) -> String? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+        p.arguments = ["find-generic-password", "-s", service, "-w"]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return nil }
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else { return nil }
+        let s = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (s?.isEmpty ?? true) ? nil : s
+    }
+
+    private static func run(_ args: [String]) -> Int32 {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+        p.arguments = args
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return -1 }
+        p.waitUntilExit()
+        return p.terminationStatus
+    }
+}
+
+/// Account balance, for providers that offer it (DeepSeek: GET /user/balance).
+struct BalanceInfo {
+    let text: String       // what the info panel shows, e.g. "¥12.50"
+    let cny: Double?       // numeric CNY total (nil if there is no positive CNY balance)
+}
+
+enum Balance {
+    static func fetch(_ p: Provider) async -> BalanceInfo? {
+        guard p.baseURL.contains("api.deepseek.com"), p.needsKey,
+              let key = KeyStore.read(p.keychainService),
+              let url = URL(string: "https://api.deepseek.com/user/balance") else { return nil }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        req.timeoutInterval = 10
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let infos = o["balance_infos"] as? [[String: Any]] else { return nil }
+        var parts: [String] = []
+        var cny: Double?
+        for b in infos {
+            guard let cur = b["currency"] as? String, let total = b["total_balance"] as? String,
+                  let v = Double(total), v > 0 else { continue }
+            if cur == "CNY" { cny = (cny ?? 0) + v }
+            parts.append((cur == "CNY" ? "¥" : cur == "USD" ? "$" : cur + " ") + total)
+        }
+        return BalanceInfo(text: parts.isEmpty ? "0" : parts.joined(separator: " · "), cny: cny)
+    }
+}

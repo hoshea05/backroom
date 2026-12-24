@@ -27,7 +27,6 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
-  <key>NSLocalNetworkUsageDescription</key><string>Backroom connects to your other Backroom machines over Tailscale.</string>
 </dict></plist>
 PLIST
 # Sign with a stable identity so macOS keeps folder-access approvals across rebuilds.

@@ -1,0 +1,401 @@
+import UniformTypeIdentifiers
+import SwiftUI
+
+struct ChatView: View {
+    @Environment(\.textZoom) private var textZoom
+    @EnvironmentObject var store: AppStore
+    @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject var session: ClaudeSession
+    let project: Project
+    /// The task this conversation works on, shown above it.
+    var taskID: UUID? = nil
+    @State private var draft = ""
+    @State private var inputHeight: CGFloat = 30
+    @State private var attachments: [Attachment] = []
+    @State private var focusToken = UUID()
+    @State private var composing = false
+    @State private var follow = ScrollFollow()
+    @State private var showChanges = false
+    @State private var showSide = false
+    /// Off until asked for: the numbers are not needed to work. (Not the old "showInspector", which was on.)
+    @AppStorage("showDetails") private var showInspector = false
+    /// The project's chat, which hands out the work.
+    private var isMain: Bool { session.role == .triage }
+
+    private var theme: AppTheme { .of(colorScheme) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let taskID, let task = store.task(taskID) {
+                TaskHeader(task: task, showChanges: $showChanges)
+                Divider()
+            } else if isMain {
+                SetupBar(project: project)
+            } else if session.incognito != nil {
+                IncognitoHeader()
+                Divider()
+            }
+            if showChanges, let taskID, let task = store.task(taskID) {
+                ChangesView(task: task) { showChanges = false }
+            } else {
+                conversation
+            }
+            if let taskID, let task = store.task(taskID), task.plan != nil, session.pending.isEmpty {
+                PlanCard(task: task, session: session, showChanges: $showChanges)
+            }
+            // Also while looking at the changes: the agent waits for the answer.
+            PendingRequest(session: session)
+            if isMain, session.pending.isEmpty { TaskQuestions(projectID: project.id) }
+            if !showChanges { composer }
+        }
+        .background(ThemedBackground(theme: theme))
+        .inspector(isPresented: $showInspector) {
+            Group {
+                if showSide {
+                    SideChatView(session: session) { showSide = false }
+                } else {
+                    InspectorView(session: session, project: project)
+                }
+            }
+            .inspectorColumnWidth(min: 220, ideal: 260, max: 480)
+        }
+        .background {
+            // A shortcut inside the menu only works while the menu is open.
+            Button("Side chat") { openSide(!(showSide && showInspector)) }.keyboardShortcut(";", modifiers: .command)
+                .opacity(0).accessibilityHidden(true)
+        }
+        .sheet(isPresented: Binding(get: { isMain && store.mergingTask != nil }, set: { if !$0 { store.mergingTask = nil } })) {
+            if let task = store.mergingTask.flatMap(store.task) { MergeSheet(task: task) }
+        }
+        .onAppear {
+            if let taskID, store.showChangesOf == taskID {
+                showChanges = true
+                store.showChangesOf = nil
+            }
+            draft = session.draft
+            attachments = session.draftAttachments
+            // Focus the input for a new task; leave keyboard focus in the sidebar when browsing.
+            if session.sessionID == nil { focusToken = UUID() }
+        }
+        .onDisappear {
+            session.draft = draft
+            session.draftAttachments = attachments
+        }
+        .onDrop(of: [.fileURL, .image], isTargeted: nil, perform: handleDrop)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            NSApp.dockTile.badgeLabel = nil
+        }
+        .navigationTitle(project.name)
+        .navigationSubtitle(project.path.replacingOccurrences(of: Paths.home, with: "~"))
+        .toolbar {
+            ToolbarItem { menu }
+        }
+    }
+
+    /// Everything that is not needed every day.
+    private var menu: some View {
+        Menu {
+            Picker("Effort", selection: Binding(get: { session.fixedThinking }, set: { session.fixThinking($0) })) { ThinkingChoices() }
+                .pickerStyle(.menu)
+                .help("How deep it thinks. Auto decides for each message and part.")
+            Picker("Stops", selection: Binding(get: { session.effort }, set: { session.setEffort($0) })) {
+                ForEach(Effort.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.menu)
+            .disabled(session.stopsFixed)
+            .help(session.effort.help)
+            Picker("Permissions", selection: Binding(get: { session.mode }, set: { store.pick($0, for: session) })) {
+                ForEach(store.permissionModes, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.menu)
+            .help(session.mode.help)
+            Divider()
+            Button("Side Chat  ⌘;") { openSide(!(showSide && showInspector)) }
+                .help("Ask something on the side, without adding to this conversation")
+            Button(showInspector && !showSide ? "Hide Details" : "Show Details") {
+                if showSide, showInspector { showSide = false } else { showInspector.toggle() }
+            }
+            .help("What runs, what it costs, and how full the conversation is")
+            if session.incognito == nil {
+                Button("New Separate Chat") { store.newTask(in: project.id) }
+                    .help("A conversation of its own that works in the project folder itself")
+            }
+            CommonMenu()
+        } label: {
+            Label("More", systemImage: "ellipsis")
+        }
+        .menuIndicator(.hidden)
+        .help("Effort, permissions, details and more")
+    }
+
+    @ViewBuilder private var conversation: some View {
+        ChatTranscript(session: session, project: project, providerName: store.activeProvider.name,
+                       follow: follow)
+            .environment(\.incognito, session.incognito != nil)
+        Divider()
+        if session.contextUsed > ContextGuard.threshold, !session.busy, session.pending.isEmpty {
+            ContextGuard(session: session, project: project)
+        }
+    }
+
+    private var suggestions: [String] { SlashCommands.suggestions(for: draft) }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !suggestions.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(suggestions.enumerated()), id: \.element) { i, cmd in
+                        Button {
+                            draft = "/" + cmd + " "
+                            focusToken = UUID()
+                        } label: {
+                            HStack {
+                                Text("/" + cmd).ui(14, mono: true)
+                                Text(SlashCommands.descriptions[cmd] ?? "").foregroundStyle(.secondary).lineLimit(1)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(i == 0 ? Color.accentColor.opacity(0.15) : .clear)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
+            }
+            if !session.queue.isEmpty {
+                queueView
+            }
+            if !attachments.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(attachments) { a in
+                            ZStack(alignment: .topTrailing) {
+                                if a.isImage, let img = a.thumbnail {
+                                    Image(nsImage: img).resizable().scaledToFill()
+                                        .frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 6))
+                                } else {
+                                    VStack(spacing: 2) {
+                                        if let icon = a.thumbnail { Image(nsImage: icon).resizable().frame(width: 32, height: 32) }
+                                        Text(a.name).ui(11).lineLimit(1).truncationMode(.middle)
+                                    }
+                                    .frame(width: 88, height: 64)
+                                    .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary.opacity(0.5)))
+                                }
+                                Button { attachments.removeAll { $0.id == a.id } } label: {
+                                    Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .black.opacity(0.6))
+                                }
+                                .buttonStyle(.plain).padding(2)
+                            }
+                            .help(a.name)
+                        }
+                    }
+                }
+            }
+            VStack(spacing: 4) {
+                ZStack(alignment: .topLeading) {
+                    ComposerField(text: $draft, height: $inputHeight, focusToken: focusToken,
+                                  textColor: NSColor(theme.composerText), fontSize: 14 * textZoom,
+                                  onSend: send,
+                                  onSendNow: sendNow,
+                                  onAttach: { attachments.append($0) },
+                                  onEscape: { if session.busy && session.pending.isEmpty { session.interrupt() } },
+                                  onComposing: { composing = $0 })
+                        .frame(height: inputHeight)
+                    if draft.isEmpty && !composing {
+                        Text(isMain ? "Say what you want done" : "Message…   ⇧↩ new line · / commands")
+                            .foregroundStyle(theme.placeholder)
+                            .padding(.leading, 9).padding(.top, 6)
+                            .allowsHitTesting(false)
+                    }
+                }
+                HStack(spacing: 10) {
+                    Button { pickFiles() } label: {
+                        Image(systemName: "paperclip").font(.system(size: 14, weight: .medium))
+                            .frame(width: 26, height: 26)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help("Attach files or images (or drop / paste them)")
+                    Spacer()
+                    if session.mode == .plan {
+                        Text("Plan only").ui(12).foregroundStyle(.secondary).help(session.mode.help + "\nChange it in the … menu.")
+                    }
+                    if session.busy {
+                        Button { session.interrupt() } label: {
+                            Image(systemName: "stop.circle.fill").font(.system(size: 24))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Stop (Esc)")
+                    }
+                    let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty
+                    Button { send() } label: {
+                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 24))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(empty ? theme.secondary.opacity(0.5) : theme.accent)
+                    .disabled(empty)
+                    .help(session.busy ? "Send while it works (Return), or without waiting for the current step (⌘↩)" : "Send (Return)")
+                }
+            }
+            .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 6)
+            .background(RoundedRectangle(cornerRadius: theme.composerRadius).fill(theme.composerFill))
+            .overlay(RoundedRectangle(cornerRadius: theme.composerRadius).stroke(theme.composerBorder))
+        }
+        .frame(maxWidth: ChatLayout.width)
+        .padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 14)
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Messages typed while a reply is running; they sit above the input and send in order.
+    private var queueView: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                if session.busy {
+                    let read = session.queue.contains(where: \.handedOver)
+                    Text(read ? "Queued · read after the current step" : "Queued · sends after this turn")
+                        .ui(12).foregroundStyle(.secondary)
+                    if read {
+                        Spacer(minLength: 8)
+                        Button("Send now") { session.sendQueuedNow() }
+                            .buttonStyle(.borderless)
+                            .help("Do not wait (⌘↩). A running command goes on in the background; a reply being written is cut short.")
+                    }
+                } else {
+                    Text("\(session.queue.count) queued · paused")
+                        .ui(12).foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Button("Resume") { _ = session.resumeQueue() }
+                        .buttonStyle(.borderless)
+                    Button("Clear") { session.clearQueue() }
+                        .buttonStyle(.borderless)
+                }
+            }
+            ForEach(session.queue) { q in
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.up").font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text(q.text.isEmpty ? "Attachment" : q.text)
+                        .ui(13).lineLimit(1).truncationMode(.middle)
+                    if !q.attachments.isEmpty {
+                        Text("\(q.attachments.count) file\(q.attachments.count == 1 ? "" : "s")")
+                            .ui(11).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    Button { session.removeQueued(q.id) } label: {
+                        Image(systemName: "xmark").font(.system(size: 11, weight: .medium))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help("Remove from queue")
+                }
+                .help(q.text.isEmpty ? "Attachment" : q.text)
+            }
+        }
+        .padding(.horizontal, 9).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.35)))
+    }
+
+    private func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = true
+        panel.directoryURL = URL(fileURLWithPath: project.path)
+        guard panel.runModal() == .OK else { return }
+        attachments += panel.urls.compactMap(Attachment.from(url:))
+        focusToken = UUID()
+    }
+
+    /// Drop anywhere in the conversation: files, folders, images (incl. screenshot thumbnails).
+    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        for p in providers {
+            if p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                _ = p.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url, let att = Attachment.from(url: url) else { return }
+                    DispatchQueue.main.async { attachments.append(att) }
+                }
+            } else if p.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                p.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                    guard let data, let img = NSImage(data: data),
+                          let att = ComposerField.Coordinator.attachment(img, name: "Dropped image") else { return }
+                    DispatchQueue.main.async { attachments.append(att) }
+                }
+            }
+        }
+        return true
+    }
+
+    private func openSide(_ open: Bool) {
+        showSide = open
+        if open { showInspector = true }
+    }
+
+    private func sendNow() {
+        send()
+        if session.busy, !session.queue.isEmpty { session.sendQueuedNow() }
+    }
+
+    private func send() {
+        // Return with the slash menu open picks the first command.
+        if let first = suggestions.first, draft != "/" + first,
+           first.lowercased().hasPrefix(draft.dropFirst().lowercased()) {
+            draft = "/" + first + " "
+            return
+        }
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text == "/clear" {
+            draft = ""
+            // A fresh session would leave the task and work in the project folder.
+            if session.task != nil {
+                session.items.append(.note(text: "A task keeps one conversation. Use /compact to shorten it, or create a new task."))
+            } else if case .incognito(let token) = store.selection {
+                store.endIncognito(token)
+                store.newIncognito()
+            } else {
+                store.newTask(in: project.id)
+            }
+            return
+        }
+        if text == "/btw" || text.hasPrefix("/btw ") {
+            draft = ""
+            openSide(true)
+            session.askSide(String(text.dropFirst(4)), provider: store.activeProvider)
+            return
+        }
+        guard !text.isEmpty || !attachments.isEmpty, !session.loading else { return }
+        guard let provider = store.usableProvider() else {
+            session.items.append(.note(text: store.noKeyMessage))
+            return
+        }
+        if !session.busy {
+            follow.jumpOnSend = true
+            // If nothing was sent, a later update must not move the chat.
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                follow.jumpOnSend = false
+            }
+        }
+        // A message that did not go out stays in the input.
+        guard session.send(text, images: attachments, effort: session.effort, provider: provider) else { return }
+        draft = ""
+        attachments = []
+    }
+}
+
+/// Auto, or one fixed thinking depth.
+struct ThinkingChoices: View {
+    var body: some View {
+        Text("Auto").tag(Thinking?.none)
+        ForEach(Thinking.allCases, id: \.self) { Text($0.label).tag(Thinking?.some($0)) }
+    }
+}
+
+/// The end of every "…" menu.
+struct CommonMenu: View {
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        Divider()
+        Button("Manual  ⌘?") { openWindow(id: "manual") }
+    }
+}

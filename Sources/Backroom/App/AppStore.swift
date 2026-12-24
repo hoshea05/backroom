@@ -1,0 +1,214 @@
+import SwiftUI
+import Combine
+
+/// What the window shows: a fresh session, a saved Backroom conversation, a Claude Code one, a task,
+/// or a project's own page.
+enum Selection: Hashable {
+    case newTask(project: UUID, token: UUID)
+    case session(project: UUID, id: String)
+    case claude(project: UUID, file: String)
+    case task(project: UUID, id: UUID)
+    case home(project: UUID)
+    /// Always in General, and never saved.
+    case incognito(token: UUID)
+
+    var projectID: UUID {
+        switch self {
+        case .newTask(let p, _), .session(let p, _), .claude(let p, _), .task(let p, _), .home(let p): return p
+        case .incognito: return Project.generalID
+        }
+    }
+    var isTask: Bool { if case .task = self { return true }; return false }
+}
+
+/// The app's state: projects, conversations, tasks and settings. What can be done with them is in
+/// extensions, by subject: SessionActions, ProjectActions, TeamActions, TaskActions, PlanActions,
+/// DispatchActions and Incognito.
+@MainActor
+final class AppStore: ObservableObject {
+    static weak var current: AppStore?
+    /// Conversations not tied to a project. They run in the home folder and can be moved later.
+    static let general = Project(id: Project.generalID, name: "General", path: Paths.home)
+
+    @Published var projects: [Project] = ProjectStore.load()
+    @Published var providers: [Provider] = ProviderStore.load()
+    @Published var selection: Selection? {
+        didSet {
+            if let p = selection?.projectID, lastProject != p.uuidString { lastProject = p.uuidString }
+            if case .task(_, let id) = selection { markTaskRead(id) }
+            if let s = selection.flatMap({ sessions[$0] }) { s.lastUsed = Date() }
+        }
+    }
+    /// One message for the owner, shown as an alert.
+    @Published var notice: String?
+
+    // Conversations (see SessionActions.swift).
+    /// Backroom's own, newest first; no entry = not read yet.
+    @Published var sessionLists: [UUID: [SessionInfo]] = [:]
+    /// Those of Claude Code that belong to a project.
+    @Published var claudeLists: [UUID: [SessionInfo]] = [:]
+    /// Session ids whose title is being summarized right now.
+    @Published var titling: Set<String> = []
+    /// Conversations used since launch; they stay out of the history.
+    @Published var recentChats: Set<String> = []
+    var sessions: [Selection: ClaudeSession] = [:]
+    /// Lists being read; true = read once more afterwards, something changed meanwhile.
+    var listing: [UUID: Bool] = [:]
+    var claudeScan: Bool?
+    /// Bumped when a conversation starts, ends, waits, or hands over to a sub-agent.
+    @Published var activity = 0
+    /// Open incognito sessions, oldest first (see Incognito.swift).
+    @Published var incognito: [UUID] = []
+
+    // Tasks (see TaskActions.swift).
+    @Published var allTasks: [WorkTask] = TaskStore.load()
+    @Published var taskStates: [UUID: TaskState] = [:]
+    /// Latest output of a running or failed setup command.
+    @Published var taskSetupLog: [UUID: String] = [:]
+    /// Tasks being closed or reopened right now.
+    @Published var taskBusy: Set<UUID> = []
+    /// What each open task changed so far.
+    @Published var taskChanges: [UUID: TaskChanges] = [:]
+    /// Remarks on a task's changes that were not sent yet.
+    @Published var taskComments: [UUID: [LineComment]] = [:]
+    /// The task whose merge is being confirmed.
+    @Published var mergingTask: UUID?
+    var taskSetups: [UUID: TaskSetup] = [:]
+    /// Parts Backroom is busy with itself: running the check, or git (see PlanActions.swift).
+    @Published var partJobs: [UUID: TaskSetup] = [:]
+    /// Open this task on its changes.
+    var showChangesOf: UUID?
+
+    // Projects as pages (see TeamActions.swift).
+    /// The project picker at the top of the sidebar is open.
+    @Published var pickingProject = false
+    @Published var teams: [UUID: ProjectTeam] = [:]
+    @Published var teamDrafts: [UUID: TeamDraft] = [:]
+    /// Sub-agents found in the projects' own `.claude/agents`.
+    @Published var ownAgents: [UUID: [TeamRole]] = [:]
+
+    // The project's chat, which hands out work (see DispatchActions.swift).
+    /// Chats without a message yet, with their project.
+    var triageTokens: [UUID: UUID] = [:]
+    /// When the owner last did something in a project.
+    var ownerSeen: [UUID: Date] = [:]
+    /// Ended tasks the chat has not been told about, and the chats that are answering such a report.
+    var reports: [UUID: [TaskReport]] = [:]
+    var reportTurns: Set<UUID> = []
+    /// How long a task has to be at rest before it counts as ended (tests use less).
+    var reportDelay = 2.0
+
+    // Settings.
+    @AppStorage("effort") private var effortRaw = Effort.natural.rawValue
+    /// How long one part of the work may get (see WorkLimit).
+    @AppStorage("partMinutes") var partMinutes = WorkLimit().minutes
+    @AppStorage("partLines") var partLines = WorkLimit().lines
+    @AppStorage("partAgents") var partAgents = WorkLimit().agents
+    /// How long Claude may go on by itself, checking itself in between, before it waits for the owner.
+    @AppStorage("aloneMinutes") var aloneMinutes = 30
+    @AppStorage("permMode") private var modeRaw = PermissionMode.auto.rawValue
+    @AppStorage("activeProvider") private var activeProviderRaw = ""
+    @AppStorage("lastProject") var lastProject = ""
+
+    init() {
+        if PermissionMode(rawValue: modeRaw) == nil || (mode == .bypass && !allowBypass) { mode = .auto }
+        for p in projects { loadTeam(p.id) }
+        // Start in the chat of the project used last.
+        let start = projects.first { $0.id.uuidString == lastProject } ?? projects.first
+        selection = start.map { chatSelection($0.id) } ?? .newTask(project: Self.general.id, token: UUID())
+        AppStore.current = self
+        // The window does not wait for the lists. What it shows first is read first.
+        let folders = allProjects.map(\.path)
+        Task.detached(priority: .userInitiated) { for f in folders { ClaudeImport.linkMemory(projectPath: f) } }
+        for p in ([start].compactMap { $0 } + allProjects.filter { $0.id != start?.id }) { refresh(p.id) }
+        reloadClaude()
+        watchIdle()
+    }
+
+    // MARK: Looking things up
+
+    /// General first, then the owner's projects.
+    var allProjects: [Project] { [Self.general] + projects }
+    func project(_ id: UUID) -> Project? { id == Self.general.id ? Self.general : projects.first { $0.id == id } }
+
+    /// Conversations and tasks in which an agent is at work.
+    var workingCount: Int {
+        Set(sessions.values.filter(\.isThinking).map(ObjectIdentifier.init)).count + taskSetups.count
+    }
+
+    // MARK: Settings
+
+    /// Default for new conversations; each one remembers its own.
+    var effort: Effort {
+        get { Effort(rawValue: effortRaw) ?? .natural }
+        set { effortRaw = newValue.rawValue; objectWillChange.send() }
+    }
+
+    var mode: PermissionMode {
+        get { PermissionMode(rawValue: modeRaw) ?? .auto }
+        set { modeRaw = newValue.rawValue; objectWillChange.send() }
+    }
+    /// What the owner can choose from; Bypass has to be allowed in Settings first.
+    var permissionModes: [PermissionMode] { [.auto, .plan] + (allowBypass ? [.bypass] : []) }
+
+    func pick(_ m: PermissionMode, for session: ClaudeSession) {
+        mode = m
+        session.setMode(m)
+    }
+
+    var allowBypass: Bool {
+        get { UserDefaults.standard.bool(forKey: "allowBypass") }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "allowBypass")
+            if !newValue {
+                // New conversations and every open one go back to Auto.
+                if mode == .bypass { mode = .auto }
+                for s in sessions.values where s.mode == .bypass { s.setMode(.auto) }
+            }
+            objectWillChange.send()
+        }
+    }
+
+    var autoCompactSetting: String {
+        get { AutoCompact.setting }
+        set { UserDefaults.standard.set(newValue, forKey: AutoCompact.key); objectWillChange.send() }
+    }
+
+    // MARK: Providers
+
+    var activeProvider: Provider {
+        get { providers.first { $0.id.uuidString == activeProviderRaw } ?? providers.first ?? .deepSeek }
+        set { activeProviderRaw = newValue.id.uuidString; objectWillChange.send() }
+    }
+
+    /// The active provider, or nil when its key is missing.
+    func usableProvider() -> Provider? {
+        let p = activeProvider
+        return hasKey(p) ? p : nil
+    }
+
+    var noKeyMessage: String { "No API key for \(activeProvider.name). Add it in Settings → Providers." }
+
+    func hasKey(_ p: Provider) -> Bool { !p.needsKey || KeyStore.hasKey(p.keychainService) }
+
+    func setProvider(_ p: Provider) {
+        guard let i = providers.firstIndex(where: { $0.id == p.id }), providers[i] != p else { return }
+        providers[i] = p
+        ProviderStore.save(providers)
+    }
+
+    /// Adds a copy of a preset and returns its id.
+    func addProvider(_ preset: Provider) -> UUID {
+        var p = preset
+        p.id = UUID()
+        providers.append(p)
+        ProviderStore.save(providers)
+        return p.id
+    }
+
+    func removeProvider(_ id: UUID) {
+        guard providers.count > 1 else { return }
+        providers.removeAll { $0.id == id }
+        ProviderStore.save(providers)
+    }
+}
