@@ -502,6 +502,16 @@ private struct ChatTranscript: View {
 
     private var theme: AppTheme { .of(colorScheme) }
 
+    private var introduction: String {
+        if session.incognito != nil {
+            return "New incognito session. Runs on \(providerName) in your home folder. The conversation is not saved, and Claude's memory is off."
+        }
+        if project.id == AppStore.general.id {
+            return "New session (General). Runs on \(providerName) in your home folder; move it to a project anytime."
+        }
+        return "New session in \(project.name). Runs on \(providerName); nothing goes to Claude."
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -512,7 +522,7 @@ private struct ChatTranscript: View {
                     if session.loading {
                         LoadingConversation()
                     } else if session.items.isEmpty {
-                        Text(session.incognito != nil ? "New incognito session. Runs on \(providerName) in your home folder. The conversation is not saved, and Claude's memory is off." : project.id == AppStore.general.id ? "New session (General). Runs on \(providerName) in your home folder; move it to a project anytime." : "New session in \(project.name). Runs on \(providerName); nothing goes to Claude.")
+                        Text(introduction)
                             .foregroundStyle(.secondary)
                             .padding(.top, 40)
                             .frame(maxWidth: .infinity)
