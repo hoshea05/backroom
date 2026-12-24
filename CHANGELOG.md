@@ -27,6 +27,8 @@ A review of the whole app: bugs, speed and structure.
 - Tasks: more than eight in one answer were dropped without a word; one that waits for a task listed after it started
   at once; a message to a task that had not started was refused; a role without a description made the whole setup unreadable;
   a waiting task counted as "Setup failed" after a restart.
+- A task whose plan waits for you said "No files changed" and offered to close it, and one with parts to go offered
+  **Merge**. The card now says what it waits for. A turn that fails before it starts says why instead of "unknown".
 - Lists: a new conversation had two entries; deleting or moving a conversation at work could bring it back or cut it off; an older look
   through the Claude Code conversations could replace a newer one; a project could not be dragged to the last place.
 - **Delete** in the sidebar with the project's chat selected threw the whole chat away.

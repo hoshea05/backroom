@@ -190,6 +190,7 @@ extension AppStore {
         if selection == .task(project: t.projectID, id: id) { return }
         let changes = taskChanges[id]
         var text = ["Task [\(t.shortID)] “\(t.title)” has ended: \(state.label).", "It was asked: \(t.request)"]
+        if let waits = t.plan?.waitsFor { text.append("It is not finished. \(waits) The owner decides that on the task's own page; do not send it on.") }
         if let error = t.setupError { text.append("Its copy of the code could not be prepared: \(error)") }
         if let changes, !changes.files.isEmpty {
             text.append("\(changes.files.count) files changed, +\(changes.added) -\(changes.deleted). See them with: git -C '\(t.worktree)' diff \(t.baseCommit)"
@@ -199,7 +200,6 @@ extension AppStore {
         }
         if let r = t.plan?.result {
             if let c = r.check { text.append("Backroom ran \(c.command): \(c.ok ? "passed" : "failed")") }
-            if let why = r.stopped { text.append("It stopped early: \(why)") }
         }
         if let words { text.append("Its last words:\n\(words.suffix(1500))") }
         reports[t.projectID, default: []].append(TaskReport(id: id, text: text.joined(separator: "\n"), changed: changes?.files.isEmpty == false))

@@ -14,6 +14,7 @@ extension SelfTest {
           printf '%.200s\n' "$line" >> "$0.in"
           case "$line" in
           *die*) printf 'Fehler: die Datei fehlt, 找不到文件' >&2; sleep 0.3; kill -9 $$;;
+          *refused*) printf '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No such model"]}\n';;
           *leave*) exit 0;;
           *hold*) ;;
           *) printf '{"type":"assistant","message":{"id":"m","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":1}}}\n{"type":"result","subtype":"success","is_error":false,"modelUsage":{}}\n';;
@@ -57,6 +58,10 @@ extension SelfTest {
             s.send("two", effort: .natural, provider: fakeProvider)
             await wait(10) { !s.busy }
             check("and it goes on", s.running && lines(".starts").count == 2, "\(lines(".starts").count)")
+
+            s.send("refused", effort: .natural, provider: fakeProvider)
+            await wait(10) { !s.busy }
+            check("says why a turn did not start", notes(s).contains("Error: No such model") && s.turnOutcome == .failed, notes(s))
 
             // Messages of Backroom's own in the queue.
             s.send("hold", effort: .natural, provider: fakeProvider, stretch: .next)

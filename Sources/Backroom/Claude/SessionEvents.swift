@@ -286,7 +286,9 @@ extension ClaudeSession {
         } else if redirected {
             // Cut short for a message, which starts the next turn.
         } else if (o["is_error"] as? Bool) == true {
-            items.append(.note(text: "Error: " + ((o["result"] as? String) ?? "unknown")))
+            // A turn that fails before it starts comes with a list instead of a result.
+            let why = (o["result"] as? String) ?? (o["errors"] as? [String])?.joined(separator: "\n") ?? ""
+            items.append(.note(text: "Error: " + (why.isEmpty ? "unknown" : why)))
             paused = true
         } else if !wasCompacting, pending.isEmpty, let limit = autoCompactLimit(), contextUsed > limit,
                   contextUsed > postCompact + 50_000, let effort = startedEffort, let provider = startedProvider {

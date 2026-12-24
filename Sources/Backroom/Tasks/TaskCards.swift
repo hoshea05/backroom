@@ -49,7 +49,7 @@ struct TaskCard: View, Equatable {
     }
 
     /// Changes when the card gets another height.
-    var height: String { "\(task.id)\(state)\(facts.files ?? 0 > 0)\(task.lastWords?.count ?? 0)" }
+    var height: String { "\(task.id)\(state)\(facts.files ?? 0 > 0)\(task.lastWords?.count ?? 0)\(task.plan?.waitsFor ?? "")" }
 
     private var theme: AppTheme { .of(colorScheme) }
     private var changed: Bool { (facts.files ?? 0) > 0 }
@@ -91,6 +91,7 @@ struct TaskCard: View, Equatable {
         case .needsYou: return "It has a question, see below."
         case .interrupted: return "It was stopped in the middle of its work."
         case .setupFailed: return task.setupError ?? ""
+        case .ready where task.plan?.waitsFor != nil: return task.plan?.waitsFor ?? ""
         case .ready:
             let n = facts.files ?? 0
             return (words.isEmpty ? "" : words + "\n") + (n == 0 ? "No files changed." : "\(n) file\(n == 1 ? "" : "s") changed, +\(facts.added) −\(facts.deleted)")
@@ -122,6 +123,8 @@ struct TaskCard: View, Equatable {
         case .setupFailed:
             Button("Try again") { store.setUpTask(task.id) }.buttonStyle(.borderedProminent)
             Button("Look at it") { open() }
+        case .ready where task.plan?.waitsFor != nil:
+            Button("Look at it") { open() }.buttonStyle(.borderedProminent)
         case .ready where changed:
             Button("Merge") { store.mergingTask = task.id }.buttonStyle(.borderedProminent)
                 .help("Put the changes on \(task.baseBranch) as one commit")

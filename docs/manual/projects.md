@@ -28,7 +28,7 @@ General 放不属于任何项目的对话，在你的个人文件夹里运行，
 
 ## 无痕对话（Incognito）
 
-> 只有 Mac 版有，而且只能在 General 里用。
+> 只能在 General 里用。
 
 不想留下记录时，在 General 里点 **New Incognito Session**，或者在任何地方按 ⌥⌘N。对话上方会一直显示 **Incognito**。
 

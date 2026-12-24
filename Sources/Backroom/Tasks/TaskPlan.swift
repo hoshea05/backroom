@@ -65,6 +65,17 @@ struct TaskPlan: Codable, Equatable {
     var part: Part? { parts.indices.contains(current) ? parts[current] : nil }
     var isLast: Bool { current >= parts.count - 1 }
 
+    /// What the owner has to look at before it goes on; nil = it works, or everything is done.
+    var waitsFor: String? {
+        switch state {
+        case .working: return nil
+        case .proposed: return current == 0 ? "Its plan waits for you." : "Part \(current + 1) of \(parts.count) waits for you."
+        case .review:
+            if let why = result?.stopped { return "Part \(current + 1) of \(parts.count) stopped: \(why)" }
+            return isLast ? nil : "Part \(current + 1) of \(parts.count) is finished, the next one waits for you."
+        }
+    }
+
     init(parts: [Part]) { self.parts = parts }
 
     /// A new proposal covers what is still to do; parts that were worked on stay as they are.

@@ -37,6 +37,16 @@ extension SelfTest {
         check("a role with something missing", team?.roles.count == 1 && team?.roles.first?.tools == ["Read", "Grep"]
               && team?.roles.first?.description == "Check the rules.")
 
+        // A plan that waits is not a finished task.
+        var plan = TaskPlan(parts: [.init(title: "a"), .init(title: "b")])
+        check("a proposed plan waits", plan.waitsFor == "Its plan waits for you.")
+        plan.begin(0, before: "")
+        check("not while it works", plan.waitsFor == nil)
+        plan.state = .review
+        check("part 1 of 2 is not the end", plan.waitsFor?.contains("Part 1 of 2 is finished") == true)
+        plan.current = 1
+        check("the last one is", plan.waitsFor == nil)
+
         // Money.
         var p = fakeProvider
         p.mainPrice = .init(cacheHit: 1, input: 10, output: 100)
