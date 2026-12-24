@@ -51,6 +51,11 @@ enum SelfTest {
             runManualTest()
             return
         }
+        if env["BACKROOM_SELFTEST_MARKDOWN"] != nil { runMarkdownTest(env["BACKROOM_SELFTEST_OUT"]) }
+        if env["BACKROOM_SELFTEST_SCROLL"] != nil {
+            Task { @MainActor in await runScrollTest(dir) }
+            return
+        }
         if env["BACKROOM_SELFTEST_SAFETY"] != nil {
             runSafetyTest(dir)
             return
@@ -92,24 +97,14 @@ enum SelfTest {
                 }
             }.padding(16).frame(width: 640).background(Color(nsColor: .windowBackgroundColor))
                 .environment(\.textZoom, Double(env["BACKROOM_SELFTEST_ZOOM"] ?? "1") ?? 1)
-            let r = ImageRenderer(content: view)
-            if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-               let png = rep.representation(using: .png, properties: [:]) {
-                try? png.write(to: URL(fileURLWithPath: out)); print("RENDERED")
-            }
+            snapshot(view, out, dark: env["BACKROOM_SELFTEST_DARK"] != nil)
             exit(0)
         }
         if let out = env["BACKROOM_SELFTEST_RENDER"] {
             let store = AppStore()
             let md = env["BACKROOM_SELFTEST_MD"].flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? FAQView.faq(store.activeProvider); let view = MarkdownView(text: md).padding(24).frame(width: 640)
                 .background(Color(nsColor: .windowBackgroundColor))
-            let r = ImageRenderer(content: view)
-            r.scale = 1
-            if let img = r.nsImage, let tiff = img.tiffRepresentation,
-               let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
-                try? png.write(to: URL(fileURLWithPath: out))
-                print("RENDERED", out)
-            }
+            snapshot(view, out, dark: env["BACKROOM_SELFTEST_DARK"] != nil)
             exit(0)
         }
         if let file = env["BACKROOM_SELFTEST_HANDOFF"] {
@@ -1213,6 +1208,303 @@ enum SelfTest {
 
     /// Replays what Claude Code 2.1.357 writes when a message arrives during a turn and when
     /// sub-agents run in the background.
+    /// A long conversation in a real window: what is laid out, and how long the main thread is
+    /// busy per scroll step and streamed piece, with and without ChatWindow. Times are printed,
+    /// not checked. BACKROOM_SELFTEST_OUT=<png> saves the window.
+    private static func runScrollTest(_ dir: String) async {
+        var failed = 0
+        func check(_ name: String, _ ok: Bool) { print(ok ? "PASS" : "FAIL", name); if !ok { failed += 1 } }
+
+        // Which rows are shown.
+        let page = ChatWindow.page, fit = page / ChatWindow.weight("x")
+        var rows = (0..<fit * 5).map { ChatItem.assistant(id: "\($0)", text: "x") }
+        let w = ChatWindow()
+        func start(_ following: Bool) -> Int { w.start(rows, following: following, weight: \.weight) }
+        check("opens on the newest page", start(true) == fit * 4)
+        w.showEarlier(rows, before: fit * 4, weight: \.weight)
+        check("one page earlier", start(false) == fit * 3)
+        rows += (0..<fit).map { .assistant(id: "n\($0)", text: "x") }
+        check("stays put while reading above", start(false) == fit * 3)
+        check("drops old rows at the bottom", start(true) == fit * 5)
+        rows.append(.assistant(id: "long", text: String(repeating: "x", count: page * 2000)))
+        check("a very long message is shown", start(true) == rows.count - 1)
+        rows = [.assistant(id: "a", text: "x")]
+        check("a short conversation is shown in full", start(true) == 0)
+
+        var items: [ChatItem] = []
+        let reply = """
+        ## What changed
+        The parser now keeps **every** line and `Rules.swift` reads the list once, so opening is faster.
+
+        - first point with some `code` in it
+        - second point, a little longer than the first one so that it wraps in a narrow window
+
+        ```swift
+        func load(_ path: String) -> [Rule] {
+            guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
+            return text.split(separator: "\\n").map { Rule(String($0)) }
+        }
+        ```
+
+        这一段是中文，用来测试长对话里的换行和排版，内容本身没有意义。
+        """
+        for i in 0..<200 {
+            items.append(.user(text: "Question \(i): please look at the parser again"))
+            for t in 0..<3 {
+                items.append(.tool(id: "\(i)-\(t)", name: "Bash", summary: "swift build", result: "ok", isError: false))
+            }
+            items.append(.assistant(id: "\(i)", text: reply))
+        }
+        let after = await scrollRun("newest page", items, dir, out: ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_OUT"]) {
+            check("adds earlier messages in place", $0)
+        }
+        ChatWindow.page = 1_000_000
+        let before = await scrollRun("everything", items, dir, out: nil)
+        ChatWindow.page = page
+        check("the chat fills the window", after > 700)
+        check("only a part is laid out", after < before / 3)
+        print(failed == 0 ? "SCROLL OK" : "SCROLL FAILED \(failed)")
+        exit(failed == 0 ? 0 : 1)
+    }
+
+    /// Draws a view into a PNG, native text views too (ImageRenderer leaves those out).
+    private static func snapshot(_ view: some View, _ out: String, dark: Bool) {
+        let content = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 400),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.contentView = content
+        window.setContentSize(content.fittingSize)
+        window.orderFrontRegardless()
+        for _ in 0..<5 {
+            content.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        guard let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return print("NOT RENDERED") }
+        content.cacheDisplay(in: content.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+        window.orderOut(nil)
+        print("RENDERED", out, Int(content.bounds.width), "x", Int(content.bounds.height))
+    }
+
+    /// Checks the Markdown parser. With a folder in `out`, also draws a sample in light and dark.
+    private static func runMarkdownTest(_ out: String?) -> Never {
+        var failed = 0
+        func check(_ name: String, _ ok: Bool) { print(ok ? "PASS" : "FAIL", name); if !ok { failed += 1 } }
+        func parse(_ s: String) -> [MDBlock] { MarkdownParser.parse(s) }
+        check("bold next to Chinese punctuation",
+              parse("**注意：**请看 `a**b` 和**“重点”**内容") == [.paragraph([
+                .strong([.text("注意：")]), .text("请看 "), .code("a**b"), .text(" 和"), .strong([.text("“重点”")]), .text("内容")])])
+        check("lines of Chinese join without a space", parse("中文\n换行 a\nb") == [.paragraph([.text("中文换行 a b")])])
+        check("a list with code and tasks", parse("1. a\n   ```sh\n   ls\n   ```\n2. - [x] b") == [.list(start: 1, tight: true, [
+            MDItem(checked: nil, blocks: [.paragraph([.text("a")]), .code(language: "sh", "ls")]),
+            MDItem(checked: nil, blocks: [.list(start: nil, tight: true, [MDItem(checked: true, blocks: [.paragraph([.text("b")])])])]),
+        ])])
+        check("a table", parse("| a | b |\n|:-:|--:|\n| 1 | 2 |") == [.table([.center, .right], [[[.text("a")], [.text("b")]], [[.text("1")], [.text("2")]]])])
+        check("half a code block, as while it is written", parse("```py\nx = 1") == [.code(language: "py", "x = 1")])
+        let code = "let x = \"a\" // b"
+        check("code is coloured", CodeHighlighter.pieces(code, language: "swift").map { (code as NSString).substring(with: $0.range) } == ["let", "\"a\"", "// b"])
+        // A reply that grows piece by piece ends up like one that is drawn at once.
+        func look(_ parts: [MDPart]) -> [String] {
+            parts.map { part in
+                switch part.content {
+                case .text(let s): return "text " + s.string
+                case .table(let s, _): return "table " + s.string
+                case .code(let language, let s): return "code \(language) \(part.indent) " + s.string
+                case .image(let url): return "image " + url.path
+                case .rule: return "rule"
+                }
+            }
+        }
+        let long = Array(repeating: markdownSample, count: 3).joined(separator: "\n\n")
+        var same = true
+        for end in stride(from: 1, through: long.count, by: 7) {
+            let text = String(long.prefix(end))
+            if look(MarkdownText.parts(text, size: 14)) != look(MarkdownText.whole(text, size: 14, base: nil).parts) {
+                print("differs at", end); same = false; break
+            }
+        }
+        check("a growing reply looks the same as a finished one", same)
+        if let out {
+            let view = MarkdownView(text: markdownSample).padding(24).frame(width: 768).background(Color(nsColor: .windowBackgroundColor))
+            snapshot(view, out + "/light.png", dark: false)
+            snapshot(view, out + "/dark.png", dark: true)
+        }
+        print(failed == 0 ? "MARKDOWN OK" : "MARKDOWN FAILED \(failed)")
+        exit(failed == 0 ? 0 : 1)
+    }
+
+    private static let markdownSample = """
+    # 标题一 Heading one
+    A paragraph with **bold**, *italic*, ~~struck~~ text, `inline code` and a [link](https://example.com). It is long enough to wrap onto a second line, so that the space between the lines can be seen, and `a longer piece of inline code that may wrap` too.
+
+    **注意：**这一段是中文，用来检查 `代码` 和标点旁边的**加粗**效果，也要足够长，才能看到换行以后的行距是否合适，读起来是不是舒服。
+    ## Heading two
+    - first point
+    - second point with `code` that is long enough to wrap onto the next line, which has to start under the text and not under the bullet
+      - nested point
+        - third level
+      - another one
+    - last point
+
+    ### Heading three
+    1. Run the build:
+       ```bash
+       cd ~/project && swift build -c release # quiet
+       ```
+    2. Then look at the result.
+
+       A second paragraph in the same item.
+    10. Tenth
+
+    - [x] done
+    - [ ] still open
+
+    > A quote with **bold** text that is long enough to wrap onto a second line, so that the bar at its left can be checked.
+    >
+    > > And a quote in it.
+
+    ```swift
+    /// Loads the rules.
+    @MainActor func load(_ path: String) async throws -> [Rule] {
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return [] } // a long line that needs to scroll sideways
+        return text.split(separator: "\\n").map { Rule(String($0), weight: 1.5) }
+    }
+    ```
+
+    | File | 说明 | Lines |
+    |:-----|:----:|------:|
+    | `Rules.swift` | reads the list **once** | 120 |
+    | `MarkdownText.swift` | 把 Markdown 变成文字，这一格比较长，需要换行才能放得下全部的内容 | 1,024 |
+
+    ---
+
+    ```
+    plain text without a language
+    ```
+    ```diff
+    + added
+    - removed
+    ```
+    The end.
+    """
+
+    /// Prints the timings and returns the height of what was laid out.
+    private static func scrollRun(_ name: String, _ items: [ChatItem], _ dir: String, out: String?,
+                                  earlier: ((Bool) -> Void)? = nil) async -> CGFloat {
+        func ms(_ work: () -> Void) -> Double {
+            let t = CACurrentMediaTime()
+            work()
+            return (CACurrentMediaTime() - t) * 1000
+        }
+        func line(_ what: String, _ times: [Double]) {
+            guard !times.isEmpty else { return }
+            let sorted = times.sorted()
+            print(String(format: "TIME %@ | %@: median %.1f ms, 95%% %.1f ms, worst %.1f ms (%d)", name, what,
+                         sorted[sorted.count / 2], sorted[sorted.count * 95 / 100], sorted.last ?? 0, sorted.count))
+        }
+        let project = Project(name: "x", path: dir)
+        let session = ClaudeSession(project: project)
+        session.items = items
+        let follow = ScrollFollow()
+        let view = ChatTranscript(session: session, project: project, providerName: "Test", follow: follow)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        func update() {
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            CATransaction.flush()
+            RunLoop.main.run(mode: .default, before: Date())
+        }
+        line("open", [ms {
+            window.contentView = NSHostingView(rootView: view)
+            window.orderFrontRegardless()
+            update()
+        }])
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        update()
+
+        func scrollView(in v: NSView?) -> NSScrollView? {
+            guard let v else { return nil }
+            if let s = v as? NSScrollView { return s }
+            for sub in v.subviews { if let s = scrollView(in: sub) { return s } }
+            return nil
+        }
+        guard let scroll = scrollView(in: window.contentView), let doc = scroll.documentView else {
+            print("no scroll view")
+            return 0
+        }
+        let height = doc.frame.height
+        print("SIZE \(name): \(Int(height)) pt")
+        if let out, let content = window.contentView, let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+            content.cacheDisplay(in: content.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+        }
+
+        var steps: [Double] = [], clicks: [Double] = [], pieces: [Double] = []
+        let clip = scroll.contentView
+        let up: CGFloat = doc.isFlipped ? -40 : 40
+        var end = CACurrentMediaTime() + 12
+        // Up for a while, then down again, within what is laid out.
+        let count = Int(ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_STEPS"] ?? "") ?? 60
+        for i in 0..<count where CACurrentMediaTime() < end {
+            let up = (i / 30) % 2 == 0 ? up : -up
+            steps.append(ms {
+                clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: clip.bounds.origin.y + up))
+                scroll.reflectScrolledClipView(clip)
+                update()
+            })
+            clicks.append(ms { _ = window.contentView?.hitTest(NSPoint(x: 450, y: 350)) })
+            await Task.yield()
+        }
+        line("scroll step", steps)
+        line("find what is under the pointer", clicks)
+        end = CACurrentMediaTime() + 8
+        // A reply that grows, as it does while Claude writes.
+        let written = Array(repeating: "Some **bold** words, `code` and more text to fill the lines of a reply.\n\n- a point\n\n```swift\nlet x = 1 // one\n```\n\n", count: 12).joined()
+        for i in 0..<100 where CACurrentMediaTime() < end {
+            pieces.append(ms {
+                session.items[session.items.count - 1] = .assistant(id: "199", text: String(written.prefix((i + 1) * 15)))
+                update()
+            })
+            await Task.yield()
+        }
+        line("streamed piece", pieces)
+        // How a longer page and a longer reply count.
+        if ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_STEPS"] != nil, out != nil {
+            for size in [5_000, 20_000, 60_000] {
+                let long = String(String(repeating: written, count: 80).prefix(size))
+                var times: [Double] = []
+                for i in 0...20 {
+                    times.append(ms {
+                        session.items[session.items.count - 1] = .assistant(id: "199", text: long + String(written.prefix(i * 15)))
+                        update()
+                    })
+                    await Task.yield()
+                }
+                line("first piece at \(size) characters", [times.removeFirst()])
+                line("streamed piece at \(size) characters", times)
+            }
+        }
+        // Resting near the top adds earlier messages without moving what is on screen.
+        if let earlier {
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: doc.isFlipped ? 60 : doc.frame.height - clip.bounds.height - 60))
+            scroll.reflectScrolledClipView(clip)
+            update()
+            let place = follow.distanceFromBottom, was = doc.frame.height
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            update()
+            print("EARLIER \(Int(was)) -> \(Int(doc.frame.height)) pt, place \(Int(place)) -> \(Int(follow.distanceFromBottom))")
+            earlier(doc.frame.height > was + 500 && abs(follow.distanceFromBottom - place) < 2)
+        }
+        window.orderOut(nil)
+        window.contentView = nil
+        return height
+    }
+
     private static func runQueueTest(_ dir: String) {
         let script = dir + "/fake-claude-queue.sh"
         let body = #"""

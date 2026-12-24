@@ -1,5 +1,4 @@
 import SwiftUI
-import MarkdownUI
 
 /// The user manual: the Markdown pages in `docs/manual`, which are also read on GitHub.
 /// `build-app.sh` copies the folder into the app.
@@ -92,10 +91,8 @@ struct ManualView: View {
     }
 
     private func content(_ page: Manual.Page, _ manual: Manual) -> some View {
-        Markdown(page.text, baseURL: manual.folder, imageBaseURL: manual.folder)
-            .markdownTheme(MarkdownView.theme(size: 14 * textZoom))
-            .markdownImageProvider(ManualImages())
-            .textSelection(.enabled)
+        MarkdownView(text: page.text, base: manual.folder)
+            .environment(\.textZoom, textZoom)
             .frame(maxWidth: 720, alignment: .leading)
             .padding(.horizontal, 32).padding(.vertical, 28)
             .frame(maxWidth: .infinity)
@@ -104,18 +101,6 @@ struct ManualView: View {
                 if manual.page(url.lastPathComponent) != nil { current = url.lastPathComponent }
                 return .handled
             })
-    }
-}
-
-/// Pictures that come with the manual; nothing is fetched.
-private struct ManualImages: ImageProvider {
-    @ViewBuilder func makeImage(url: URL?) -> some View {
-        if let url, url.isFileURL, let image = NSImage(contentsOf: url) {
-            Image(nsImage: image).resizable().scaledToFit()
-                .frame(maxWidth: image.size.width)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
-        }
     }
 }
 

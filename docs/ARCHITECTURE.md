@@ -27,6 +27,13 @@ Backroom.app (SwiftUI)
 - `ProviderCall.swift`: small calls to the fast model, e.g. `DepthJudge`, which rates a message while Claude
   already works on it; `apply_flag_settings` changes the depth in the middle of a turn.
 - `ContentView.swift`: sidebar, chat, approval bar, toolbar (level, thinking, New Task), settings.
+- `MarkdownParser.swift` (cmark-gfm to a small tree), `MarkdownText.swift` (tree to attributed text),
+  `CodeHighlighter.swift` and `MarkdownView.swift`: replies as native text. Prose up to the next code
+  block is one NSTextView, because every extra view costs time in each scroll step.
+- `ChatWindow.swift`: which part of a long conversation is laid out (the newest page, earlier ones on
+  request). The rows are in a plain VStack, so laying out all of them blocks the main thread.
+- `ScrollFollow.swift`: where the chat is scrolled to, read from its NSScrollView, so a scroll step
+  updates no SwiftUI view.
 - `Providers.swift`: provider profiles (`~/.claude-ds/backroom-providers.json`); keys in the
   login Keychain via `/usr/bin/security`, read by Claude Code's `apiKeyHelper`.
 - `SessionIndex.swift`: lists past conversations from Claude Code's transcripts
@@ -109,4 +116,3 @@ turn uses the new setting without losing the conversation.
 - Tasks are local: other machines do not see them, and cannot send while one is open here.
 - Side chats are kept until Backroom quits.
 - Tasks need a git repository with a commit and without submodules.
-- Markdown rendering is inline-only (no tables or headings yet).

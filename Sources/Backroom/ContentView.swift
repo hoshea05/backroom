@@ -492,15 +492,12 @@ struct ChatView: View {
 
 /// The conversation itself. Separate from ChatView so typing, menus and other window updates do
 /// not lay out the whole history again; finished messages are skipped while a reply streams.
-private struct ChatTranscript: View {
-    @Environment(\.colorScheme) private var colorScheme
+struct ChatTranscript: View {
     @ObservedObject var session: ClaudeSession
     let project: Project
     let providerName: String
     let follow: ScrollFollow
-    @State private var showJumpToBottom = false
-
-    private var theme: AppTheme { .of(colorScheme) }
+    @StateObject private var window = ChatWindow()
 
     private var introduction: String {
         if session.incognito != nil {
@@ -517,7 +514,7 @@ private struct ChatTranscript: View {
             ScrollView {
                 VStack(spacing: 0) {
                 // A plain VStack (not lazy): LazyVStack rows could stay blank when the chat
-                // grew or loaded until scrolled; conversations are small enough to lay out.
+                // grew or loaded until scrolled. ChatWindow keeps the number of rows small.
                 VStack(alignment: .leading, spacing: 16) {
                     if session.loading {
                         LoadingConversation()
@@ -528,7 +525,11 @@ private struct ChatTranscript: View {
                             .frame(maxWidth: .infinity)
                     }
                     let blocks = DisplayBlock.group(session.items)
-                    ForEach(blocks) { block in
+                    let start = window.start(blocks, following: follow.distanceFromBottom < 80, weight: \.weight)
+                    if start > 0 {
+                        EarlierMessages { showEarlier() }
+                    }
+                    ForEach(blocks[start...]) { block in
                         switch block {
                         case .single(let item): ItemView(item: item).equatable().id(item.id)
                         case .tools(let id, let items):
@@ -544,58 +545,27 @@ private struct ChatTranscript: View {
                         }
                     }
                 }
-                // The newest-message anchor lives outside the message stack so its geometry is
-                // always reported, even after scrolling far up in a long conversation.
-                Color.clear.frame(height: 1).id("bottom")
-                    .background(GeometryReader { g in
-                        Color.clear.preference(key: ChatMetricsKey.self,
-                                               value: ChatMetrics(y: g.frame(in: .named("chat")).minY))
-                    })
+                Color.clear.frame(height: 20).id("bottom")   // the margin below the newest message
                 }
+                .background(ScrollWatcher(follow: follow))
                 // A comfortable reading width, centered, like the Claude app.
                 .frame(maxWidth: ChatLayout.width)
-                .padding(.horizontal, 28).padding(.vertical, 20)
+                .padding(.horizontal, 28).padding(.top, 20)
                 .frame(maxWidth: .infinity)
             }
-            .coordinateSpace(name: "chat")
             .defaultScrollAnchor(.bottom)
             // Recreate the scroll view once history has loaded: a LazyVStack that fills in
             // after the scroll view appeared could stay blank until scrolled.
             .id(session.loading)
-            .background(GeometryReader { geo in
-                Color.clear
-                    .onAppear { follow.viewport = geo.size.height }
-                    .onChange(of: geo.size) { _, s in
-                        follow.viewport = s.height
-                        updateJumpToBottom()
-                    }
-            })
-            .onPreferenceChange(ChatMetricsKey.self) { m in
-                follow.markerY = m.y
-                updateJumpToBottom()
-            }
             .overlay(alignment: .bottomTrailing) {
-                if showJumpToBottom {
-                    Button {
-                        withAnimation(Motion.quick) {
-                            proxy.scrollTo("bottom", anchor: .bottom)
-                        }
-                    } label: {
-                        Image(systemName: "arrow.down")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(theme.accent)
-                            .frame(width: 32, height: 32)
-                            .background(Circle().fill(theme.dark ? Color(hex: 0x1B2542) : Color.white))
-                            .overlay(Circle().stroke(theme.dark ? Color.white.opacity(0.22) : Color.black.opacity(0.12)))
-                            .shadow(color: .black.opacity(theme.dark ? 0.35 : 0.18), radius: 8, y: 3)
+                JumpToBottomButton(follow: follow) {
+                    window.reset()
+                    DispatchQueue.main.async {
+                        withAnimation(Motion.quick) { proxy.scrollTo("bottom", anchor: .bottom) }
                     }
-                    .buttonStyle(.plain)
-                    .help("Jump to the newest message")
-                    .padding(.trailing, 18)
-                    .padding(.bottom, 10)
-                    .transition(.opacity)
                 }
             }
+            .onReceive(follow.restingNearTop) { showEarlier() }
             // Follow the reply while it streams (text grows in place, so count alone misses it),
             // but only when the owner is already at the bottom so scrolling up stays put.
             // Sending a message jumps to the bottom once; a queued message or a new turn
@@ -607,7 +577,11 @@ private struct ChatTranscript: View {
                     return
                 }
                 guard follow.distanceFromBottom < 80 else { return }
-                DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
+                let moves = follow.movesUp
+                DispatchQueue.main.async {
+                    // Scrolled up in the meantime: stay there.
+                    if follow.movesUp == moves { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
             }
             .onChange(of: session.busy) { _, busy in
                 if !busy && follow.distanceFromBottom < 80 {
@@ -616,10 +590,10 @@ private struct ChatTranscript: View {
             }
             .onAppear { DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) } }
             // Moving the window to another display changes the scroll view's geometry/backing;
-            // macOS then nudges the offset up a little, so pin it back to the newest message.
-            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification)) { _ in pinBottom(proxy) }
-            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeBackingPropertiesNotification)) { _ in pinBottom(proxy) }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in pinBottom(proxy) }
+            // macOS then nudges the offset up a little, so pin it back unless you read further up.
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification)) { _ in if !follow.away { pinBottom(proxy) } }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeBackingPropertiesNotification)) { _ in if !follow.away { pinBottom(proxy) } }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in if !follow.away { pinBottom(proxy) } }
             // Resizing reflows the chat: stay pinned to the newest message when following,
             // and leave the position alone when scrolled up.
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification)) { _ in
@@ -628,12 +602,12 @@ private struct ChatTranscript: View {
         }
     }
 
-    /// Show the jump-to-bottom arrow once the newest message is well below the viewport.
-    private func updateJumpToBottom() {
-        let should = follow.distanceFromBottom > 260
-        if should != showJumpToBottom {
-            withAnimation(Motion.quick) { showJumpToBottom = should }
-        }
+    private func showEarlier() {
+        let blocks = DisplayBlock.group(session.items)
+        let start = window.start(blocks, following: false, weight: \.weight)
+        guard start > 0 else { return }
+        follow.holdPlace()
+        window.showEarlier(blocks, before: start, weight: \.weight)
     }
 
     /// Re-pin the chat to the newest message after the window moves to another display
@@ -644,6 +618,17 @@ private struct ChatTranscript: View {
                 proxy.scrollTo("bottom", anchor: .bottom)
             }
         }
+    }
+}
+
+/// On top of a long conversation, whose earlier part is not laid out until asked for.
+private struct EarlierMessages: View {
+    let show: () -> Void
+    var body: some View {
+        Button("Show earlier messages", action: show)
+            .buttonStyle(.borderless)
+            .ui(13)
+            .frame(maxWidth: .infinity)
     }
 }
 
@@ -725,7 +710,7 @@ struct ItemView: View, Equatable {
         case .assistant(_, let text):
             // A plan is shown as a card, not as the data it came in.
             let text = TaskPlan.visible(text)
-            if !text.isEmpty { VStack(alignment: .leading, spacing: 4) {
+            if !text.isEmpty { VStack(alignment: .leading, spacing: 8) {
                 MarkdownView(text: text)
                 Button {
                     NSPasteboard.general.clearContents()
@@ -948,18 +933,32 @@ struct ImportedView: View {
     let info: SessionInfo
     let project: Project
     let onContinue: () -> Void
+    @StateObject private var window = ChatWindow()
+    @State private var follow = ScrollFollow()
+
+    private func showEarlier() {
+        let start = window.start(session.items, following: false, weight: \.weight)
+        guard start > 0 else { return }
+        follow.holdPlace()
+        window.showEarlier(session.items, before: start, weight: \.weight)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     if session.loading { LoadingConversation() }
-                    ForEach(session.items) { ItemView(item: $0).equatable() }
+                    let items = session.items
+                    let start = window.start(items, following: false, weight: \.weight)
+                    if start > 0 { EarlierMessages { showEarlier() } }
+                    ForEach(items[start...]) { ItemView(item: $0).equatable() }
                 }
+                .background(ScrollWatcher(follow: follow))
                 .padding(16)
             }
             .defaultScrollAnchor(.bottom)
             .id(session.loading)
+            .onReceive(follow.restingNearTop) { showEarlier() }
             Divider()
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -1126,22 +1125,6 @@ struct ModeChip: View {
 }
 
 /// Vertical position of the newest-message anchor in the scroll viewport, for the jump-to-bottom arrow.
-private struct ChatMetrics: Equatable {
-    var y: CGFloat = 0
-}
-private struct ChatMetricsKey: PreferenceKey {
-    static var defaultValue = ChatMetrics()
-    static func reduce(value: inout ChatMetrics, nextValue: () -> ChatMetrics) { value = nextValue() }
-}
-/// Reference box so per-scroll measurements do not invalidate any view.
-private final class ScrollFollow {
-    /// A message was just sent: jump to the newest message once.
-    var jumpOnSend = false
-    var markerY: CGFloat = 0
-    var viewport: CGFloat = 0
-    var distanceFromBottom: CGFloat { markerY - viewport }
-}
-
 /// Decoded pictures, so a redraw does not decode them again. The size is part of the key: a
 /// remote picture starts empty and arrives later under the same name.
 @MainActor
@@ -1172,6 +1155,17 @@ enum QuickLook {
     }
 }
 
+extension ChatItem {
+    /// Space it takes in the chat, see ChatWindow. Long input, reasoning and results are folded.
+    var weight: Int {
+        switch self {
+        case .assistant(_, let text): return ChatWindow.weight(text)
+        case .user(_, let text, let images, _): return min(8, ChatWindow.weight(text)) + (images.isEmpty ? 0 : 5)
+        default: return 1
+        }
+    }
+}
+
 /// Consecutive tool calls (and their allow/deny notes) fold into one line, like Claude.
 enum DisplayBlock: Identifiable {
     case single(ChatItem)
@@ -1182,6 +1176,12 @@ enum DisplayBlock: Identifiable {
         case .single(let i): return i.id
         case .tools(let id, _): return id
         }
+    }
+
+    /// Space it takes in the chat, see ChatWindow. Folded steps are one line.
+    var weight: Int {
+        if case .single(let item) = self { return item.weight }
+        return 1
     }
 
     static func isFoldable(_ item: ChatItem) -> Bool {
