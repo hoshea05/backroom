@@ -1088,16 +1088,16 @@ enum SelfTest {
         func check(_ name: String, _ ok: Bool) { print(ok ? "PASS" : "FAIL", name); if !ok { failed += 1 } }
 
         // Which rows are shown.
-        let page = ChatWindow.page
-        var rows = (0..<page * 5).map { ChatItem.assistant(id: "\($0)", text: "x") }
+        let page = ChatWindow.page, fit = page / ChatWindow.weight("x")
+        var rows = (0..<fit * 5).map { ChatItem.assistant(id: "\($0)", text: "x") }
         let w = ChatWindow()
         func start(_ following: Bool) -> Int { w.start(rows, following: following, weight: \.weight) }
-        check("opens on the newest page", start(true) == page * 4)
-        w.showEarlier(rows, before: page * 4, weight: \.weight)
-        check("one page earlier", start(false) == page * 3)
-        rows += (0..<page).map { .assistant(id: "n\($0)", text: "x") }
-        check("stays put while reading above", start(false) == page * 3)
-        check("drops old rows at the bottom", start(true) == page * 5)
+        check("opens on the newest page", start(true) == fit * 4)
+        w.showEarlier(rows, before: fit * 4, weight: \.weight)
+        check("one page earlier", start(false) == fit * 3)
+        rows += (0..<fit).map { .assistant(id: "n\($0)", text: "x") }
+        check("stays put while reading above", start(false) == fit * 3)
+        check("drops old rows at the bottom", start(true) == fit * 5)
         rows.append(.assistant(id: "long", text: String(repeating: "x", count: page * 2000)))
         check("a very long message is shown", start(true) == rows.count - 1)
         rows = [.assistant(id: "a", text: "x")]
@@ -1127,7 +1127,9 @@ enum SelfTest {
             }
             items.append(.assistant(id: "\(i)", text: reply))
         }
-        let after = await scrollRun("newest page", items, dir, out: ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_OUT"])
+        let after = await scrollRun("newest page", items, dir, out: ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_OUT"]) {
+            check("adds earlier messages in place", $0)
+        }
         ChatWindow.page = 1_000_000
         let before = await scrollRun("everything", items, dir, out: nil)
         ChatWindow.page = page
@@ -1138,7 +1140,8 @@ enum SelfTest {
     }
 
     /// Prints the timings and returns the height of what was laid out.
-    private static func scrollRun(_ name: String, _ items: [ChatItem], _ dir: String, out: String?) async -> CGFloat {
+    private static func scrollRun(_ name: String, _ items: [ChatItem], _ dir: String, out: String?,
+                                  earlier: ((Bool) -> Void)? = nil) async -> CGFloat {
         func ms(_ work: () -> Void) -> Double {
             let t = CACurrentMediaTime()
             work()
@@ -1147,13 +1150,14 @@ enum SelfTest {
         func line(_ what: String, _ times: [Double]) {
             guard !times.isEmpty else { return }
             let sorted = times.sorted()
-            print(String(format: "TIME %@ | %@: median %.1f ms, worst %.1f ms (%d)", name, what,
-                         sorted[sorted.count / 2], sorted.last ?? 0, sorted.count))
+            print(String(format: "TIME %@ | %@: median %.1f ms, 95%% %.1f ms, worst %.1f ms (%d)", name, what,
+                         sorted[sorted.count / 2], sorted[sorted.count * 95 / 100], sorted.last ?? 0, sorted.count))
         }
         let project = Project(name: "x", path: dir)
         let session = ClaudeSession(project: project)
         session.items = items
-        let view = ChatTranscript(session: session, project: project, providerName: "Test", follow: ScrollFollow())
+        let follow = ScrollFollow()
+        let view = ChatTranscript(session: session, project: project, providerName: "Test", follow: follow)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -1212,6 +1216,17 @@ enum SelfTest {
             await Task.yield()
         }
         line("streamed piece", pieces)
+        // Resting near the top adds earlier messages without moving what is on screen.
+        if let earlier {
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: doc.isFlipped ? 60 : doc.frame.height - clip.bounds.height - 60))
+            scroll.reflectScrolledClipView(clip)
+            update()
+            let place = follow.distanceFromBottom, was = doc.frame.height
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            update()
+            print("EARLIER \(Int(was)) -> \(Int(doc.frame.height)) pt, place \(Int(place)) -> \(Int(follow.distanceFromBottom))")
+            earlier(doc.frame.height > was + 500 && abs(follow.distanceFromBottom - place) < 2)
+        }
         window.orderOut(nil)
         window.contentView = nil
         return height

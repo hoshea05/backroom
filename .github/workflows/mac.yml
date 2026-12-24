@@ -53,7 +53,7 @@ jobs:
       # Last, because it is slow: also prints how long scrolling takes with the whole chat laid out.
       - name: Long conversation
         timeout-minutes: 5
-        run: BACKROOM_SELFTEST_DIR="$(mktemp -d)" BACKROOM_SELFTEST_SCROLL=1 BACKROOM_SELFTEST_OUT="$PWD/dist/long-chat.png" .build/debug/Backroom
+        run: BACKROOM_SELFTEST_DIR="$(mktemp -d)" BACKROOM_SELFTEST_SCROLL=1 BACKROOM_SELFTEST_OUT="$PWD/dist/long-chat.png" .build/release/Backroom
       - uses: actions/upload-artifact@v4
         with:
           name: long-chat

@@ -29,6 +29,8 @@ Backroom.app (SwiftUI)
 - `ContentView.swift`: sidebar, chat, approval bar, toolbar (level, thinking, New Task), settings.
 - `ChatWindow.swift`: which part of a long conversation is laid out (the newest page, earlier ones on
   request). The rows are in a plain VStack, so laying out all of them blocks the main thread.
+- `ScrollFollow.swift`: where the chat is scrolled to, read from its NSScrollView, so a scroll step
+  updates no SwiftUI view.
 - `Providers.swift`: provider profiles (`~/.claude-ds/backroom-providers.json`); keys in the
   login Keychain via `/usr/bin/security`, read by Claude Code's `apiKeyHelper`.
 - `SessionIndex.swift`: lists past conversations from Claude Code's transcripts

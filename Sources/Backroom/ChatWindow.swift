@@ -5,15 +5,18 @@ import Combine
 /// Laying out a long conversation in full blocks the main thread on every scroll step, so the
 /// window stops answering. A LazyVStack is no way out: its rows could stay blank (see git log).
 final class ChatWindow: ObservableObject {
-    /// Rows count by the space they take, about one per tool line or 400 bytes of text. A page is
-    /// more than the tallest screen shows.
-    static var page = 80
+    /// Rows count by their height, one for each 35 points or so. A page is a few screens: every
+    /// view that is laid out costs time in every frame, also far outside the window.
+    static var page = 100
 
     /// The first row shown. It stays the same while a reply streams, so nothing moves under the
     /// reader.
     private var firstID: String?
 
-    static func weight(_ text: String) -> Int { 1 + text.utf8.count / 400 }
+    static func weight(_ text: String) -> Int {
+        let breaks = text.utf8.reduce(0) { $1 == 0x0A ? $0 + 1 : $0 }
+        return 2 + (text.utf8.count / 110 + breaks) * 6 / 10
+    }
 
     /// Index of the first row to show. `following`: the reader is at the newest message, so rows
     /// that have piled up above can go.
