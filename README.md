@@ -2,9 +2,9 @@
 
 A small desktop app for **macOS and Windows** that runs **Claude Code on cheaper models**
 (DeepSeek by default). It shows your projects and conversations like the Claude app, asks before
-risky actions, and adds one **Effort** switch: Quick just does it, Standard plans and tests, and
-Thorough also has a fast reviewer check the change. On macOS, several agents can work on one project
-at once, each in its own copy of the code. No Anthropic account is used.
+risky actions, and keeps the model from drifting. On macOS it works on by itself, asks only when it
+matters, and has to check its own work every few minutes. Several agents can work on one project at
+once, each in its own copy of the code. No Anthropic account is used.
 
 Why: frontier tokens are expensive. A cheaper model that plans, gets reviewed and fixes its
 own mistakes often matches a single pass of a stronger model, at a fraction of the cost.
@@ -15,7 +15,7 @@ Backroom reuses it instead of reinventing it.
 ## Manual (说明书)
 **[使用说明书](https://github.com/hoshea05/backroom/blob/mac/dev/docs/manual/README.md)**: a page for each
 part of Backroom, from installing to merging a task, in Chinese. It describes the macOS app and marks what
-Windows does not have. From the next macOS release on, it also opens inside the app (⌘?).
+Windows does not have. On macOS it also opens inside the app (⌘?).
 
 ## Download
 Get the newest version from [Releases](https://github.com/hoshea05/backroom/releases/latest):
@@ -52,20 +52,18 @@ encrypted with Windows DPAPI.
 - **Tasks:** an agent works in its own git worktree and branch; your project folder stays as it is.
   **Changes** shows the result file by file, a click on a line leaves a comment for the agent, and
   **Merge** puts it on your branch as one commit (needs git 2.38 or later; nothing is pushed).
+- **Asks only when it matters** (since 0.4.1): small decisions are its own. After 8 minutes or 150 changed lines
+  it compares its work with your request before it goes on, and after 30 minutes without you it waits. Larger tasks
+  run in parts, and Backroom runs the project's check after each. **Stops → After every part** waits for you instead.
+- **Effort** (since 0.4.1) is how deep the model thinks: **Auto** rates each message and part, or pick Low, High or Max.
+- **Incognito** (since 0.4.1): a conversation in General (⌥⌘N) that is not saved and
+  uses no memory. Files it changes stay changed, and its cost counts as usual.
 - **Side chat:** ask about a conversation without adding to it.
 - **Messages while it works** are read after the current step; **Send now** does not wait.
 
 ### Both apps
 - **Projects and conversations:** move conversations between projects, get short AI titles, and
   continue conversations you started in Claude Code (the original is never changed).
-- **Effort** (thinking depth follows it):
-
-  | Effort | What happens | Use it for |
-  |---|---|---|
-  | Quick | Just do it (low thinking), one-line progress notes. | questions, one-line fixes, running a script |
-  | Standard (default) | Direction card if unclear → 2-line plan → build and test → re-reads its own diff once (no reviewer subagent), low thinking. | everyday changes, small fixes |
-  | Thorough | Direction card if unclear → short plan → build → 1 fast reviewer on the diff (only if files changed), medium thinking. | everyday changes, small features |
-
 - **Permission modes:** **Auto** (a fast model checks each command; pushes, uploads, deletes outside
   the project and anything unclear are asked), **Plan**, and **Bypass** (turned on in Settings).
 - **Remote control over [Tailscale](https://tailscale.com):** pick another machine in the toolbar and
@@ -79,6 +77,15 @@ encrypted with Windows DPAPI.
   running commands with a stop button, and changed files.
 - **Providers:** DeepSeek, local Ollama, or any Anthropic-compatible endpoint, with your own prices.
 - **Blocked folders** (`blocked-paths.txt`) are refused and their conversations hidden.
+
+### Windows only
+- **Effort** (thinking depth follows it):
+
+  | Effort | What happens | Use it for |
+  |---|---|---|
+  | Quick | Just do it (low thinking), one-line progress notes. | questions, one-line fixes, running a script |
+  | Standard (default) | Direction card if unclear → 2-line plan → build and test → re-reads its own diff once (no reviewer subagent), low thinking. | everyday changes, small fixes |
+  | Thorough | Direction card if unclear → short plan → build → 1 fast reviewer on the diff (only if files changed), medium thinking. | everyday changes, small features |
 
 The full list of changes is in each app's changelog:
 [macOS](https://github.com/hoshea05/backroom/blob/mac/dev/CHANGELOG.md),

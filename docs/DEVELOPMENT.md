@@ -42,14 +42,14 @@ A go-ahead for one line alone does not cover the other.
 Each line documents its own steps:
 [macOS](https://github.com/hoshea05/backroom/blob/mac/dev/docs/DEVELOPMENT.md),
 [Windows](https://github.com/hoshea05/backroom/blob/win/dev/docs/DEVELOPMENT.md).
-Every push to `mac/**` or `win/**` that changes the app is also built and tested on GitHub, with
-an installer to download from the run.
+Every pull request into `mac/dev`, and every push to `mac/dev` or `win/**`, that changes the app is also
+built and tested on GitHub, with an installer to download from the run. The Mac one is an Intel build, for testing.
 
 ## Commits: few and complete
 - **One commit per finished task**, not per step. A task is one owner request, or a group of
   small fixes that belong together. Work in progress stays uncommitted until it builds and
   has been checked. (A Mac change written without a Mac may go to a `mac/<name>` branch first,
-  so GitHub can build it.)
+  and a pull request into `mac/dev` lets GitHub build it.)
 - The commit carries everything for that task: code, docs, and its line under
   `## [Unreleased]` in `CHANGELOG.md`.
 - Found a mistake before pushing? Amend the commit instead of adding a fix-up commit.
