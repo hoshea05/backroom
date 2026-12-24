@@ -41,6 +41,8 @@ jobs:
             echo "== $t"
             env BACKROOM_SELFTEST_DIR="$(mktemp -d)" "BACKROOM_SELFTEST_$t=1" .build/debug/Backroom || status=1
           done
+          echo "== COST"
+          env BACKROOM_SELFTEST_DIR="$(mktemp -d)" BACKROOM_SELFTEST_COST=1 .build/debug/Backroom || status=1
           exit $status
       - run: ./scripts/build-app.sh --dmg
       - uses: actions/upload-artifact@v4

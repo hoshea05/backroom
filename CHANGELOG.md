@@ -19,6 +19,9 @@ never rewritten.
 - **Effort** is now how deep the model thinks: **Auto** (default) rates each message and part, or pick Low, High or
   Max. It replaces Quick / Standard / Thorough; Thorough asked for "medium", which DeepSeek takes for "high" on every step.
 - The FAQ is now only in the Help menu.
+### Fixed
+- Continuing a conversation after Backroom was restarted charged all its earlier turns again, so the
+  cost was too high and the balance seemed to last shorter. Days already recorded are not changed.
 
 ## [0.4.0] - 2026-12-23
 ### Added

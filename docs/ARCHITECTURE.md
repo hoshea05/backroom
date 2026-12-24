@@ -98,7 +98,8 @@ Changing Effort or provider restarts the process on the same session, so the nex
 turn uses the new setting without losing the conversation.
 
 ## Known limits (v0.1)
-- `modelUsage` in `result` is treated as cumulative per process; cost is an estimate.
+- `modelUsage` in `result` is a running total that a resumed conversation goes on from; `UsageMeter.swift`
+  charges only what is new. Cost is an estimate. A turn that is cut off because Backroom quits is not charged.
 - Subagent activity shows as ↳ tool rows of the main conversation.
 - General runs in the home folder; moving a conversation moves its transcript file.
 - Tasks are local: other machines do not see them, and cannot send while one is open here.
