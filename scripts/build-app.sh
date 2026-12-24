@@ -1,9 +1,10 @@
 #!/bin/zsh
 # Build Backroom.app (release) into dist/.
-# Optional: --dmg packages dist/Backroom-<VERSION>-mac.dmg; --install copies it to /Applications.
+# Optional: --dmg packages dist/Backroom-<VERSION>-mac.dmg; --install copies it to /Applications
+# and keeps the version that was there in ~/Backroom-backups.
 set -euo pipefail
 cd "${0:A:h}/.."
-VERSION="${VERSION:-0.4.0}"
+VERSION="${VERSION:-0.4.1}"
 swift build -c release
 APP=dist/Backroom.app
 rm -rf "$APP"
@@ -33,15 +34,23 @@ PLIST
 # Uses $SIGN_IDENTITY, else the first "Apple Development" identity, else ad-hoc.
 IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')}"
 if [[ -n "$IDENTITY" ]]; then
-  codesign --force --sign "$IDENTITY" "$APP" && echo "Signed with a stable identity"
+  codesign --force --sign "$IDENTITY" "$APP"
+  echo "Signed with a stable identity"
 else
-  codesign --force --sign - "$APP" && echo "Signed ad-hoc (folder approvals may be asked again after rebuilds)"
+  codesign --force --sign - "$APP"
+  echo "Signed ad-hoc (folder approvals may be asked again after rebuilds)"
 fi
+codesign --verify --strict "$APP"
 echo "Built $APP ($VERSION)"
 for arg in "$@"; do
   case "$arg" in
     --install)
-      rm -rf /Applications/Backroom.app
+      if [[ -d /Applications/Backroom.app ]]; then
+        OLD="$HOME/Backroom-backups/Backroom-$(date +%Y%m%d-%H%M%S).app"
+        mkdir -p "${OLD:h}"
+        mv /Applications/Backroom.app "$OLD"
+        echo "Moved the old version to $OLD"
+      fi
       ditto "$APP" /Applications/Backroom.app
       echo "Installed /Applications/Backroom.app"
       ;;

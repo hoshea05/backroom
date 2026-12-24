@@ -5,6 +5,8 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+
+## [0.4.1] - 2026-12-24
 ### Added
 - Claude asks only when it matters, and checks itself: after 8 minutes or 150 changed lines it has to compare its
   work with your request before it goes on. After 30 minutes without you it waits. At most one sub-agent per
@@ -32,6 +34,8 @@ never rewritten.
   longer updates the chat.
 - The window froze while a tool result with a large picture came in, and while a conversation with thousands
   of steps opened. Moving any window to another display no longer jumps the chat to the newest message.
+- `build-app.sh --install` stops when signing fails, and moves the old app to `~/Backroom-backups`
+  instead of deleting it.
 - Continuing a conversation after Backroom was restarted charged all its earlier turns again, so the
   cost was too high and the balance seemed to last shorter. Days already recorded are not changed.
 
