@@ -8,13 +8,20 @@ never rewritten.
 
 ## [0.4.1] - 2026-12-24
 ### Added
+- Every project has one **Chat** that hands out the work: say what you want, and it splits it into tasks, starts
+  them, looks at each result and tells you. Tasks show as cards under the chat with **Merge** and **See changes**,
+  and their questions appear above its input. At most two work at once; when you have been away for 30 minutes
+  no new one starts, and it sends a task back at most twice by itself.
+- The project page shows the setup, notes and progress, and you can edit the first two there. Saying "remember …" in
+  the chat adds a note.
+- The balance is at the bottom of the sidebar.
 - Claude asks only when it matters, and checks itself: after 8 minutes or 150 changed lines it has to compare its
   work with your request before it goes on. After 30 minutes without you it waits. At most one sub-agent per
   stretch. The limits are in Settings → General.
 - In a task, larger work is split into parts. Backroom runs the project's check after each one, lets Claude repair
   a failure once, and stops when it fails again. **Undo this part** takes back one part.
 - **Stops → After every part** shows a plan first and waits for you before each part.
-- Manual (⌘?, or the question mark in the toolbar): a page for every part of Backroom, with search and
+- Manual (⌘?, or in the **…** menu): a page for every part of Backroom, with search and
   links between the pages. It is in Chinese, comes with the app and works offline. The same pages are
   on GitHub in `docs/manual`.
 - Incognito sessions, only in General (**New Incognito Session**, or ⌥⌘N): the conversation is not saved and
@@ -22,6 +29,10 @@ never rewritten.
   stay changed, and its cost counts towards the balance estimate. Not visible on other machines. Needs a
   Claude Code with `--no-session-persistence`.
 ### Changed
+- The sidebar shows the chat, the project page, and tasks as Needs you, Working and Next. Finished tasks and old
+  conversations are folded at the end.
+- Effort, Stops, permissions, side chat, the other machines and the manual are in one **…** menu. The panel with the
+  numbers is closed until you choose **Show Details** there.
 - **Effort** is now how deep the model thinks: **Auto** (default) rates each message and part, or pick Low, High or
   Max. It replaces Quick / Standard / Thorough; Thorough asked for "medium", which DeepSeek takes for "high" on every step.
 - The FAQ is now only in the Help menu.
@@ -39,6 +50,8 @@ never rewritten.
 - Two spinners showed while Claude was thinking or running a step.
 - Continuing a conversation after Backroom was restarted charged all its earlier turns again, so the
   cost was too high and the balance seemed to last shorter. Days already recorded are not changed.
+### Removed
+- The Team list, the page for new tasks, and Triage as a step of its own: the chat learns the project while it works.
 
 ## [0.4.0] - 2026-12-23
 ### Added

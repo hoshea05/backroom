@@ -15,10 +15,10 @@ enum AutoJudge {
         if readOnlyTools.contains(tool) { return Verdict(allow: true, reason: "read-only") }
         if editTools.contains(tool) {
             let f = (input["file_path"] as? String) ?? (input["notebook_path"] as? String) ?? ""
-            // Triage writes its proposal and nothing else.
+            // The project's chat writes the setup it proposes; changes are for tasks.
             if let allowedFile {
                 return f == allowedFile ? Verdict(allow: true, reason: "the project's setup")
-                    : Verdict(allow: false, reason: "Triage should not change files")
+                    : Verdict(allow: false, reason: "changes to files belong in a task")
             }
             return insideProject(f, project: project) ? Verdict(allow: true, reason: "edit inside the project")
                 : Verdict(allow: false, reason: "edits a file outside the project")

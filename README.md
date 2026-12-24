@@ -12,14 +12,14 @@ Backroom reuses it instead of reinventing it.
 
 ## Features
 - **Projects are pages:** the project picker in the top left corner (⇧⌘P, or ⌘1–⌘9) turns the
-  whole window to a project: its team, its tasks, its conversations. Old conversations are folded
+  whole window to a project: its chat, its page, its tasks. Old conversations are folded
   under **History**. General holds conversations not tied to a project; right-click one → Move to.
   Its incognito sessions (⌥⌘N) are not saved. Drag projects in the picker to reorder them;
   Delete key removes a conversation (Backroom ones go to the Trash, Claude ones are hidden).
-- **Triage** introduces a new project: it reads it, asks a few questions and proposes sub-agents
-  (such as a reviewer) and what they must know. You accept it before it is used.
-- **Tasks:** **New** (⌘N) gives an agent its own git worktree and branch, so several work at once
-  and your project folder stays as it is.
+- **One chat per project:** say what you want done. It splits the work into tasks, starts them, looks at the
+  result and reports; you answer when it matters and click **Merge**. The project's page holds its setup, notes
+  and progress.
+- **Tasks** work in a git worktree and branch of their own, so your project folder stays as it is.
 - **Changes** (⇧⌘D) shows what a task changed, file by file. Click a line to comment on it and send
   all comments to the agent. **Merge** puts the task on its base branch as one commit (needs git
   2.38 or later; nothing is pushed); **Discard** closes it and keeps its branch.
@@ -32,7 +32,7 @@ Backroom reuses it instead of reinventing it.
   parts, and Backroom runs the project's check after each. **Stops → After every part** waits for you instead. The
   limits are in Settings → General.
 - **Effort** is how deep the model thinks: **Auto** rates each message and part, or pick Low, High or Max.
-- **Permission modes** (chip next to Send, menu like Claude Code's, changeable
+- **Permission modes** (in the … menu, changeable
   mid-task): **Auto** (the app asks the provider's fast model whether each command is low-risk;
   pushes, uploads, deletes outside the project, sudo, keys and release scripts are asked;
   failures ask), Plan, and Bypass (enable in Settings). Claude Code's own

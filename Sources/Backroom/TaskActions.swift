@@ -117,7 +117,7 @@ extension AppStore {
     /// Conversations change many times a second; the sidebar only hears about a new state.
     func refreshTaskState(_ id: UUID) {
         let now = task(id).map(taskState)
-        if taskStates[id] != now { taskStates[id] = now }
+        if taskStates[id] != now { taskStates[id] = now; taskMoved(id) }
     }
 
     func markTaskRead(_ id: UUID) {
@@ -126,9 +126,11 @@ extension AppStore {
 
     // MARK: Creating
 
-    /// Records the task, opens it and starts setting it up. Returns why it could not.
+    /// Records the task, opens it and starts setting it up. One from the project's chat waits for its
+    /// turn instead, and the chat stays open. Returns why it could not.
     func createTask(in project: Project, repo: GitWorktree.Repo, request: String, base: String, effort: Effort, thinking: Thinking? = nil,
-                    role: WorkTask.Role = .coder, taken: Set<String>) -> String? {
+                    role: WorkTask.Role = .coder, taken: Set<String>, fromChat: Bool = false, title: String? = nil,
+                    after: [UUID] = []) -> String? {
         let provider = localActiveProvider
         if provider.needsKey && !KeyStore.hasKey(provider.keychainService) {
             return "No API key for \(provider.name). Add it in Settings → Providers."
@@ -143,8 +145,15 @@ extension AppStore {
                          branch: "backroom/" + name, worktree: worktree, effort: effort.rawValue)
         t.role = role == .coder ? nil : role
         t.thinking = thinking
+        if let title { t.title = title; t.draftTitle = false }
+        if fromChat {
+            t.fromChat = true
+            t.queued = true
+            t.after = after.isEmpty ? nil : after
+        }
         localTasks.append(t)
         TaskStore.save(localTasks)
+        if fromChat { refreshTaskState(t.id); return nil }
         let sel = Selection.task(project: project.id, id: t.id)
         localSelection = sel
         setUpTask(t.id)
@@ -154,7 +163,7 @@ extension AppStore {
     /// Makes the worktree and runs the setup command, then sends the request. Safe to run again:
     /// what is already there is kept.
     func setUpTask(_ id: UUID, skipCommand: Bool = false) {
-        guard let t = task(id), t.phase == .setup, taskSetups[id] == nil else { return }
+        guard let t = task(id), t.phase == .setup, t.queued != true, taskSetups[id] == nil else { return }
         updateTask(id) { $0.setupError = nil }
         taskSetupLog[id] = nil
         let project = localProject(t.projectID)
@@ -258,7 +267,7 @@ extension AppStore {
         }
         s.onTurnStart = { [weak self] in
             self?.partTurnStarted(id)
-            self?.updateTask(id) { $0.wasRunning = true; $0.unread = false }
+            self?.updateTask(id) { $0.wasRunning = true; $0.unread = false; $0.turns = ($0.turns ?? 0) + 1 }
         }
         s.onTurnEnd = { [weak self, weak s] in
             guard let self else { return }
@@ -342,6 +351,7 @@ extension AppStore {
             taskChanges[id] = nil
             taskComments[id] = nil
             sessions[key] = nil
+            ownerIsHere(t.projectID)
         case .failure(let error):
             if t.phase == .setup { updateTask(id) { $0.setupError = $0.setupError ?? "Setting up was stopped." } }
             notice = "The task was stopped but not discarded, and its folder is still there.\n\n\(error.localizedDescription)"
@@ -393,6 +403,7 @@ extension AppStore {
         sessions[key] = nil
         taskChanges[id] = nil
         taskComments[id] = nil
+        ownerIsHere(t.projectID)
         let closed = await Task.detached {
             Result { try GitWorktree.close(t.worktree, branch: t.branch, message: message, repo: t.repo, path: path) }
         }.value
@@ -441,15 +452,6 @@ extension AppStore {
         localTasks.removeAll { $0.id == id }
         taskStates[id] = nil
         TaskStore.save(localTasks)
-        if case .task(_, id) = localSelection { localSelection = .home(project: t.projectID) }
-    }
-
-    /// Remembers the choices of the New Task sheet for the project's next task.
-    func saveTaskSettings(_ projectID: UUID, base: String, setup: String) {
-        guard let i = localProjects.firstIndex(where: { $0.id == projectID }) else { return }
-        let setup = setup.trimmingCharacters(in: .whitespacesAndNewlines)
-        localProjects[i].baseBranch = base
-        localProjects[i].setupCommand = setup.isEmpty ? nil : setup
-        ProjectStore.save(localProjects)
+        if case .task(_, id) = localSelection { openChat(t.projectID) }
     }
 }

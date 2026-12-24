@@ -26,7 +26,7 @@ struct TeamRole: Codable, Equatable, Identifiable {
     }
 }
 
-/// What Backroom knows about a project: written by Triage, accepted by the owner, and given to
+/// What Backroom knows about a project: proposed by its chat, accepted by the owner, and given to
 /// every agent that works there. Kept outside the project, so a repository gets no extra files
 /// and every worktree has it.
 struct ProjectTeam: Codable, Equatable {
@@ -56,15 +56,18 @@ struct ProjectTeam: Codable, Equatable {
         var seen: Set<String> = []
         for var r in try c.decodeIfPresent([TeamRole].self, forKey: .roles) ?? [] {
             r.name = TeamRole.slug(r.name)
-            // Coder and Triage are Backroom's own.
+            // The coder and the project's chat (saved as "triage") are Backroom's own.
             guard !r.name.isEmpty, !r.prompt.isEmpty, !["coder", "triage"].contains(r.name),
                   seen.insert(r.name).inserted else { continue }
             roles.append(r)
         }
-        if summary.isEmpty && roles.isEmpty {
+        if [summary, notes, check, setupCommand, baseBranch].allSatisfy(\.isEmpty) && roles.isEmpty {
             throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "It has no summary and no roles."))
         }
     }
+
+    /// Someone has looked at the project; the owner's own notes alone do not count.
+    var isIntroduced: Bool { !summary.isEmpty || !roles.isEmpty }
 
     /// For Claude Code's `--agents`; nil without roles.
     var agentsJSON: String? {
@@ -107,8 +110,8 @@ struct AgentSetup: Equatable {
     var agents: String?
 }
 
-/// Files under `~/.backroom/projects/<id>/`: `setup.json` is in use, `draft.json` is what Triage
-/// proposes and the owner has not accepted.
+/// Files under `~/.backroom/projects/<id>/`: `setup.json` is in use, `draft.json` is what the
+/// project's chat proposes and the owner has not accepted.
 enum TeamStore {
     private static let testDir = ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_DIR"]
     static func folder(_ project: UUID) -> String {
@@ -147,42 +150,5 @@ enum TeamStore {
             }
             return TeamRole(name: name, description: description, prompt: "")
         }
-    }
-}
-
-/// Triage gets to know a project and proposes its setup.
-enum Triage {
-    static let request = "Get to know this project and help me set up its agents."
-
-    static func prompt(project: String, draft: String, current: String?, language: String) -> String {
-        """
-        ROLE: TRIAGE (set by the owner in the Backroom app). You introduce this project to Backroom, so that the
-        agents who work on it later know it. You do not build or change anything: the only file you may write is
-        \(draft)
-        Write to the owner in \(language), unless they write in another language.
-
-        1. LOOK, briefly (about 15 reads): README, CLAUDE.md and the docs it points to, build and test files,
-           `git log --oneline -20`, `git branch`, and .claude/agents if it exists. Project: \(project)
-        2. TELL the owner in at most 6 lines what the project is, how it is built and checked, and what you could not find out.
-        3. ASK with the AskUserQuestion tool only what the files do not answer. Usually: what they want to work on next, what
-           agents must never do here, and which roles they want (recommended first, each with what it is good for).
-        4. WRITE the setup to the file above as one JSON object. Replace the whole file each time.
-           {"summary": "2-3 sentences", "notes": "rules and traps every agent needs, as short lines",
-            "check": "command that checks a change, or empty", "setupCommand": "command that prepares a fresh checkout, or empty",
-            "baseBranch": "branch new work starts from",
-            "roles": [{"name": "reviewer", "description": "when to use it", "prompt": "how it works in THIS project, 5-15 lines",
-                       "tools": ["Read", "Grep", "Glob", "Bash"]}]}
-           Propose 1 to 4 roles that this project really needs; a reviewer nearly always, with read-only tools. Leave out "tools"
-           for a role that changes files. Do not list the Coder, which does the main work, or yourself. Only name commands
-           that exist in this project. Never copy a key or a password into the file.
-        5. END with one line: the setup is ready, and the owner can look at it on the project's page.
-        \(current.map { "The setup in use now is in \($0). Read it first and keep what is still right." } ?? "")
-        """
-    }
-
-    /// The owner's language, for the first words before they wrote anything.
-    static var language: String {
-        let code = Locale.preferredLanguages.first ?? "en"
-        return Locale(identifier: "en").localizedString(forIdentifier: code) ?? code
     }
 }

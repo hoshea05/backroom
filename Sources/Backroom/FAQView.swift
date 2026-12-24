@@ -72,15 +72,13 @@ struct FAQView: View {
         when you end it or quit Backroom. Files it changes stay changed, its messages still go to the
         provider, and its cost counts as usual.
 
-        ## What do Triage and the team do?
-        **Triage** gets to know a project and proposes its setup: sub-agents such as a reviewer,
-        what every agent must know, and how a new task is prepared. Nothing is used before you
-        accept it. The **Coder** does the work of a task and can hand parts to the sub-agents; the
-        sidebar shows who is at work. Sub-agents use the provider's fast model.
+        ## Where do I start?
+        In the project's **Chat**: say what you want done. It splits the work into tasks, starts them, checks
+        the result and tells you. A question of a task shows above the input. You only click **Merge**.
 
-        ## Task or chat?
-        A **task** (New, ⌘N) works in its own copy of the code on its own branch, so several can run
-        at once. A **chat** works in the project folder itself.
+        ## What is a task?
+        A piece of work in its own copy of the code on its own branch. Your project folder stays as it is
+        until you merge. **New Separate Chat** in the … menu works in the project folder itself instead.
 
         ## How does a task's work get into my project?
         **Changes** shows it file by file; click a line to comment, then **Send to agent**.

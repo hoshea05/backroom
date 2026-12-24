@@ -33,8 +33,6 @@ struct ContentView: View {
                 TaskPane(task: task).id(id)
             } else if !store.isRemote, case .home(let id) = store.selection, let p = store.project(id) {
                 ProjectPage(project: p).id(id)
-            } else if !store.isRemote, case .compose(let id, let role) = store.selection, let p = store.project(id) {
-                NewWorkPage(project: p, role: role).id(store.selection)
             } else if !store.isRemote, let sel = store.selection, case .incognito = sel, let session = store.session(for: sel) {
                 ChatView(session: session, project: AppStore.general).id(sel)
             } else if let sel = store.selection, !sel.localOnly, let project = store.project(sel.projectID),
@@ -112,7 +110,10 @@ struct ChatView: View {
     @State private var remoteDraftKey: String?
     @State private var showChanges = false
     @State private var showSide = false
-    @AppStorage("showInspector") private var showInspector = true
+    /// Off until asked for: the numbers are not needed to work. (Not the old "showInspector", which was on.)
+    @AppStorage("showDetails") private var showInspector = false
+    /// The project's chat, which hands out the work.
+    private var isMain: Bool { session.role == .triage }
 
     private var theme: AppTheme { .of(colorScheme) }
 
@@ -121,9 +122,8 @@ struct ChatView: View {
             if let taskID, let task = store.task(taskID) {
                 TaskHeader(task: task, showChanges: $showChanges)
                 Divider()
-            } else if session.role == .triage {
-                TriageHeader(project: project)
-                Divider()
+            } else if isMain {
+                SetupBar(project: project)
             } else if session.incognito != nil {
                 IncognitoHeader()
                 Divider()
@@ -137,17 +137,8 @@ struct ChatView: View {
                 PlanCard(task: task, session: session, showChanges: $showChanges)
             }
             // Also while looking at the changes: the agent waits for the answer.
-            if let req = session.pending.first {
-                Group {
-                    if req.toolName == "AskUserQuestion" {
-                        QuestionView(request: req, session: session)
-                    } else {
-                        ApprovalView(request: req, session: session)
-                    }
-                }
-                .modifier(FadeIn())
-                .id(req.id)
-            }
+            PendingRequest(session: session)
+            if isMain, session.pending.isEmpty { TaskQuestions(projectID: project.id) }
             if !showChanges { composer }
         }
         .background(ThemedBackground(theme: theme))
@@ -161,7 +152,21 @@ struct ChatView: View {
             }
             .inspectorColumnWidth(min: 220, ideal: 260, max: 480)
         }
+        .background {
+            // A shortcut inside the menu only works while the menu is open.
+            if !store.isRemote {
+                Button("Side chat") { openSide(!(showSide && showInspector)) }.keyboardShortcut(";", modifiers: .command)
+                    .opacity(0).accessibilityHidden(true)
+            }
+        }
+        .sheet(isPresented: Binding(get: { isMain && store.mergingTask != nil }, set: { if !$0 { store.mergingTask = nil } })) {
+            if let task = store.mergingTask.flatMap(store.task) { MergeSheet(task: task) }
+        }
         .onAppear {
+            if let taskID, store.showChangesOf == taskID {
+                showChanges = true
+                store.showChangesOf = nil
+            }
             draft = session.draft
             attachments = session.draftAttachments
             remoteDraftKey = store.isRemote ? store.remoteMirror?.selectionKey : nil
@@ -184,48 +189,49 @@ struct ChatView: View {
         .navigationTitle(project.name)
         .navigationSubtitle(project.path.replacingOccurrences(of: store.homePath, with: "~"))
         .toolbar {
-            ToolbarItemGroup {
-                Menu {
-                    // Another machine only takes the second choice.
-                    if !store.isRemote, session.role != .triage {
-                        Picker("Effort", selection: Binding(get: { session.fixedThinking }, set: { session.fixThinking($0) })) {
-                            ThinkingChoices()
-                        }
-                        .pickerStyle(.inline)
-                    }
-                    Picker("Stops", selection: Binding(get: { session.effort }, set: { session.setEffort($0) })) {
-                        ForEach(Effort.allCases) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.inline)
-                    .disabled(session.stopsFixed)
-                } label: {
-                    Text("Effort: \(session.fixedThinking?.label ?? "Auto")\(session.effort == .steps ? " · stops after every part" : "")")
-                }
-                .help("Effort: how deep it thinks; Auto decides for each message and part.\nStops: \(session.effort.help)")
-                TerminalPicker()
-                if store.activeProvider.offPeakHalfPrice { RateBadge() }
-                ManualToolbarButton()
-                Button {
-                    store.startNew(in: project.id)
-                } label: {
-                    Label("New", systemImage: "square.and.pencil")
-                }
-                .help("New work in this project")
-                if !store.isRemote {
-                    Button { openSide(!(showSide && showInspector)) } label: {
-                        Label("Side chat", systemImage: "bubble.left.and.text.bubble.right")
-                    }
-                    .keyboardShortcut(";", modifiers: .command)
-                    .help("Ask something on the side, without adding to this conversation (⌘;)")
-                }
-                Button {
-                    if showSide, showInspector { showSide = false } else { showInspector.toggle() }
-                } label: {
-                    Label("Info", systemImage: "sidebar.right")
-                }
-                .help("Show or hide the info panel")
-            }
+            ToolbarItem { menu }
         }
+    }
+
+    /// Everything that is not needed every day.
+    private var menu: some View {
+        Menu {
+            // Another machine only takes the second choice.
+            if !store.isRemote {
+                Picker("Effort", selection: Binding(get: { session.fixedThinking }, set: { session.fixThinking($0) })) { ThinkingChoices() }
+                    .pickerStyle(.menu)
+                    .help("How deep it thinks. Auto decides for each message and part.")
+            }
+            Picker("Stops", selection: Binding(get: { session.effort }, set: { session.setEffort($0) })) {
+                ForEach(Effort.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.menu)
+            .disabled(session.stopsFixed)
+            .help(session.effort.help)
+            Picker("Permissions", selection: Binding(get: { session.mode }, set: { store.pick($0, for: session) })) {
+                ForEach(store.permissionModes, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.menu)
+            .help(session.mode.help)
+            Divider()
+            if !store.isRemote {
+                Button("Side Chat  ⌘;") { openSide(!(showSide && showInspector)) }
+                    .help("Ask something on the side, without adding to this conversation")
+            }
+            Button(showInspector && !showSide ? "Hide Details" : "Show Details") {
+                if showSide, showInspector { showSide = false } else { showInspector.toggle() }
+            }
+            .help("What runs, what it costs, and how full the conversation is")
+            if session.incognito == nil {
+                Button("New Separate Chat") { store.newTask(in: project.id) }
+                    .help("A conversation of its own that works in the project folder itself")
+            }
+            CommonMenu()
+        } label: {
+            Label("More", systemImage: "ellipsis")
+        }
+        .menuIndicator(.hidden)
+        .help("Effort, permissions, details and more")
     }
 
     @ViewBuilder private var conversation: some View {
@@ -304,7 +310,7 @@ struct ChatView: View {
                                   onComposing: { composing = $0 })
                         .frame(height: inputHeight)
                     if draft.isEmpty && !composing {
-                        Text("Message…   ⇧↩ new line · / commands")
+                        Text(isMain ? "Say what you want done" : "Message…   ⇧↩ new line · / commands")
                             .foregroundStyle(theme.placeholder)
                             .padding(.leading, 9).padding(.top, 6)
                             .allowsHitTesting(false)
@@ -319,7 +325,9 @@ struct ChatView: View {
                     .foregroundStyle(.secondary)
                     .help("Attach files or images (or drop / paste them)")
                     Spacer()
-                    ModeChip(session: session)
+                    if session.mode == .plan {
+                        Text("Plan only").ui(12).foregroundStyle(.secondary).help(session.mode.help + "\nChange it in the … menu.")
+                    }
                     if session.busy {
                         Button { session.interrupt() } label: {
                             Image(systemName: "stop.circle.fill").font(.system(size: 24))
@@ -500,6 +508,9 @@ struct ChatTranscript: View {
     @StateObject private var window = ChatWindow()
 
     private var introduction: String {
+        if session.role == .triage {
+            return "Say what you want done in \(project.name). I split it up, get it done, and come back when it is finished or when I need you."
+        }
         if session.incognito != nil {
             return "New incognito session. Runs on \(providerName) in your home folder. The conversation is not saved, and Claude's memory is off."
         }
@@ -544,6 +555,7 @@ struct ChatTranscript: View {
                             Text("Working…").ui(13).foregroundStyle(.secondary)
                         }
                     }
+                    if session.role == .triage, !session.loading { TaskCards(projectID: project.id, follow: follow) }
                 }
                 Color.clear.frame(height: 20).id("bottom")   // the margin below the newest message
                 }
@@ -689,7 +701,7 @@ struct ItemView: View, Equatable {
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(theme.userBubbleBorder))
         case .assistant(_, let text):
             // A plan is shown as a card, not as the data it came in.
-            let text = TaskPlan.visible(text)
+            let text = Dispatch.visible(TaskPlan.visible(text))
             if !text.isEmpty { VStack(alignment: .leading, spacing: 8) {
                 MarkdownView(text: text)
                 Button {
@@ -967,7 +979,7 @@ struct ProjectDrag: ViewModifier {
     }
 }
 
-/// Toolbar terminal selector (replaces the old provider dropdown): this Mac or another
+/// Terminal selector in the "…" menu: this Mac or another
 /// Backroom on the Tailscale network. Providers stay in Settings → Providers and the info panel.
 struct TerminalPicker: View {
     @EnvironmentObject var store: AppStore
@@ -1010,11 +1022,13 @@ struct TerminalPicker: View {
     }
 }
 
-struct ManualToolbarButton: View {
+/// The end of every "…" menu: which machine, and the manual.
+struct CommonMenu: View {
     @Environment(\.openWindow) private var openWindow
     var body: some View {
-        Button { openWindow(id: "manual") } label: { Label("Manual", systemImage: "questionmark.circle") }
-            .help("Open the manual (⌘?)")
+        Divider()
+        TerminalPicker()
+        Button("Manual  ⌘?") { openWindow(id: "manual") }
     }
 }
 
@@ -1035,72 +1049,6 @@ struct LoadingConversation: View {
         }
         .padding(.top, 40)
         .frame(maxWidth: .infinity)
-    }
-}
-
-/// Claude-style permission mode picker: title, description, checkmark.
-struct ModeChip: View {
-    @EnvironmentObject var store: AppStore
-    @Environment(\.colorScheme) private var colorScheme
-    @ObservedObject var session: ClaudeSession
-    @State private var open = false
-
-    private var theme: AppTheme { .of(colorScheme) }
-    private var modes: [PermissionMode] {
-        [.auto, .plan] + (store.allowBypass ? [.bypass] : [])
-    }
-
-    var body: some View {
-        let bypass = session.mode == .bypass
-        Button { open.toggle() } label: {
-            Text(session.mode.label)
-                .ui(13)
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(RoundedRectangle(cornerRadius: 6).fill(bypass ? theme.chipBG : Color.primary.opacity(0.07)))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(bypass ? theme.chipBorder : Color.clear))
-                .foregroundStyle(bypass ? theme.chipText : theme.text)
-        }
-        .buttonStyle(.plain)
-        .help("Permission mode: \(session.mode.help)")
-        .popover(isPresented: $open, arrowEdge: .top) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Permission mode · this session")
-                    .ui(12).foregroundStyle(.secondary)
-                    .padding(.horizontal, 10).padding(.bottom, 4)
-                ForEach(modes, id: \.self) { m in
-                    Button { pick(m) } label: {
-                        HStack(alignment: .top) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(m.label)
-                                Text(m.help).ui(12).foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 16)
-                            if m == session.mode {
-                                Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
-                            }
-                        }
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                if !store.allowBypass {
-                    Divider().padding(.vertical, 4)
-                    SettingsLink {
-                        Text("Allow bypass permissions in Settings").padding(.horizontal, 10).padding(.vertical, 4)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.vertical, 10)
-            .frame(width: 330)
-        }
-    }
-
-    private func pick(_ m: PermissionMode) {
-        if !store.isRemote { store.mode = m }
-        session.setMode(m)
-        open = false
     }
 }
 

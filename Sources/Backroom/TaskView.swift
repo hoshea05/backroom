@@ -1,25 +1,26 @@
 import SwiftUI
 
-/// Status dot of a task: orange needs the owner, the accent color is working, green has something new.
+/// Status dot of a task: blue needs the owner, the accent color is working, a ring has not started.
 struct TaskDot: View {
     @Environment(\.colorScheme) private var colorScheme
     let state: TaskState
     var unread = false
 
-    private var color: Color {
+    static func color(_ state: TaskState, theme: AppTheme) -> Color {
         switch state {
-        case .working, .settingUp: return .blue
-        case .needsYou, .interrupted: return .orange
+        case .working, .settingUp: return theme.accent
+        case .needsYou, .interrupted, .ready: return theme.dark ? Color(hex: 0x7FB4FF) : Color(hex: 0x2F6FD0)
         case .setupFailed: return .red
-        case .ready: return unread ? .green : AppTheme.of(colorScheme).secondary.opacity(0.6)
-        case .discarded: return .clear
-        case .merged: return .purple
+        case .waiting, .discarded: return .clear
+        case .merged: return .green
         }
     }
 
     var body: some View {
-        Circle().fill(color)
-            .overlay { if state == .discarded { Circle().stroke(.tertiary) } }
+        let theme = AppTheme.of(colorScheme)
+        // A task that was looked at already is less loud.
+        Circle().fill(state == .ready && !unread ? theme.secondary.opacity(0.6) : Self.color(state, theme: theme))
+            .overlay { if state == .discarded || state == .waiting { Circle().stroke(theme.secondary, lineWidth: 1.5) } }
             .frame(width: 7, height: 7)
             .accessibilityLabel(state.label)
     }
@@ -50,7 +51,7 @@ struct TaskPane: View {
             message("Merged into \(task.baseBranch)",
                     detail: "One commit, \((task.mergedCommit ?? "").prefix(7)): \(task.title). Nothing was pushed. "
                         + "The single steps are still on the branch \(task.branch).") {
-                Button("New task") { store.startNew(in: task.projectID) }.buttonStyle(.borderedProminent)
+                Button("Back to chat") { store.openChat(task.projectID) }.buttonStyle(.borderedProminent)
                 Button("Remove from list") { store.forgetTask(task.id) }
             }
         } else if task.phase == .discarded {
@@ -58,6 +59,12 @@ struct TaskPane: View {
                     detail: "Its work is on the branch \(task.branch). Reopen it to continue the conversation.") {
                 Button("Reopen") { Task { await store.reopenTask(task.id) } }.buttonStyle(.borderedProminent)
                 Button("Remove from list") { store.forgetTask(task.id) }
+            }
+        } else if task.queued == true {
+            message("Not started yet", detail: store.blockers(task).map { "It starts after “\($0.title)” is merged." }.joined(separator: "\n")) {
+                Button("Back to chat") { store.openChat(task.projectID) }.buttonStyle(.borderedProminent)
+                Button("Start now") { store.startNow(task.id) }
+                Button("Discard…") { discarding = task }
             }
         } else if task.phase == .setup {
             if let error = task.setupError {
@@ -126,17 +133,16 @@ struct TaskHeader: View {
         let changes = store.taskChanges[task.id]
         let state = store.taskStates[task.id] ?? store.taskState(task)
         HStack(spacing: 10) {
+            Button { store.openChat(task.projectID) } label: { Label("Chat", systemImage: "chevron.left") }
+                .help("Back to the project's chat")
             VStack(alignment: .leading, spacing: 2) {
                 Text(task.title).ui(14, .semibold).lineLimit(1)
                 HStack(spacing: 5) {
                     TaskDot(state: state, unread: task.unread)
-                    RoleTag(role: store.activeRole(task))
-                    Text("\(state.label) · \(task.branch) from \(task.baseBranch)")
-                        .ui(12).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                        .textSelection(.enabled)
+                    Text(state.label).ui(12).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            .help(task.request)
+            .help("\(task.request)\n\n\(store.activeRole(task).label), on \(task.branch) from \(task.baseBranch)")
             Spacer(minLength: 8)
             if state == .interrupted {
                 Button("Continue") { store.continueTask(task.id) }.buttonStyle(.borderedProminent)

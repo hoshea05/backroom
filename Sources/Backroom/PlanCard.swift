@@ -125,7 +125,7 @@ struct PlanCard: View {
                     .frame(maxHeight: 160)
                 }
             } else if r.files > 0 {
-                Text(checkCommand.isEmpty ? "Not checked: this project has no check command. Triage can add one." : "The check did not run.")
+                Text(checkCommand.isEmpty ? "Not checked: this project has no check command. Add one on the project's page." : "The check did not run.")
                     .ui(12).foregroundStyle(.secondary)
             }
             if !r.outside.isEmpty {

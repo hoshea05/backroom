@@ -1,25 +1,23 @@
 import SwiftUI
 
-/// A project's own page: what it is, who works on it, and what is going on.
+/// A project's own page: how it is set up, what every agent is told, and what was done.
 struct ProjectPage: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.colorScheme) private var colorScheme
     let project: Project
+    @State private var showAll = false
 
     private var theme: AppTheme { .of(colorScheme) }
-    private var team: ProjectTeam? { store.teams[project.id] }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                header
-                if let draft = store.teamDrafts[project.id] {
-                    DraftCard(project: project, draft: draft)
-                } else if store.needsTriage(project) {
-                    welcome
-                }
-                teamSection
-                tasksSection
+            VStack(alignment: .leading, spacing: 30) {
+                Text(project.name).ui(24, .semibold).foregroundStyle(theme.text)
+                if let draft = store.teamDrafts[project.id] { DraftCard(project: project, draft: draft) }
+                setupSection
+                notesSection
+                progressSection
+                helpersSection
             }
             .frame(maxWidth: 760, alignment: .leading)
             .padding(.horizontal, 32).padding(.vertical, 28)
@@ -29,126 +27,174 @@ struct ProjectPage: View {
         .modifier(PageToolbar(project: project))
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(project.name).ui(24, .semibold).foregroundStyle(theme.text)
-                Spacer()
-                Button("Chat") { store.newTask(in: project.id) }
-                    .help("A conversation in the project folder itself, without a separate copy")
-                Button("New task") { store.startNew(in: project.id) }.buttonStyle(.borderedProminent)
+    private func title(_ text: String) -> some View { Text(text).ui(16, .semibold).foregroundStyle(theme.text) }
+    private var line: some View { Rectangle().fill(theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08)).frame(height: 1) }
+
+    // MARK: Setup
+
+    private var setupSection: some View {
+        let setup = store.setup(project.id)
+        return VStack(alignment: .leading, spacing: 0) {
+            title("Setup").padding(.bottom, 8)
+            field("About", setup.summary, \.summary, "What this project is")
+            field("Check command", setup.check, \.check, "Runs after a change, e.g. swift test", mono: true)
+            field("Setup command", setup.setupCommand, \.setupCommand, "Prepares a new task, e.g. npm ci", mono: true)
+            field("Base branch", setup.baseBranch, \.baseBranch, "Where tasks start; the checked-out branch when empty", mono: true)
+        }
+    }
+
+    private func field(_ name: String, _ value: String, _ key: WritableKeyPath<ProjectTeam, String>, _ hint: String, mono: Bool = false) -> some View {
+        VStack(spacing: 0) {
+            line
+            EditableRow(name: name, value: value, hint: hint, mono: mono) { save(key, $0) }
+        }
+    }
+
+    private func save(_ key: WritableKeyPath<ProjectTeam, String>, _ value: String) {
+        var setup = store.setup(project.id)
+        setup[keyPath: key] = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        store.saveSetup(setup, for: project.id)
+    }
+
+    // MARK: Notes
+
+    private var notesSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            title("Notes")
+            Text("Every agent in this project is told this. You can also say it in the chat.").ui(12).foregroundStyle(theme.secondary)
+            NotesEditor(text: store.setup(project.id).notes) { save(\.notes, $0) }
+        }
+    }
+
+    // MARK: Progress
+
+    private var progressSection: some View {
+        let open = store.tasks(in: project.id, open: true), closed = store.tasks(in: project.id, open: false)
+        let shown = showAll ? closed : Array(closed.prefix(10))
+        return VStack(alignment: .leading, spacing: 0) {
+            title("Progress").padding(.bottom, 8)
+            if open.isEmpty, closed.isEmpty {
+                Text("Nothing yet. Say in the chat what you want done.").ui(13).foregroundStyle(theme.secondary)
             }
-            if let team, !team.summary.isEmpty {
-                Text(team.summary).ui(14).foregroundStyle(theme.secondary).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+            ForEach(open + shown) { t in
+                line
+                progressRow(t)
             }
-            if let team, !team.check.isEmpty {
-                HStack(spacing: 6) {
-                    Text("Check").ui(12).foregroundStyle(theme.secondary)
-                    Text(team.check).ui(12, mono: true).foregroundStyle(theme.text).textSelection(.enabled)
-                }
+            if closed.count > shown.count {
+                Button("Show all (\(closed.count))") { showAll = true }.buttonStyle(.link).padding(.top, 8)
             }
         }
     }
 
-    // MARK: Triage
-
-    /// First visit: nobody knows this project yet.
-    private var welcome: some View {
-        let sel = store.triageSelection(project.id)
-        let working = sel.flatMap { store.chatState($0) }
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                RoleTag(role: .triage)
-                Text(sel == nil ? "Let me get to know \(project.name)" : "Getting to know \(project.name)").ui(15, .semibold)
-            }
-            Text(sel == nil
-                 ? "I read the project, ask you a few questions, and suggest its team: which agents it needs, what they must know, and how a new task is prepared. You decide before anything is used, and I do not change your files."
-                 : working == .needsYou ? "Triage has a question for you." : working == .working ? "Triage is reading the project."
-                 : "The introduction is not finished yet.")
-                .ui(13).foregroundStyle(theme.secondary).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 10) {
-                Button(sel == nil ? "Start" : "Open conversation") { store.openTriage(project.id) }.buttonStyle(.borderedProminent)
-                if sel == nil { Button("Not now") { store.skipTriage(project.id) } }
-            }
-        }
-        .modifier(PageCard(theme: theme, highlighted: true))
-    }
-
-    // MARK: Team
-
-    private var teamSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Team").ui(15, .semibold)
-                Spacer()
-                if store.teamDrafts[project.id] == nil, !store.needsTriage(project) {
-                    Button(team == nil ? "Set up with Triage" : "Change with Triage") { store.openTriage(project.id) }
-                        .buttonStyle(.link)
+    private func progressRow(_ t: WorkTask) -> some View {
+        let state = store.taskStates[t.id] ?? store.taskState(t)
+        return Button { store.selection = .task(project: project.id, id: t.id) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                TaskDot(state: state, unread: true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t.title).ui(13).foregroundStyle(theme.text).lineLimit(1)
+                    Text(t.lastWords ?? t.request).ui(12).foregroundStyle(theme.secondary).lineLimit(2).multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(state.label).ui(12).foregroundStyle(theme.secondary)
+                    Text(t.closedAt ?? t.createdAt, format: .dateTime.month().day()).ui(11).foregroundStyle(theme.secondary)
                 }
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 10, alignment: .top)], alignment: .leading, spacing: 10) {
-                card(.coder, "Does the work of a task, in its own copy of the code.")
-                ForEach(store.roles(in: project.id)) { r in
-                    card(r.role, r.description)
-                        .contextMenu {
-                            if team?.roles.contains(r) == true {
-                                Button("Remove from team", role: .destructive) { store.removeRole(r.name, in: project.id) }
-                            }
-                        }
-                }
-            }
-        }
-    }
-
-    private func card(_ role: WorkTask.Role, _ text: String) -> some View {
-        let working = store.workingCount(role, in: project.id)
-        return Button { store.startNew(in: project.id, role: role) } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    RoleTag(role: role)
-                    Spacer()
-                    Text(working == 0 ? "Idle" : working == 1 ? "Working" : "\(working) working")
-                        .ui(11).foregroundStyle(working == 0 ? theme.secondary : .blue)
-                }
-                Text(text).ui(12).foregroundStyle(theme.secondary).lineLimit(3)
-                    .multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 32, alignment: .topLeading)
-            }
-            .modifier(PageCard(theme: theme, padding: 12))
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(text + "\nClick to give it a task.")
     }
 
-    // MARK: Tasks
+    // MARK: Helpers
 
-    private var tasksSection: some View {
-        let tasks = store.tasks(in: project.id, open: true)
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("Tasks").ui(15, .semibold)
-            if tasks.isEmpty {
-                Text("No tasks yet. Each task gets its own copy of the code, so several can run at once.")
-                    .ui(13).foregroundStyle(theme.secondary)
-            }
-            ForEach(tasks) { t in
-                let state = store.taskStates[t.id] ?? store.taskState(t)
-                Button { store.selection = .task(project: project.id, id: t.id) } label: {
-                    HStack(spacing: 10) {
-                        TaskDot(state: state, unread: t.unread)
-                        Text(t.title).ui(13).foregroundStyle(theme.text).lineLimit(1)
-                        Spacer(minLength: 8)
-                        RoleTag(role: store.activeRole(t))
-                        Text(state.label).ui(12).foregroundStyle(theme.secondary).frame(width: 90, alignment: .trailing)
+    @ViewBuilder private var helpersSection: some View {
+        let roles = store.roles(in: project.id)
+        if !roles.isEmpty {
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(roles) { r in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            RoleTag(role: r.role)
+                            Text(r.description).ui(12).foregroundStyle(theme.secondary).fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 8)
+                            if store.teams[project.id]?.roles.contains(r) == true {
+                                Button("Remove") { store.removeRole(r.name, in: project.id) }.buttonStyle(.link)
+                            }
+                        }
                     }
-                    .modifier(PageCard(theme: theme, padding: 11))
                 }
-                .buttonStyle(.plain)
+                .padding(.top, 8)
+            } label: {
+                Text("Specialists the chat can call in (\(roles.count))").ui(13).foregroundStyle(theme.secondary)
             }
         }
     }
 }
 
-/// What Triage proposes. Nothing of it is used before the owner accepts it.
+/// A value with an Edit button; the field takes its place while it is edited.
+private struct EditableRow: View {
+    let name: String
+    let value: String
+    let hint: String
+    let mono: Bool
+    let save: (String) -> Void
+    @State private var editing = false
+    @State private var text = ""
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(name).ui(13).foregroundStyle(.secondary).frame(width: 130, alignment: .leading)
+            if editing {
+                TextField(hint, text: $text, axis: .vertical).textFieldStyle(.roundedBorder).ui(13, mono: mono).lineLimit(1...6)
+                    .focused($typing).onSubmit(done).onExitCommand { editing = false }
+                Button("Save", action: done)
+            } else {
+                Text(value.isEmpty ? hint : value).ui(13, mono: mono && !value.isEmpty)
+                    .foregroundStyle(value.isEmpty ? .tertiary : .primary).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button("Edit") { text = value; editing = true; typing = true }.buttonStyle(.link).accessibilityLabel("Edit \(name)")
+            }
+        }
+        .padding(.vertical, 10)
+    }
+
+    private func done() {
+        save(text)
+        editing = false
+    }
+}
+
+private struct NotesEditor: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let text: String
+    let save: (String) -> Void
+    @State private var draft = ""
+
+    var body: some View {
+        let theme = AppTheme.of(colorScheme)
+        VStack(alignment: .leading, spacing: 8) {
+            TextEditor(text: $draft).ui(13).foregroundStyle(theme.text).scrollContentBackground(.hidden)
+                .padding(8).frame(minHeight: 90, maxHeight: 260).fixedSize(horizontal: false, vertical: true)
+                .background(RoundedRectangle(cornerRadius: 10).fill(theme.dark ? Color.white.opacity(0.045) : Color.black.opacity(0.03)))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.dark ? Color.white.opacity(0.09) : Color.black.opacity(0.09)))
+            if draft != text {
+                HStack(spacing: 8) {
+                    Button("Save") { save(draft) }.buttonStyle(.borderedProminent)
+                    Button("Cancel") { draft = text }
+                }
+            }
+        }
+        .onAppear { draft = text }
+        // The chat can add a note while the page is open; what is being typed stays.
+        .onChange(of: text) { old, new in if draft == old { draft = new } }
+    }
+}
+
+/// What the project's chat proposes. Nothing of it is used before the owner accepts it.
 private struct DraftCard: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.colorScheme) private var colorScheme
@@ -160,7 +206,6 @@ private struct DraftCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                RoleTag(role: .triage)
                 Text(draft.team == nil ? "The suggested setup cannot be read" : "Suggested setup").ui(15, .semibold)
             }
             if let team = draft.team {
@@ -186,10 +231,10 @@ private struct DraftCard: View {
             HStack(spacing: 10) {
                 if draft.team != nil {
                     Button("Use this setup") { store.acceptDraft(project.id) }.buttonStyle(.borderedProminent)
-                    Button("Change it with Triage") { store.openTriage(project.id) }
+                    Button("Change it in the chat") { store.openChat(project.id) }
                 } else {
-                    Button("Ask Triage to fix it") {
-                        store.openTriage(project.id, message: "Backroom could not read the setup you wrote. Write the whole file again. The error: \(draft.error ?? "")")
+                    Button("Have it written again") {
+                        store.openChat(project.id, message: "Backroom could not read the setup you wrote. Write the whole file again. The error: \(draft.error ?? "")")
                     }
                     .buttonStyle(.borderedProminent)
                 }
@@ -208,174 +253,6 @@ private struct DraftCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-}
-
-/// Above Triage's conversation: who this is, and the way to its proposal.
-struct TriageHeader: View {
-    @EnvironmentObject var store: AppStore
-    let project: Project
-
-    var body: some View {
-        HStack(spacing: 8) {
-            RoleTag(role: .triage)
-            Text("Getting to know \(project.name)").ui(13).foregroundStyle(.secondary).lineLimit(1)
-            Spacer(minLength: 8)
-            if store.teamDrafts[project.id] != nil {
-                Button("Review setup") { store.openProject(project.id) }.buttonStyle(.borderedProminent)
-            }
-        }
-        .padding(.horizontal, 16).padding(.vertical, 8)
-    }
-}
-
-/// The page for new work: what to do, who does it, and how its copy of the code is made.
-struct NewWorkPage: View {
-    @EnvironmentObject var store: AppStore
-    @Environment(\.colorScheme) private var colorScheme
-    let project: Project
-    @State var role: WorkTask.Role
-    @State private var request = ""
-    @State private var base = ""
-    @State private var setup = ""
-    @State private var effort = Effort.natural
-    @State private var thinking: Thinking?
-    @State private var repo: GitWorktree.Repo?
-    @State private var problem: String?
-    @FocusState private var typing: Bool
-
-    private var theme: AppTheme { .of(colorScheme) }
-    private var text: String { request.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var ready: Bool { repo != nil && !base.isEmpty && !text.isEmpty }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("What should be done in \(project.name)?").ui(20, .semibold).foregroundStyle(theme.text)
-                editor
-                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 10) {
-                    GridRow {
-                        Text("Who")
-                        Picker("Who", selection: $role) {
-                            Text(WorkTask.Role.coder.label).tag(WorkTask.Role.coder)
-                            ForEach(store.roles(in: project.id)) { Text($0.role.label).tag($0.role) }
-                        }
-                        .labelsHidden().frame(maxWidth: 260, alignment: .leading)
-                    }
-                    GridRow {
-                        Text("Effort")
-                        Picker("Effort", selection: $thinking) { ThinkingChoices() }
-                            .labelsHidden().pickerStyle(.segmented).frame(maxWidth: 260, alignment: .leading)
-                            .help("How deep it thinks. Auto decides for each message and part.")
-                    }
-                    GridRow {
-                        Text("Stops")
-                        Picker("Stops", selection: $effort) {
-                            ForEach(Effort.allCases) { Text($0.label).tag($0) }
-                        }
-                        .labelsHidden().pickerStyle(.segmented).frame(maxWidth: 260, alignment: .leading)
-                        .help(effort.help)
-                    }
-                    GridRow {
-                        Text("Start from")
-                        Picker("Start from", selection: $base) {
-                            ForEach(repo?.branches ?? [], id: \.self) { Text($0).tag($0) }
-                        }
-                        .labelsHidden().disabled(repo == nil).frame(maxWidth: 260, alignment: .leading)
-                    }
-                    GridRow {
-                        Text("Setup command")
-                        TextField("Optional, e.g. npm ci", text: $setup).textFieldStyle(.roundedBorder).frame(maxWidth: 360)
-                            .help("Runs in every new task of this project, because a fresh copy has no installed dependencies")
-                    }
-                }
-                .ui(13)
-                note
-                HStack(spacing: 10) {
-                    Button("Start task", action: create).buttonStyle(.borderedProminent).disabled(!ready)
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .help("Start the task (⌘↩)")
-                    Button("Chat instead", action: chat)
-                        .help("A conversation in the project folder itself, without a separate copy")
-                }
-            }
-            .frame(maxWidth: 680, alignment: .leading)
-            .padding(.horizontal, 32).padding(.top, 48).padding(.bottom, 28)
-            .frame(maxWidth: .infinity)
-        }
-        .background(ThemedBackground(theme: theme))
-        .modifier(PageToolbar(project: project))
-        .task { await load() }
-        .onChange(of: request) { store.composeDrafts[project.id] = request }
-    }
-
-    private var editor: some View {
-        TextEditor(text: $request)
-            .ui(14)
-            .foregroundStyle(theme.composerText)
-            .focused($typing)
-            .scrollContentBackground(.hidden)
-            .padding(8)
-            .frame(minHeight: 140, maxHeight: 280)
-            .background(RoundedRectangle(cornerRadius: theme.composerRadius).fill(theme.composerFill))
-            .overlay(RoundedRectangle(cornerRadius: theme.composerRadius).stroke(theme.composerBorder))
-            .overlay(alignment: .topLeading) {
-                if request.isEmpty {
-                    Text("Describe the task…").ui(14).foregroundStyle(theme.placeholder)
-                        .padding(.horizontal, 13).padding(.vertical, 8).allowsHitTesting(false)
-                }
-            }
-    }
-
-    @ViewBuilder private var note: some View {
-        if let problem {
-            Label(problem, systemImage: "exclamationmark.triangle").ui(13).foregroundStyle(.red)
-                .fixedSize(horizontal: false, vertical: true)
-        } else if let repo, repo.changed > 0 {
-            Label("\(repo.changed) uncommitted file\(repo.changed == 1 ? "" : "s") in this repository will not be in the task.",
-                  systemImage: "info.circle")
-                .ui(13).foregroundStyle(theme.secondary).fixedSize(horizontal: false, vertical: true)
-        } else {
-            Text("The task works in its own copy of the code. Your project folder stays as it is.")
-                .ui(12).foregroundStyle(theme.secondary)
-        }
-    }
-
-    private func load() async {
-        request = store.composeDrafts[project.id] ?? ""
-        effort = store.localEffort
-        setup = project.setupCommand ?? ""
-        // The role may have been taken off the team.
-        if role != .coder, !store.roles(in: project.id).contains(where: { $0.role == role }) { role = .coder }
-        typing = true
-        let folder = project.path
-        let result = await Task.detached { Result { try GitWorktree.inspect(folder, path: ClaudeSession.loginPath) } }.value
-        switch result {
-        case .success(let r):
-            repo = r
-            let wanted = [project.baseBranch, r.current].compactMap { $0 }
-            base = wanted.first { r.branches.contains($0) } ?? r.branches.first ?? ""
-            if r.branches.isEmpty { problem = "This repository has no local branch to start from." }
-        case .failure(let error):
-            problem = error.localizedDescription
-        }
-    }
-
-    private func create() {
-        guard ready, let repo else { return }
-        store.saveTaskSettings(project.id, base: base, setup: setup)
-        let text = text
-        store.composeDrafts[project.id] = nil
-        problem = store.createTask(in: project, repo: repo, request: text, base: base, effort: effort, thinking: thinking,
-                                   role: role, taken: Set(repo.branches))
-        if problem != nil { store.composeDrafts[project.id] = request }
-    }
-
-    private func chat() {
-        let text = text
-        store.composeDrafts[project.id] = nil
-        store.newTask(in: project.id)
-        if let sel = store.selection { store.session(for: sel)?.draft = text }
     }
 }
 
@@ -409,10 +286,8 @@ struct PageToolbar: ViewModifier {
             .navigationTitle(project.name)
             .navigationSubtitle(project.path.replacingOccurrences(of: store.homePath, with: "~"))
             .toolbar {
-                ToolbarItemGroup {
-                    TerminalPicker()
-                    if store.activeProvider.offPeakHalfPrice { RateBadge() }
-                    ManualToolbarButton()
+                ToolbarItem {
+                    Menu { CommonMenu() } label: { Label("More", systemImage: "ellipsis") }.menuIndicator(.hidden)
                 }
             }
     }
