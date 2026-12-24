@@ -5,12 +5,15 @@ let package = Package(
     name: "Backroom",
     platforms: [.macOS(.v14)],
     dependencies: [
-        .package(url: "https://github.com/gonzalezreal/swift-markdown-ui", exact: "2.4.1"),
+        .package(url: "https://github.com/swiftlang/swift-cmark", exact: "0.9.0"),
     ],
     targets: [
         .executableTarget(
             name: "Backroom",
-            dependencies: [.product(name: "MarkdownUI", package: "swift-markdown-ui")],
+            dependencies: [
+                .product(name: "cmark-gfm", package: "swift-cmark"),
+                .product(name: "cmark-gfm-extensions", package: "swift-cmark"),
+            ],
             path: "Sources/Backroom")
     ]
 )

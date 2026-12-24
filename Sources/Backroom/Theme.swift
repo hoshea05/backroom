@@ -130,6 +130,8 @@ struct ThemedBackground: View {
                         .blur(radius: 90)
                         .position(x: geo.size.width * 0.94, y: geo.size.height * 0.04)
                 }
+                // Drawn once: a live blur is computed again for every frame that scrolls over it.
+                .drawingGroup()
             }
             .ignoresSafeArea()
         } else {

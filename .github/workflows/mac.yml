@@ -37,7 +37,7 @@ jobs:
         timeout-minutes: 5
         run: |
           status=0
-          for t in PROTOCOL STREAM APPLY_STATE SAFETY TASKS TEAM QUEUE MERGE PLAN MANUAL; do
+          for t in PROTOCOL STREAM APPLY_STATE SAFETY TASKS TEAM QUEUE MERGE PLAN MANUAL MARKDOWN; do
             echo "== $t"
             env BACKROOM_SELFTEST_DIR="$(mktemp -d)" "BACKROOM_SELFTEST_$t=1" .build/debug/Backroom || status=1
           done
@@ -50,3 +50,11 @@ jobs:
           name: backroom-macos
           path: dist/Backroom-*-mac.dmg
           if-no-files-found: error
+      # Last, because it is slow: also prints how long scrolling takes with the whole chat laid out.
+      - name: Long conversation
+        timeout-minutes: 5
+        run: BACKROOM_SELFTEST_DIR="$(mktemp -d)" BACKROOM_SELFTEST_SCROLL=1 BACKROOM_SELFTEST_OUT="$PWD/dist/long-chat.png" .build/release/Backroom
+      - uses: actions/upload-artifact@v4
+        with:
+          name: long-chat
+          path: dist/long-chat.png

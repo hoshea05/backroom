@@ -252,10 +252,25 @@ final class ClaudeSession: ObservableObject {
         itemsDidChange.send()
     }
 
+    /// Where a row is. An old conversation asks this for every tool result, so its rows are looked
+    /// up in a table; in a live one the row is near the end.
+    private func place(of id: String) -> Int? {
+        if replaying {
+            while placed < items.count { places[items[placed].id] = placed; placed += 1 }
+            guard let i = places[id] else { return nil }
+            if i < items.count, items[i].id == id { return i }
+        }
+        return items.lastIndex { $0.id == id }
+    }
+    private var places: [String: Int] = [:]
+    private var placed = 0
+
     private func replay(_ events: [[String: Any]]) {
         replaying = true
         defer {
             replaying = false
+            places = [:]
+            placed = 0
             itemsChanged()
         }
         for o in events {
@@ -925,11 +940,12 @@ final class ClaudeSession: ObservableObject {
 
     private func consume(_ data: Data) {
         guard !data.isEmpty else { return }
-        buffer.append(data)
-        while let nl = buffer.firstIndex(of: 0x0A) {
-            let line = buffer.subdata(in: buffer.startIndex..<nl)
-            buffer.removeSubrange(buffer.startIndex...nl)
-            if let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
+        // A line with a picture in it comes in hundreds of pieces: look only at the new piece.
+        guard let end = data.lastIndex(of: 0x0A) else { buffer.append(data); return }
+        let lines = buffer + data[data.startIndex..<end]
+        buffer = Data(data[(end + 1)...])
+        for line in lines.split(separator: 0x0A) {
+            if let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] {
                 handle(obj)
             }
         }
@@ -953,7 +969,7 @@ final class ClaudeSession: ObservableObject {
             if type == "text" {
                 let itemID = "a-" + mid
                 var base = ""
-                if let i = items.lastIndex(where: { $0.id == itemID }), case .assistant(_, let old) = items[i] {
+                if let i = place(of: itemID), case .assistant(_, let old) = items[i] {
                     base = old
                 } else {
                     items.append(.assistant(id: mid, text: ""))
@@ -962,7 +978,7 @@ final class ClaudeSession: ObservableObject {
             } else if type == "thinking" {
                 let itemID = "k-" + mid
                 var base = ""
-                if let i = items.lastIndex(where: { $0.id == itemID }), case .thinking(_, let old, _) = items[i] {
+                if let i = place(of: itemID), case .thinking(_, let old, _) = items[i] {
                     base = old.isEmpty ? "" : old + "\n\n"
                 } else {
                     items.append(.thinking(id: mid, text: "", seconds: 0))
@@ -1000,7 +1016,7 @@ final class ClaudeSession: ObservableObject {
         for idx in sorted {
             guard let b = streamBlocks[idx] else { continue }
             if b.finalized && idx < abandonedFrom { continue }
-            guard let i = items.lastIndex(where: { $0.id == b.itemID }) else { continue }
+            guard let i = place(of: b.itemID) else { continue }
             var base = b.base
             if b.kind == "thinking", base.hasSuffix("\n\n") { base = String(base.dropLast(2)) }
             if base.isEmpty {
@@ -1030,7 +1046,7 @@ final class ClaudeSession: ObservableObject {
 
     private func flushStreamItems() {
         for (_, block) in streamBlocks where !block.finalized && !block.text.isEmpty {
-            guard let i = items.lastIndex(where: { $0.id == block.itemID }) else { continue }
+            guard let i = place(of: block.itemID) else { continue }
             switch items[i] {
             case .assistant:
                 items[i] = .assistant(id: block.mid, text: block.base + block.text)
@@ -1109,7 +1125,7 @@ final class ClaudeSession: ObservableObject {
                         streamBlocks[idx]?.finalized = true
                         streamBlocks[idx]?.text = t
                         let secs = max(1, Date().timeIntervalSince(sb.startedAt))
-                        if let i = items.lastIndex(where: { $0.id == sb.itemID }),
+                        if let i = place(of: sb.itemID),
                            case .thinking(_, _, let oldSecs) = items[i] {
                             items[i] = .thinking(id: mid, text: sb.base + t, seconds: oldSecs + (replaying ? 0 : secs))
                         } else {
@@ -1117,9 +1133,9 @@ final class ClaudeSession: ObservableObject {
                         }
                     } else {
                         let secs = max(1, Date().timeIntervalSince(lastEvent))
-                        if let i = items.lastIndex(where: { $0.id == "k-" + mid }),
+                        if let i = place(of: "k-" + mid),
                            case .thinking(_, let old, let s) = items[i] {
-                            items[i] = .thinking(id: mid, text: old + "\n\n" + t, seconds: s + secs)
+                            items[i] = .thinking(id: mid, text: old + "\n\n" + t, seconds: s + (replaying ? 0 : secs))
                         } else {
                             items.append(.thinking(id: mid, text: t, seconds: replaying ? 0 : secs))
                         }
@@ -1131,13 +1147,13 @@ final class ClaudeSession: ObservableObject {
                     if let (idx, sb) = takeStreamBlock(mid: mid, kind: "text") {
                         streamBlocks[idx]?.finalized = true
                         streamBlocks[idx]?.text = t
-                        if let i = items.lastIndex(where: { $0.id == sb.itemID }),
+                        if let i = place(of: sb.itemID),
                            case .assistant = items[i] {
                             items[i] = .assistant(id: mid, text: sb.base + t)
                         } else {
                             items.append(.assistant(id: mid, text: sb.base + t))
                         }
-                    } else if let i = items.lastIndex(where: { $0.id == "a-" + mid }),
+                    } else if let i = place(of: "a-" + mid),
                               case .assistant(_, let old) = items[i] {
                         items[i] = .assistant(id: mid, text: old + t)
                     } else {
@@ -1198,7 +1214,7 @@ final class ClaudeSession: ObservableObject {
                 let tid = (block["tool_use_id"] as? String) ?? ""
                 let isErr = (block["is_error"] as? Bool) ?? false
                 let text = Self.text(of: block["content"])
-                if let i = items.lastIndex(where: { $0.id == "t-" + tid }),
+                if let i = place(of: "t-" + tid),
                    case .tool(let id, let name, let summary, _, _) = items[i] {
                     items[i] = .tool(id: id, name: name, summary: summary,
                                      result: String(text.prefix(4000)), isError: isErr)
