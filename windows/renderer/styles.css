@@ -294,9 +294,18 @@ button {
 }
 .empty-hint {
   color: var(--secondary);
-  padding-top: 40px;
+  max-width: calc(440px * var(--z));
+  margin: 0 auto;
+  padding: 96px 0 24px;
   text-align: center;
   font-size: calc(14px * var(--z));
+  line-height: 1.45;
+}
+.empty-title {
+  margin-bottom: 8px;
+  color: var(--text);
+  font-size: calc(20px * var(--z));
+  font-weight: 600;
 }
 #jump-btn {
   position: absolute;

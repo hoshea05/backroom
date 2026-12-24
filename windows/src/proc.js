@@ -38,7 +38,8 @@ function findClaude(paths) {
   return null;
 }
 
-// Ends a process and what it started. `group`: it was started as the head of its own group.
+// Ends a process and what it started. `group`: it was started as the head of its own group, and is
+// ended by force, since a command can ignore a polite request (on Windows it always is).
 function killTree(child, { group = false } = {}) {
   if (!child || !child.pid) return;
   if (isWin) {
@@ -48,7 +49,7 @@ function killTree(child, { group = false } = {}) {
     } catch {}
   }
   try {
-    if (group && !isWin) process.kill(-child.pid, 'SIGTERM');
+    if (group && !isWin) process.kill(-child.pid, 'SIGKILL');
     else child.kill();
   } catch {}
 }
