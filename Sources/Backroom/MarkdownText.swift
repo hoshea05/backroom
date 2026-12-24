@@ -327,7 +327,7 @@ struct MarkdownText {
                 for (edge, space) in [(NSRectEdge.minX, MDTable.padding), (.maxX, MDTable.padding), (.minY, 5), (.maxY, 8)] {
                     block.setWidth(space, type: .absoluteValueType, for: .padding, edge: edge)
                 }
-                block.setWidth(1, type: .absoluteValueType, for: .border, edge: .maxY)
+                block.setWidth(r < rows.count - 1 ? 1 : 0, type: .absoluteValueType, for: .border, edge: .maxY)
                 block.setBorderColor(MDColor.line)
                 block.verticalAlignment = .topAlignment
                 info.blocks.append((c, block))

@@ -53,7 +53,7 @@ struct CodeBlockView: View {
                     .padding(.leading, 14).padding(.top, 9)
             }
             CodeTextView(text: code)
-                .padding(.top, language.isEmpty ? 9 : 6).padding(.bottom, 12)
+                .padding(.top, language.isEmpty ? 9 : 6)
                 .padding(.trailing, language.isEmpty ? 30 : 0)   // room for the copy button
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -317,6 +317,8 @@ private struct ProseView: NSViewRepresentable {
 private struct CodeTextView: NSViewRepresentable {
     let text: NSAttributedString
     private static let margin: CGFloat = 14
+    /// Below the last line, where the scroller of wide code goes.
+    private static let below: CGFloat = 13
 
     /// Scrolls sideways; everything else goes to the chat around it.
     final class Sideways: NSScrollView {
@@ -350,6 +352,7 @@ private struct CodeTextView: NSViewRepresentable {
         func show(_ text: NSAttributedString) {
             code.show(text)
             size = code.natural
+            size.height += CodeTextView.below
             fit()
         }
 
