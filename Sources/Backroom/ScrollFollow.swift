@@ -166,7 +166,9 @@ extension View {
     /// Opens at the newest message. Later, ScrollFollow decides: SwiftUI would also hold the bottom
     /// when something is unfolded there, and move the clicked line away.
     @ViewBuilder func opensAtBottom() -> some View {
-        if #available(macOS 15, *) {
+        if #available(macOS 26, *) {
+            self   // here the anchor lasts: it takes a reader back down when the chat grows
+        } else if #available(macOS 15, *) {
             defaultScrollAnchor(.bottom, for: .initialOffset)
         } else {
             defaultScrollAnchor(.bottom)
