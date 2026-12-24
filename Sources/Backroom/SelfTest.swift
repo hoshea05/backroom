@@ -1434,6 +1434,7 @@ enum SelfTest {
             window.orderFrontRegardless()
             update()
         }])
+        print("OPENED \(name) dist \(follow.distanceFromBottom)")
         try? await Task.sleep(nanoseconds: 500_000_000)
         update()
 

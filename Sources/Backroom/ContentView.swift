@@ -580,6 +580,7 @@ struct ChatTranscript: View {
             }
             .onChange(of: session.busy) { follow.pin() }
             .onAppear {
+                if ProcessInfo.processInfo.environment["BACKROOM_VARIANT"] == "N" { return }
                 follow.jump()
                 DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
             }
