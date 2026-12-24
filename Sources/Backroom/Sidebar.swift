@@ -96,6 +96,10 @@ struct SidebarView: View {
     private func content(_ p: Project) -> some View {
         let local = !store.isRemote && p.id != AppStore.general.id
         newButton(p)
+        if !store.isRemote, p.id == AppStore.general.id {
+            row("New Incognito Session", icon: "eye.slash", selected: false) { store.newIncognito() }
+                .help("A session that is not saved (⌥⌘N). Only in General.")
+        }
         if local {
             row("Project", icon: "square.grid.2x2", selected: store.selection == .home(project: p.id)) { store.openProject(p.id) }
             label("Team")
@@ -134,6 +138,23 @@ struct SidebarView: View {
         .padding(.bottom, 8)
         .help(p.id == AppStore.general.id ? "A new conversation not tied to a project (runs in your home folder)"
               : "New work in \(p.name) (⌘N)")
+    }
+
+    private func incognitoRow(_ token: UUID) -> some View {
+        let sel = Selection.incognito(token: token)
+        let state = store.chatState(sel)
+        return HStack(spacing: 6) {
+            if let state { TaskDot(state: state) }
+            Image(systemName: "eye.slash").ui(11).foregroundStyle(theme.secondary)
+            Text(store.incognitoTitle(token)).ui(13).foregroundStyle(theme.text).lineLimit(1)
+            Spacer(minLength: 0)
+            Button { store.endIncognito(token) } label: { Image(systemName: "xmark").ui(10, .medium) }
+                .buttonStyle(.plain).foregroundStyle(theme.secondary)
+                .help("End this session. Its messages cannot be brought back.")
+        }
+        .modifier(RowChrome(selected: store.selection == sel, look: look, leading: 10))
+        .onTapGesture { store.selection = sel; focused = true }
+        .contextMenu { Button("End", role: .destructive) { store.endIncognito(token) } }
     }
 
     private func label(_ text: String) -> some View {
@@ -242,7 +263,9 @@ struct SidebarView: View {
             if let sel = store.selection, case .newTask(let pid, _) = sel { return pid == p.id && !store.isTriage(sel) }
             return false
         }()
-        if fresh || !open.isEmpty || !history.isEmpty { label("Chats") }
+        let incognito = !store.isRemote && p.id == AppStore.general.id ? store.incognito : []
+        if fresh || !incognito.isEmpty || !open.isEmpty || !history.isEmpty { label("Chats") }
+        ForEach(incognito, id: \.self) { incognitoRow($0) }
         if fresh {
             Text("New session").ui(13).foregroundStyle(theme.text)
                 .modifier(RowChrome(selected: true, look: look, leading: 10))
@@ -302,6 +325,7 @@ struct SidebarView: View {
         if !store.isRemote, p.id != AppStore.general.id { out.append(.home(project: p.id)) }
         out += store.tasks(in: p.id, open: true).map { .task(project: p.id, id: $0.id) }
         if showClosed.contains(p.id) { out += store.tasks(in: p.id, open: false).map { .task(project: p.id, id: $0.id) } }
+        if !store.isRemote, p.id == AppStore.general.id { out += store.incognito.map { .incognito(token: $0) } }
         if let cur = store.selection, case .newTask(let pid, _) = cur, pid == p.id { out.append(cur) }
         out += store.openChats(in: p.id).map { selection(for: $0, in: p) }
         if showHistory.contains(p.id) { out += store.history(in: p.id).map { selection(for: $0, in: p) } }
@@ -322,6 +346,7 @@ struct SidebarView: View {
             if t.isOpen { discarding = t }
             return .handled
         }
+        if case .incognito(let token) = store.selection { store.endIncognito(token); return .handled }
         guard let sel = store.selection, let s = store.info(for: sel) else { return .ignored }
         store.delete(s, in: sel.projectID)
         return .handled

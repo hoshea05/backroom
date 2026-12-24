@@ -14,7 +14,7 @@ Backroom reuses it instead of reinventing it.
 - **Projects are pages:** the project picker in the top left corner (⇧⌘P, or ⌘1–⌘9) turns the
   whole window to a project: its team, its tasks, its conversations. Old conversations are folded
   under **History**. General holds conversations not tied to a project; right-click one → Move to.
-  Drag projects in the picker to reorder them; Delete key removes a conversation (Backroom ones go
+  Its incognito sessions (⌥⌘N) are not saved. Drag projects in the picker to reorder them; Delete key removes a conversation (Backroom ones go
   to the Trash, Claude ones are hidden).
 - **Triage** introduces a new project: it reads it, asks a few questions and proposes sub-agents
   (such as a reviewer) and what they must know. You accept it before it is used.

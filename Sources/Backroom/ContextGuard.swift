@@ -19,7 +19,7 @@ struct ContextGuard: View {
                 Image(systemName: "gauge.with.dots.needle.67percent").foregroundStyle(.orange)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Long conversation: \(session.contextUsed / 1000)k tokens resent with every step").ui(13)
-                    Text(session.task != nil ? "Compact it to make the next steps cheaper." : failed ? "Could not write the hand-off note. Try again or Compact."
+                    Text(session.task != nil || session.incognito != nil ? "Compact it to make the next steps cheaper." : failed ? "Could not write the hand-off note. Try again or Compact."
                                 : "Compact it, or continue in a fresh session from a short hand-off note.")
                         .ui(12).foregroundStyle(failed ? .red : .secondary)
                 }
@@ -28,8 +28,8 @@ struct ContextGuard: View {
                     session.compact(effort: session.effort, provider: store.activeProvider)
                 }
                 .disabled(session.compacting || working)
-                // A fresh session would leave the task's worktree.
-                if session.task == nil {
+                // A fresh session would leave the task's worktree; incognito has no transcript to sum up.
+                if session.task == nil, session.incognito == nil {
                     Button(working ? "Writing note…" : "New session") {
                         working = true; failed = false
                         Task {

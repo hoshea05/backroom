@@ -15,6 +15,10 @@ never rewritten.
 - Manual (⌘?, or the question mark in the toolbar): a page for every part of Backroom, with search and
   links between the pages. It is in Chinese, comes with the app and works offline. The same pages are
   on GitHub in `docs/manual`.
+- Incognito sessions, only in General (**New Incognito Session**, or ⌥⌘N): the conversation is not saved and
+  is gone when you end it or quit Backroom, and Claude's memory is neither read nor written. Files it changes
+  stay changed, and its cost counts towards the balance estimate. Not visible on other machines. Needs a
+  Claude Code with `--no-session-persistence`.
 ### Changed
 - **Effort** is now how deep the model thinks: **Auto** (default) rates each message and part, or pick Low, High or
   Max. It replaces Quick / Standard / Thorough; Thorough asked for "medium", which DeepSeek takes for "high" on every step.
