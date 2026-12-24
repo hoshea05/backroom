@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const git = require('./worktree');
 const { visibleText } = require('./blocks');
 const { STATE_LABELS, isOpen, shortId, slugName } = require('./taskstore');
+const { waitsFor } = require('./taskplan');
 const { emptyTeam, isIntroduced, agentsJSON, teamPrompt, ownAgents } = require('./team');
 const { coordinatorPrompt, reportMessage } = require('./coordinator');
 
@@ -230,6 +231,8 @@ module.exports = {
     const changes = this.taskChanges.get(id);
     const changed = !!changes && changes.files.length > 0;
     const text = [`Task [${shortId(t)}] “${t.title}” has ended: ${STATE_LABELS[state]}.`, 'It was asked: ' + t.request];
+    const waits = t.plan && waitsFor(t.plan);
+    if (waits) text.push(`It is not finished. ${waits} The owner decides that on the task's own page; do not send it on.`);
     if (t.setupError) text.push('Its copy of the code could not be prepared: ' + t.setupError);
     if (changed) {
       const at = `git -C "${t.worktree}"`;
@@ -240,7 +243,6 @@ module.exports = {
     } else if (state === 'ready') text.push('It changed no files.');
     const result = t.plan && t.plan.result;
     if (result && result.check) text.push(`Backroom ran ${result.check.command}: ${result.check.ok ? 'passed' : 'failed'}`);
-    if (result && result.stopped) text.push('It stopped early: ' + result.stopped);
     if (words) text.push('Its last words:\n' + words.slice(-1500));
     this.reports.set(t.projectID, [...(this.reports.get(t.projectID) || []), { id, text: text.join('\n'), changed }]);
     this.sendReports(t.projectID);

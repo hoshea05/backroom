@@ -236,10 +236,13 @@ test('after every part: the plan waits for the owner', async (t) => {
   assert.equal(c.byTitle('Big').plan.state, 'proposed');
   const s = c.store.taskSession(id);
   assert.ok(s.editGate(path.join(c.byTitle('Big').worktree, 'x.txt')), 'no file may change before the part has started');
+  assert.equal(c.store.taskView(c.byTitle('Big')).planWaits, 'Its plan waits for you.');
+  await waitFor(() => c.sent().some((x) => x.text.includes('It is not finished. Its plan waits for you.')), 'the chat to hear that it waits');
   c.store.startPart(id);
   await waitFor(() => c.byTitle('Big').plan.state === 'review' && c.byTitle('Big').plan.result, 'the first part');
   await new Promise((r) => setTimeout(r, 100));
   assert.equal(c.byTitle('Big').plan.current, 0, 'the next part waits');
+  assert.match(c.store.taskView(c.byTitle('Big')).planWaits, /^Part 1 of 2 is finished/);
 });
 
 test('the setup: a draft is offered, accepted, and given to the agents', async (t) => {

@@ -34,6 +34,15 @@ function begin(plan, index, tree) {
 const partOf = (plan) => plan.parts[plan.current] || null;
 const isLast = (plan) => plan.current >= plan.parts.length - 1;
 
+// What the owner has to look at before it goes on; null = it works, or everything is done.
+function waitsFor(plan) {
+  const no = `Part ${plan.current + 1} of ${plan.parts.length}`;
+  if (plan.state === 'proposed') return plan.current === 0 ? 'Its plan waits for you.' : `${no} waits for you.`;
+  if (plan.state !== 'review') return null;
+  if (plan.result && plan.result.stopped) return `${no} stopped: ${plan.result.stopped}`;
+  return isLast(plan) ? null : `${no} is finished, the next one waits for you.`;
+}
+
 const REGEX_CHARS = /[.+^${}()|\\]/g;
 
 function glob(pattern) {
@@ -100,4 +109,4 @@ function fixMessage(check) {
   return `The check failed: ${check.command}\n\n${check.output.slice(-3000)}\n\nFind the cause and fix it within this part, then stop. If it failed before your change too, say so and change nothing.`;
 }
 
-module.exports = { newPlan, propose, begin, partOf, isLast, covers, objection, partMessage, checkpointMessage, outsideMessage, fixMessage };
+module.exports = { newPlan, propose, begin, partOf, isLast, waitsFor, covers, objection, partMessage, checkpointMessage, outsideMessage, fixMessage };

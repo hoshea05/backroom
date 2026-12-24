@@ -421,16 +421,6 @@ function taskWords(t) {
   return line.replace(/[*`#]/g, '').trim().slice(0, 200);
 }
 
-// The agent is at rest, but parts of its plan are still to come: nothing to merge or close yet.
-function planWaits(t) {
-  const p = t.plan;
-  if (!p || t.state !== 'ready') return '';
-  if (p.state === 'proposed') return p.current === 0 && !p.undone ? 'Its plan waits for you.' : `Part ${p.current + 1} of ${p.parts.length} waits for you.`;
-  if (p.state !== 'review') return '';
-  if (p.result && p.result.stopped) return `Part ${p.current + 1} of ${p.parts.length} stopped early.`;
-  return p.current < p.parts.length - 1 ? `Part ${p.current + 1} of ${p.parts.length} is finished, the next one waits for you.` : '';
-}
-
 function taskDetail(t) {
   switch (t.state) {
     case 'waiting':
@@ -452,10 +442,10 @@ function taskDetail(t) {
     case 'setupFailed':
       return t.setupError || '';
     case 'ready': {
+      if (t.planWaits) return t.planWaits;
       const c = t.changes;
       const words = taskWords(t);
-      return (words ? words + '\n' : '') + (planWaits(t) ||
-        (!c || !c.files ? 'No files changed.' : `${count(c.files, 'file')} changed, +${c.added} −${c.deleted}`));
+      return (words ? words + '\n' : '') + (!c || !c.files ? 'No files changed.' : `${count(c.files, 'file')} changed, +${c.added} −${c.deleted}`);
     }
     default:
       return '';
@@ -473,7 +463,7 @@ function taskButtons(t) {
     case 'setupFailed':
       return b('setUpTask', 'Try again', true) + b('openTask', 'Look at it');
     case 'ready':
-      if (planWaits(t)) return b('openTask', 'Look at it', true);
+      if (t.planWaits) return b('openTask', 'Look at it', true);
       if (t.changes && t.changes.files) return b('merge', 'Merge', true, `Put the changes on ${t.baseBranch} as one commit`) + b('seeChanges', 'See changes');
       return t.changes ? b('closeTask', 'Close', false, 'Take it off the list. It changed no files.') : b('openTask', 'Look at it');
     default:

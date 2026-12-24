@@ -78,6 +78,7 @@ module.exports = {
       label: STATE_LABELS[state],
       fromChat: !!t.fromChat,
       waitsFor: this.blockers(t).map((b) => b.title),
+      planWaits: plan ? plans.waitsFor(plan) : null,
       role: this.activeRole(t),
       agentRole: t.role || 'coder',
       mergedCommit: t.mergedCommit || '',
