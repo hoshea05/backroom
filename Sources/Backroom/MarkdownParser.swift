@@ -44,7 +44,7 @@ enum MarkdownParser {
         cmark_parser_feed(parser, text, text.utf8.count)
         guard let document = cmark_parser_finish(parser) else { return [] }
         defer { cmark_node_free(document) }
-        return children(document).compactMap { node in block(node).map { (Int(cmark_node_get_start_line(node)) - 1, $0) } }
+        return children(document).compactMap { node in block(node).map { (line: Int(cmark_node_get_start_line(node)) - 1, block: $0) } }
     }
 
     private typealias Node = UnsafeMutablePointer<cmark_node>

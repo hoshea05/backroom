@@ -111,7 +111,7 @@ private final class MDLayoutManager: NSLayoutManager {
                 }
             }
             storage.enumerateAttribute(.mdMarker, in: chars) { value, range, _ in
-                guard let marker = (value as? Int).flatMap(MDMarker.init), range.length > 0,
+                guard let marker = (value as? Int).flatMap(MDMarker.init(rawValue:)), range.length > 0,
                       let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont else { return }
                 let glyph = glyphIndexForCharacter(at: range.location)
                 let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil), at = location(forGlyphAt: glyph)
