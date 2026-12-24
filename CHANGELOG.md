@@ -6,6 +6,9 @@ never rewritten.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-24
+No changes on Windows. This release brings new features and fixes to the macOS app.
+
 ## [0.4.0] - 2026-12-23
 ### Changed
 - Standard and Thorough no longer stop before a push that your own global `CLAUDE.md` allows
