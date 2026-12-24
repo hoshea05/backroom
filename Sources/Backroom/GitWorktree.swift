@@ -104,6 +104,16 @@ enum GitWorktree {
                     branches: branches, changed: status.split(separator: "\n").count)
     }
 
+    /// The folder is in a repository. Looks at files only, so it is quick.
+    static func isRepository(_ folder: String) -> Bool {
+        var url = URL(fileURLWithPath: folder).standardizedFileURL
+        while url.path != "/" {
+            if FileManager.default.fileExists(atPath: url.path + "/.git") { return true }
+            url.deleteLastPathComponent()
+        }
+        return false
+    }
+
     static func branchExists(_ branch: String, in repo: String, path: String) -> Bool {
         run(["show-ref", "--verify", "-q", "refs/heads/" + branch], in: repo, path: path).ok
     }

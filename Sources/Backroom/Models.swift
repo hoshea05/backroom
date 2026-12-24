@@ -52,10 +52,8 @@ struct Project: Identifiable, Codable, Hashable {
     var setupCommand: String?
     /// Local files copied into a new worktree when git ignores them.
     var copyFiles: [String]?
-    /// Claude Code session in which Triage got to know the project.
+    /// Claude Code session of the project's chat. (It only introduced the project before; hence the name.)
     var triageSession: String?
-    /// The owner does not want Triage's introduction.
-    var triageSkipped: Bool?
 
     static let defaultCopyFiles = [".env", ".env.local", "CLAUDE.local.md"]
 }

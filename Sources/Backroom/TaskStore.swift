@@ -3,7 +3,7 @@ import Foundation
 /// One piece of work in a project: a request, its own git worktree and branch, and the
 /// conversations that work on it. (Named WorkTask because Swift's own `Task` is used everywhere.)
 struct WorkTask: Identifiable, Codable, Equatable {
-    /// Who works: the Coder, Triage, or one of the project's sub-agents by its name.
+    /// Who works: the Coder, the project's chat, or one of the project's sub-agents by its name.
     struct Role: RawRepresentable, Codable, Hashable {
         let rawValue: String
         static let coder = Role(rawValue: "coder")
@@ -64,6 +64,18 @@ struct WorkTask: Identifiable, Codable, Equatable {
     var mergedCommit: String?
     /// The work in parts, once the agent has proposed it.
     var plan: TaskPlan?
+    // Tasks the project's chat has handed out (see DispatchActions.swift).
+    var fromChat: Bool?
+    /// Not started yet. `after`: tasks that have to be closed first.
+    var queued: Bool?
+    var after: [UUID]?
+    /// Turns so far, and the one the chat was last told about.
+    var turns: Int?
+    var reported: Int?
+    /// How often the chat sent the work back without the owner.
+    var sentBack: Int?
+    /// The last thing the agent said.
+    var lastWords: String?
 
     /// Where the agent works.
     var workdir: String { subdir.isEmpty ? worktree : worktree + "/" + subdir }
@@ -73,10 +85,11 @@ struct WorkTask: Identifiable, Codable, Equatable {
 
 /// What the sidebar and the task header show. Derived from the record and the live conversation.
 enum TaskState: Equatable {
-    case settingUp, setupFailed, working, needsYou, interrupted, ready, discarded, merged
+    case waiting, settingUp, setupFailed, working, needsYou, interrupted, ready, discarded, merged
 
     var label: String {
         switch self {
+        case .waiting: return "Next"
         case .settingUp: return "Setting up"
         case .setupFailed: return "Setup failed"
         case .working: return "Working"
@@ -92,6 +105,7 @@ enum TaskState: Equatable {
         switch t.phase {
         case .discarded: return .discarded
         case .merged: return .merged
+        case .setup where t.queued == true: return .waiting
         case .setup: return t.setupError == nil ? .settingUp : .setupFailed
         case .active:
             if waiting { return .needsYou }

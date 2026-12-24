@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The left sidebar: the project picker in the top left corner, and below it the project the
-/// window shows, with its team, tasks and conversations. Picking a project turns the whole window.
+/// window shows: its chat, its page, and its tasks by what they need. Picking a project turns the whole window.
 /// Drawn by hand to match `design/ui/type-scale.html`. (The system List drew old and new rows
 /// over each other while expanding or collapsing.)
 struct SidebarView: View {
@@ -28,6 +28,7 @@ struct SidebarView: View {
                 VStack(alignment: .leading, spacing: 0) { content(project) }
                     .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 12)
             }
+            BalanceLine().padding(.horizontal, 18).padding(.vertical, 10)
         }
         .background(theme.sidebarBG)
         .navigationSplitViewColumnWidth(min: 220, ideal: 260)
@@ -79,10 +80,9 @@ struct SidebarView: View {
 
     @ViewBuilder
     private func projectMenu(_ p: Project) -> some View {
-        Button("New Session") { store.newTask(in: p.id) }
+        Button(p.id == AppStore.general.id || store.isRemote ? "New Session" : "New Separate Chat") { store.newTask(in: p.id) }
         Button("Summarize All Titles") { store.summarizeAll(in: p.id) }
         if p.id != AppStore.general.id {
-            if !store.isRemote { Button("Open Triage") { store.openTriage(p.id) } }
             Button("Rename…") { renameText = p.name; renaming = .project(p.id) }
             Button("Show in Finder") { store.showInFolder(p.path) }
             Divider()
@@ -94,50 +94,69 @@ struct SidebarView: View {
 
     @ViewBuilder
     private func content(_ p: Project) -> some View {
-        let local = !store.isRemote && p.id != AppStore.general.id
-        newButton(p)
-        if !store.isRemote, p.id == AppStore.general.id {
-            row("New Incognito Session", icon: "eye.slash", selected: false) { store.newIncognito() }
-                .help("A session that is not saved (⌥⌘N). Only in General.")
-        }
-        if local {
-            row("Project", icon: "square.grid.2x2", selected: store.selection == .home(project: p.id)) { store.openProject(p.id) }
-            label("Team")
-            triageRow(p)
-            roleRow(.coder, in: p, help: "Does the work of a task")
-            ForEach(store.roles(in: p.id)) { roleRow($0.role, in: p, help: $0.description) }
+        if !store.isRemote, p.id != AppStore.general.id {
+            chatRow(p)
+            row("Project", icon: "folder", selected: store.selection == .home(project: p.id)) { store.selection = .home(project: p.id) }
             let tasks = store.tasks(in: p.id, open: true)
-            label("Tasks")
-            if tasks.isEmpty {
-                Text("None yet").ui(12).foregroundStyle(theme.secondary).padding(.horizontal, 10).padding(.vertical, 3)
+            group("Needs you", tasks, [.needsYou, .ready, .interrupted, .setupFailed])
+            group("Working", tasks, [.working, .settingUp])
+            // The one that starts first on top.
+            group("Next", tasks.reversed(), [.waiting])
+        } else {
+            newButton(p)
+            if !store.isRemote {
+                row("New Incognito Session", icon: "eye.slash", selected: false) { store.newIncognito() }
+                    .help("A session that is not saved (⌥⌘N). Only in General.")
             }
-            ForEach(tasks) { taskRow($0) }
-            closedTasks(p)
         }
         chats(p)
     }
 
+    /// The conversation about this project, where all work begins.
+    private func chatRow(_ p: Project) -> some View {
+        let sel = store.triageSelection(p.id)
+        let selected = store.selection.map { $0 == sel || $0.projectID == p.id && store.isTriage($0) } ?? false
+        return HStack(spacing: 7) {
+            Image(systemName: "bubble.left").ui(12).foregroundStyle(selected ? theme.accent : theme.secondary).frame(width: 16)
+            Text("Chat").ui(13, .medium).foregroundStyle(theme.text)
+            Spacer(minLength: 0)
+            if let state = sel.flatMap({ store.chatState($0) }) { TaskDot(state: state).help(state.label) }
+            else if store.teamDrafts[p.id] != nil { TaskDot(state: .needsYou).help("Setup to review") }
+        }
+        .modifier(RowChrome(selected: selected, look: look, leading: 10))
+        .onTapGesture { store.openChat(p.id); focused = true }
+        .help("Say what you want done (⌘N)")
+    }
+
+    @ViewBuilder
+    private func group(_ title: String, _ tasks: [WorkTask], _ states: Set<TaskState>) -> some View {
+        let list = tasks.filter { states.contains(store.taskStates[$0.id] ?? store.taskState($0)) }
+        if !list.isEmpty {
+            label(title)
+            ForEach(list) { taskRow($0) }
+        }
+    }
+
     private func newButton(_ p: Project) -> some View {
-        let composing: Bool = { if case .compose = store.selection { return true }; return false }()
-        return Button {
+        Button {
             store.startNew(in: p.id)
             focused = false
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "square.and.pencil").ui(12)
-                Text(store.isRemote || p.id == AppStore.general.id ? "New Session" : "New").ui(13)
+                Text("New Session").ui(13)
                 Spacer(minLength: 0)
             }
             .foregroundStyle(theme.text)
             .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 7).fill(composing ? look.sel : look.field))
+            .background(RoundedRectangle(cornerRadius: 7).fill(look.field))
             .overlay(RoundedRectangle(cornerRadius: 7).stroke(look.line))
             .contentShape(RoundedRectangle(cornerRadius: 7))
         }
         .buttonStyle(.plain)
         .padding(.bottom, 8)
         .help(p.id == AppStore.general.id ? "A new conversation not tied to a project (runs in your home folder)"
-              : "New work in \(p.name) (⌘N)")
+              : "New conversation in \(p.name) (⌘N)")
     }
 
     private func incognitoRow(_ token: UUID) -> some View {
@@ -172,52 +191,19 @@ struct SidebarView: View {
         .onTapGesture { action(); focused = true }
     }
 
-    // MARK: Team
-
-    private func triageRow(_ p: Project) -> some View {
-        let sel = store.triageSelection(p.id)
-        let state = sel.flatMap { store.chatState($0) }
-        let note: String? = store.teamDrafts[p.id] != nil ? "Setup to review"
-            : state?.label ?? (store.needsTriage(p) ? "Start here" : nil)
-        return RoleRow(role: .triage, note: note, busy: state == .working, urgent: note != nil && state != .working,
-                       selected: sel != nil && sel == store.selection, look: look, theme: theme)
-            .onTapGesture {
-                focused = true
-                // A new conversation costs money: the project page explains it first.
-                if store.teamDrafts[p.id] == nil, sel != nil { store.openTriage(p.id) } else { store.openProject(p.id) }
-            }
-            .help("Gets to know the project and sets up its team")
-    }
-
-    private func roleRow(_ role: WorkTask.Role, in p: Project, help: String) -> some View {
-        let working = store.workingCount(role, in: p.id)
-        return RoleRow(role: role, note: working == 0 ? nil : working == 1 ? "Working" : "\(working) working", busy: working > 0, urgent: false,
-                       selected: store.selection == .compose(project: p.id, role: role) && role != .coder, look: look, theme: theme)
-            .onTapGesture { store.startNew(in: p.id, role: role) }
-            .help(help + "\nClick to give it a task.")
-    }
-
     // MARK: Tasks
 
     private func taskRow(_ t: WorkTask) -> some View {
         let sel = Selection.task(project: t.projectID, id: t.id)
         let state = store.taskStates[t.id] ?? store.taskState(t)
-        let role = store.activeRole(t)
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-                TaskDot(state: state, unread: t.unread)
-                Text(t.title).ui(13).foregroundStyle(theme.text).lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            HStack(spacing: 5) {
-                RoleTag(role: role)
-                Text(state.label).ui(11).foregroundStyle(theme.secondary)
-            }
-            .padding(.leading, 13)
+        return HStack(spacing: 7) {
+            TaskDot(state: state, unread: t.unread).frame(width: 16)
+            Text(t.title).ui(13).foregroundStyle(theme.text).lineLimit(1)
+            Spacer(minLength: 0)
         }
         .modifier(RowChrome(selected: store.selection == sel, look: look, leading: 10))
         .onTapGesture { store.selection = sel; focused = true }
-        .help(t.request)
+        .help("\(state.label)\n\(t.request)")
         .contextMenu {
             Button("Rename…") { renameText = t.title; renaming = .task(t.id) }
             if FileManager.default.fileExists(atPath: t.workdir) {
@@ -237,7 +223,7 @@ struct SidebarView: View {
     private func closedTasks(_ p: Project) -> some View {
         let closed = store.tasks(in: p.id, open: false)
         if !closed.isEmpty {
-            fold("Closed tasks (\(closed.count))", $showClosed, p)
+            fold("Done (\(closed.count))", $showClosed, p)
             if showClosed.contains(p.id) { ForEach(closed) { taskRow($0) } }
         }
     }
@@ -264,13 +250,15 @@ struct SidebarView: View {
             return false
         }()
         let incognito = !store.isRemote && p.id == AppStore.general.id ? store.incognito : []
-        if fresh || !incognito.isEmpty || !open.isEmpty || !history.isEmpty { label("Chats") }
+        if fresh || !incognito.isEmpty || !open.isEmpty { label(p.id == AppStore.general.id || store.isRemote ? "Chats" : "Separate chats") }
         ForEach(incognito, id: \.self) { incognitoRow($0) }
         if fresh {
             Text("New session").ui(13).foregroundStyle(theme.text)
                 .modifier(RowChrome(selected: true, look: look, leading: 10))
         }
         ForEach(open) { sessionRow($0, in: p) }
+        Color.clear.frame(height: 10)
+        if !store.isRemote { closedTasks(p) }
         if !history.isEmpty {
             fold("History (\(history.count))", $showHistory, p)
             if showHistory.contains(p.id) { ForEach(history) { sessionRow($0, in: p) } }
@@ -322,12 +310,15 @@ struct SidebarView: View {
     private var visible: [Selection] {
         let p = project
         var out: [Selection] = []
-        if !store.isRemote, p.id != AppStore.general.id { out.append(.home(project: p.id)) }
-        out += store.tasks(in: p.id, open: true).map { .task(project: p.id, id: $0.id) }
-        if showClosed.contains(p.id) { out += store.tasks(in: p.id, open: false).map { .task(project: p.id, id: $0.id) } }
+        if !store.isRemote, p.id != AppStore.general.id { out += [store.chatSelection(p.id), .home(project: p.id)] }
+        let tasks = store.tasks(in: p.id, open: true).map { ($0, store.taskStates[$0.id] ?? store.taskState($0)) }
+        // As the groups show them.
+        out += (tasks.filter { ![.working, .settingUp, .waiting].contains($0.1) } + tasks.filter { [.working, .settingUp].contains($0.1) }
+                + tasks.filter { $0.1 == .waiting }.reversed()).map { .task(project: p.id, id: $0.0.id) }
         if !store.isRemote, p.id == AppStore.general.id { out += store.incognito.map { .incognito(token: $0) } }
-        if let cur = store.selection, case .newTask(let pid, _) = cur, pid == p.id { out.append(cur) }
+        if let cur = store.selection, case .newTask(let pid, _) = cur, pid == p.id, !store.isTriage(cur) { out.append(cur) }
         out += store.openChats(in: p.id).map { selection(for: $0, in: p) }
+        if showClosed.contains(p.id) { out += store.tasks(in: p.id, open: false).map { .task(project: p.id, id: $0.id) } }
         if showHistory.contains(p.id) { out += store.history(in: p.id).map { selection(for: $0, in: p) } }
         return out
     }
@@ -496,25 +487,25 @@ struct ProjectList<Menu: View>: View {
     }
 }
 
-private struct RoleRow: View {
-    let role: WorkTask.Role
-    let note: String?
-    let busy: Bool
-    let urgent: Bool
-    let selected: Bool
-    let look: SidebarLook
-    let theme: AppTheme
+/// What is left on the account, at the bottom of the sidebar.
+private struct BalanceLine: View {
+    @EnvironmentObject var store: AppStore
+    @State private var balance: BalanceInfo?
 
     var body: some View {
-        HStack(spacing: 7) {
-            Image(systemName: role.icon).ui(11).foregroundStyle(role.tint).frame(width: 16)
-            Text(role.label).ui(13).foregroundStyle(theme.text).lineLimit(1)
-            Spacer(minLength: 4)
-            if let note {
-                Text(note).ui(11).foregroundStyle(urgent ? theme.accent : busy ? .blue : theme.secondary).lineLimit(1)
+        let provider = store.activeProvider
+        let shown = store.isRemote ? store.balanceInfo(for: provider) : balance
+        Text(shown.map { "Balance \($0.text)" } ?? provider.name)
+            .ui(12).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help("More numbers: … menu → Show Details")
+            .task(id: "\(provider.id)\(store.isRemote)") {
+                balance = nil
+                while !Task.isCancelled, !store.isRemote {
+                    if let now = await Balance.fetch(provider) { balance = now }
+                    try? await Task.sleep(nanoseconds: 180_000_000_000)
+                }
             }
-        }
-        .modifier(RowChrome(selected: selected, look: look, leading: 10, vertical: 4))
     }
 }
 

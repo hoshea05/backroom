@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - Projects as pages, their team, and Triage
+// MARK: - Projects as pages, and their team
 
 extension AppStore {
     // MARK: Pages
@@ -15,8 +15,8 @@ extension AppStore {
     func openProject(_ id: UUID) {
         if isRemote { remotePage = id; return }
         refresh(id)
-        // General has no tasks and no team: its page is a new conversation.
-        if id == Self.general.id { newTaskLocal(in: id) } else { selectLocal(.home(project: id)) }
+        // General has no chat of its own: it opens on a new conversation.
+        if id == Self.general.id { newTaskLocal(in: id) } else { openChat(id) }
     }
 
     func openProject(at index: Int) {
@@ -24,9 +24,9 @@ extension AppStore {
         if list.indices.contains(index) { openProject(list[index].id) }
     }
 
-    /// The page for new work. General and other machines only have conversations.
-    func startNew(in id: UUID, role: WorkTask.Role = .coder) {
-        if isRemote || id == Self.general.id { newTask(in: id) } else { selectLocal(.compose(project: id, role: role)) }
+    /// Where new work begins: the project's chat, or a new conversation in General and on other machines.
+    func startNew(in id: UUID) {
+        if isRemote || id == Self.general.id { newTask(in: id) } else { openChat(id) }
     }
 
     // MARK: What is going on
@@ -43,7 +43,7 @@ extension AppStore {
         let tasks = tasks(in: id, open: true)
         var states = tasks.map(taskState)
         for (sel, _) in sessions where sel.projectID == id && !sel.isTask { chatState(sel).map { states.append($0) } }
-        for s in [TaskState.needsYou, .interrupted, .setupFailed, .working, .settingUp] where states.contains(s) { return (s, false) }
+        for s in [TaskState.needsYou, .interrupted, .setupFailed, .working, .settingUp, .waiting] where states.contains(s) { return (s, false) }
         return tasks.contains(where: \.unread) ? (.ready, true) : nil
     }
 
@@ -79,7 +79,7 @@ extension AppStore {
 
     // MARK: Team
 
-    /// Reads the setups from disk; called at launch and whenever Triage finishes a turn.
+    /// Reads the setups from disk; called at launch and whenever the project's chat ends a turn.
     func loadTeam(_ id: UUID) {
         guard let p = localProject(id), id != Self.general.id else { return }
         teams[id] = try? TeamStore.read(TeamStore.file(id))?.get()
@@ -98,12 +98,6 @@ extension AppStore {
     func roles(in id: UUID) -> [TeamRole] {
         let mine = teams[id]?.roles ?? []
         return mine + (ownAgents[id] ?? []).filter { a in !mine.contains { $0.name == a.name } }
-    }
-
-    /// Nobody has introduced this project yet.
-    func needsTriage(_ p: Project) -> Bool {
-        !isRemote && p.id != Self.general.id && teams[p.id] == nil && teamDrafts[p.id] == nil
-            && (ownAgents[p.id] ?? []).isEmpty && p.triageSkipped != true
     }
 
     func acceptDraft(_ id: UUID) {
@@ -128,37 +122,32 @@ extension AppStore {
         loadTeam(id)
     }
 
-    func skipTriage(_ id: UUID) {
-        guard let i = localProjects.firstIndex(where: { $0.id == id }) else { return }
-        localProjects[i].triageSkipped = true
-        ProjectStore.save(localProjects)
-    }
-
     /// What a conversation in this project is started with, read again before every start.
     func agentSetup(_ id: UUID, role: WorkTask.Role) -> AgentSetup {
         guard let p = localProject(id), id != Self.general.id else { return AgentSetup() }
         if role == .triage {
-            let current = teams[id] == nil ? nil : TeamStore.file(id)
-            return AgentSetup(prompt: Triage.prompt(project: p.path, draft: TeamStore.draftFile(id), current: current,
-                                                    language: Triage.language))
+            let file = TeamStore.file(id)
+            return AgentSetup(prompt: Coordinator.prompt(
+                project: p.path, isRepo: GitWorktree.isRepository(p.path), team: teams[id], roles: roles(in: id),
+                draft: TeamStore.draftFile(id), current: teams[id] == nil ? nil : file, language: Coordinator.language))
         }
         guard let team = teams[id] else { return AgentSetup() }
         return AgentSetup(prompt: team.prompt(as: role), agents: team.agentsJSON)
     }
 
-    // MARK: Triage
+    // MARK: The project's chat (saved as "triage")
 
     func isTriage(_ s: SessionInfo, in id: UUID) -> Bool { !isRemote && localProject(id)?.triageSession == s.id }
 
     func isTriage(_ sel: Selection) -> Bool {
         switch sel {
-        case .newTask(_, let token): return triageTokens.contains(token)
+        case .newTask(_, let token): return triageTokens[token] != nil
         case .session(let p, let id): return localProject(p)?.triageSession == id
         default: return false
         }
     }
 
-    /// Triage's conversation in a project, if it has one.
+    /// The project's chat, once something was said in it.
     func triageSelection(_ id: UUID) -> Selection? {
         if let sid = localProject(id)?.triageSession,
            sessions[.session(project: id, id: sid)] != nil || localSessionLists[id]?.contains(where: { $0.id == sid }) == true {
@@ -166,32 +155,9 @@ extension AppStore {
         }
         return sessions.keys.first { $0.projectID == id && isTriage($0) }
     }
-
-    /// Opens Triage's conversation, or starts it. `message` is sent there when given.
-    func openTriage(_ id: UUID, message: String? = nil) {
-        guard !isRemote, localProject(id) != nil, id != Self.general.id else { return }
-        let old = triageSelection(id)
-        let provider = localActiveProvider
-        guard old != nil && message == nil || !provider.needsKey || KeyStore.hasKey(provider.keychainService) else {
-            notice = "No API key for \(provider.name). Add it in Settings → Providers."
-            return
-        }
-        let sel: Selection
-        if let old { sel = old } else {
-            let token = UUID()
-            triageTokens.insert(token)
-            sel = .newTask(project: id, token: token)
-        }
-        selectLocal(sel)
-        guard let text = message ?? (old == nil ? Triage.request : nil), let s = localSessionFor(sel) else { return }
-        // Its draft goes there, and Claude Code does not make folders outside the project unasked.
-        try? FileManager.default.createDirectory(atPath: TeamStore.folder(id), withIntermediateDirectories: true)
-        if s.mode == .plan { s.setMode(.auto) }
-        s.send(text, effort: s.effort, provider: provider)
-    }
 }
 
-/// Triage's proposal as read from disk: a setup, or why it cannot be used.
+/// The proposed setup as read from disk: a setup, or why it cannot be used.
 struct TeamDraft: Equatable {
     var team: ProjectTeam?
     var error: String?

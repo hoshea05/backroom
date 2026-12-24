@@ -43,6 +43,10 @@ enum SelfTest {
             runTeamTest(dir)
             return
         }
+        if env["BACKROOM_SELFTEST_DISPATCH"] != nil {
+            runDispatchTest(dir)
+            return
+        }
         if env["BACKROOM_SELFTEST_TASKS"] != nil {
             runTasksTest(dir)
             return
@@ -791,6 +795,160 @@ enum SelfTest {
         }
     }
 
+    // MARK: The chat hands out work
+
+    /// The project's chat turns a request into tasks, hears how they ended, sends one back, and the
+    /// next one starts after the merge. With BACKROOM_SELFTEST_OUT=<folder> the window is drawn.
+    private static func runDispatchTest(_ dir: String) {
+        let path = ClaudeSession.loginPath
+        let fm = FileManager.default
+        var failed: [String] = []
+        func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
+            print(ok ? "ok  " : "FAIL", name, ok ? "" : detail())
+            if !ok { failed.append(name) }
+        }
+        let root = URL(fileURLWithPath: dir).resolvingSymlinksInPath().path
+        let main = root + "/proj", log = root + "/chat.log"
+        @discardableResult func git(_ args: String...) -> String {
+            let r = GitWorktree.run(["-c", "user.name=t", "-c", "user.email=t@t"] + args, in: main, path: path)
+            return r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        func read(_ p: String) -> String { (try? String(contentsOfFile: p, encoding: .utf8)) ?? "" }
+        func write(_ text: String, _ p: String) { try? text.write(toFile: p, atomically: true, encoding: .utf8) }
+
+        let block = "好，我分成两件事，按顺序做。你不用管，做完或者要你决定时我会叫你。\n\n" + Dispatch.fence + """
+
+        {"tasks": [{"title": "Show project setup", "request": "Show the setup.\\n```\\nkeep this\\n```", "role": "nobody"},
+                   {"title": "Add project notes", "request": "Add notes below the setup.", "after": ["show project setup", "unknown"]}],
+         "notes": ["Never touch main."]}
+        ```
+        """
+        let parsed = Dispatch.parse(block)
+        check("work is read", parsed?.tasks.count == 2 && parsed?.tasks.first?.request.contains("keep this") == true && parsed?.notes == ["Never touch main."],
+              "\(String(describing: parsed))")
+        check("and not shown", Dispatch.visible(block) == "好，我分成两件事，按顺序做。你不用管，做完或者要你决定时我会叫你。"
+              && Dispatch.visible(String(block.dropLast(30))) == Dispatch.visible(block))
+        check("a broken block is shown", Dispatch.visible(Dispatch.fence + "\n{oops\n```").contains("oops") && Dispatch.parse(Dispatch.fence + "\n{oops\n```") == nil)
+        check("other text is left alone", Dispatch.visible("```swift\nx\n```") == "```swift\nx\n```" && Dispatch.parse("hello") == nil)
+
+        try? fm.createDirectory(atPath: main, withIntermediateDirectories: true)
+        check("a plain folder has no tasks", !GitWorktree.isRepository(main))
+        git("init", "-q", "-b", "trunk")
+        write("one\n", main + "/a.txt")
+        git("add", "-A"); git("commit", "-q", "-m", "first")
+        check("a repository has", GitWorktree.isRepository(main))
+
+        func answer(_ text: String, _ name: String) {
+            let o: [String: Any] = ["type": "assistant", "message": ["id": "m-" + name, "usage": ["input_tokens": 1], "content": [["type": "text", "text": text]]] as [String: Any]]
+            if let d = try? JSONSerialization.data(withJSONObject: o) { write(String(decoding: d, as: UTF8.self) + "\n", root + "/" + name + ".json") }
+        }
+        answer(block, "hand-out")
+        answer("The title is missing. I sent it back.\n\n" + Dispatch.fence + "\n{\"messages\": [{\"task\": \"Show project setup\", \"text\": \"Add a title.\"}]}\n```", "send-back")
+        answer("做完了。项目页现在能看到设置，点一下就能改。你看一眼，满意就点 Merge。", "fine")
+        answer("The project page shows the setup now, and it can be edited.", "work")
+        let script = root + "/fake-claude-dispatch.sh"
+        write(#"""
+        #!/bin/sh
+        here=$(basename "$PWD")
+        echo '{"type":"system","subtype":"init","session_id":"S-'$here'","slash_commands":[]}'
+        while read -r line; do
+          if [ "$here" = proj ]; then
+            printf '%s\n' "$line" >> ../chat.log
+            case "$line" in
+            *backroom-report*) if [ -f ../sent ]; then cat ../fine.json; else touch ../sent; cat ../send-back.json; fi;;
+            *) cat ../hand-out.json;;
+            esac
+          else
+            echo "$line" >> work.txt
+            n=$((n+1)); sed "s/m-work/m-work-$n/" "$FAKE_ROOT/work.json"
+          fi
+          echo '{"type":"result","subtype":"success","is_error":false,"modelUsage":{}}'
+        done
+        """#, script)
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script)
+        setenv("BACKROOM_CLAUDE_PATH", script, 1)
+        setenv("FAKE_ROOT", root, 1)
+
+        let store = AppStore()
+        store.localProviders = [Provider(name: "Fake", baseURL: "http://127.0.0.1:1", keychainService: "",
+                                         mainModel: "fake", proModel: "", fastModel: "")]
+        let project = Project(name: "Backroom", path: main)
+        store.localProjects = [project]
+        store.reportDelay = 0.3
+        let id = project.id
+        func wait(_ what: String, _ until: () -> Bool) async {
+            let start = Date()
+            while !until(), Date().timeIntervalSince(start) < 20 { try? await Task.sleep(nanoseconds: 50_000_000) }
+            check(what, until())
+        }
+        func named(_ title: String) -> WorkTask? { store.localTasks.first { $0.title == title } }
+        func draw(_ name: String) {
+            guard let out = ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_OUT"] else { return }
+            for dark in [true, false] {
+                let window = HStack(spacing: 0) {
+                    SidebarView(alert: .constant(nil), renaming: .constant(nil), renameText: .constant("")).frame(width: 250)
+                    if case .home = store.localSelection {
+                        ProjectPage(project: project)
+                    } else if let sel = store.localSelection, let s = store.localSessionFor(sel) {
+                        ChatView(session: s, project: project)
+                    }
+                }
+                .environmentObject(store).ui(13).frame(width: 1240, height: 780)
+                snapshot(window, out + "/\(name)-\(dark ? "dark" : "light").png", dark: dark)
+            }
+        }
+
+        Task { @MainActor in
+            store.openChat(id)
+            draw("1-empty")
+            store.openChat(id, message: "先把项目设置那块做好，再加上笔记，你去负责一下吧。")
+            await wait("two tasks are handed out") { store.localTasks.count == 2 }
+            check("the chat stays open", store.localSelection.map { store.isTriage($0) } == true)
+            check("an unknown role is the coder", named("Show project setup")?.agentRole == .coder)
+            check("the second one waits for the first", named("Add project notes").map { store.taskState($0) } == .waiting
+                  && named("Add project notes").map { store.blockers($0).map(\.title) } == ["Show project setup"])
+            check("the note is kept", store.teams[id]?.notes == "Never touch main.")
+            draw("2-working")
+            await wait("the chat hears of it and sends it back once") { named("Show project setup")?.sentBack == 1 }
+            await wait("and hears again") { read(log).components(separatedBy: "<backroom-report>").count - 1 == 2 }
+            let chat = store.localSessionFor(store.chatSelection(id))
+            await wait("then it is quiet") { chat?.busy == false }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            check("one report for each end", read(log).components(separatedBy: "<backroom-report>").count - 1 == 2 && store.reports[id] == nil)
+            check("a report is not a message of the owner", chat?.items.filter { if case .user = $0 { return true }; return false }.count == 1)
+            check("the chat knows the open tasks", read(log).contains("Open tasks now:") && read(log).contains("Ready for you"))
+            check("the owner's words arrive as they are", named("Show project setup").map { read($0.workdir + "/work.txt").contains("Add a title.") } == true)
+            check("what it did is remembered", named("Show project setup")?.lastWords?.hasPrefix("The project page") == true)
+            check("it still waits for the merge", named("Add project notes")?.queued == true)
+            draw("3-ready")
+
+            guard let first = named("Show project setup") else { check("first", false); exit(1) }
+            do {
+                let outcome = try await store.mergeTask(first.id, message: "Show project setup")
+                check("merged", store.task(first.id)?.phase == .merged, "\(outcome)")
+            } catch { check("merged", false, error.localizedDescription) }
+            await wait("the next one starts") { named("Add project notes")?.queued == nil }
+            await wait("and ends") { named("Add project notes").map { store.taskState($0) } == .ready }
+            check("from what was merged", named("Add project notes").map { fm.fileExists(atPath: $0.workdir + "/work.txt") } == true)
+            store.localSelection = .home(project: id)
+            draw("4-project")
+
+            // Nobody is here: nothing new starts by itself.
+            store.ownerSeen[id] = Date(timeIntervalSinceNow: -100_000)
+            guard let repo = try? GitWorktree.inspect(main, path: path) else { check("inspect", false); exit(1) }
+            _ = store.createTask(in: project, repo: repo, request: "later", base: "trunk", effort: .natural, taken: [], fromChat: true, title: "Later")
+            store.startWaiting(id)
+            check("without the owner nothing starts", named("Later")?.queued == true)
+            store.openChat(id)
+            check("it starts when they are back", named("Later")?.queued == nil)
+            await wait("its copy is made") { named("Later")?.phase == .active }
+
+            for s in store.sessions.values { await s.stopAndWait() }
+            print("DISPATCH:", failed.isEmpty ? "PASS" : "FAIL " + failed.joined(separator: "; "))
+            exit(failed.isEmpty ? 0 : 1)
+        }
+    }
+
     // MARK: Changes and merging
 
     /// What a task changed, and putting it on the base branch: with git's awkward file names and
@@ -1091,9 +1249,9 @@ enum SelfTest {
         }
     }
 
-    // MARK: Triage and the project's team
+    // MARK: The project's chat and its team
 
-    /// Triage introduces a project: its proposal is read, used only once accepted, and then given
+    /// The chat gets to know a project: its proposal is read, used only once accepted, and then given
     /// to the project's conversations. The fake `claude` writes the file it was told to write.
     private static func runTeamTest(_ dir: String) {
         let fm = FileManager.default
@@ -1151,17 +1309,19 @@ enum SelfTest {
         Task { @MainActor in
             store.loadTeam(id)
             store.openProject(id)
-            check("a project opens on its page", store.localSelection == .home(project: id) && store.page == id)
-            check("a new project needs Triage", store.needsTriage(project))
+            let start = store.chatSelection(id)
+            check("a project opens on its chat", store.localSelection == start && store.isTriage(start) && store.page == id)
+            check("the chat costs nothing before the first message", store.localSessionFor(start)?.running == false)
+            store.localSelection = .home(project: id)
             check("other machines see no page", store.hostActiveSessionPayload()["key"] is NSNull)
             store.startNew(in: id)
-            check("new work is a page", store.localSelection == .compose(project: id, role: .coder))
+            check("new work begins in the chat", store.localSelection == start)
 
-            store.openTriage(id)
-            await wait("Triage proposes a setup") { store.teamDrafts[id]?.team != nil }
+            store.openChat(id, message: "Get to know this project")
+            await wait("the chat proposes a setup") { store.teamDrafts[id]?.team != nil }
             let draft = store.teamDrafts[id]?.team
             check("names are cleaned, own roles left out", draft?.roles.map(\.name) == ["rules-checker"], "\(String(describing: draft))")
-            check("Triage has its own rules", args().contains("ROLE: TRIAGE") && !args().contains("HOW YOU WORK"))
+            check("the chat has its own rules", args().contains("ROLE: COORDINATOR") && args().contains("is not a git repository") && !args().contains("HOW YOU WORK"))
             check("nothing is used before it is accepted", store.teams[id] == nil && store.localProjects[0].setupCommand == nil
                   && store.agentSetup(id, role: .coder) == AgentSetup())
             check("the conversation is kept", store.localProjects[0].triageSession != nil && store.triageSelection(id) != nil)
@@ -1169,18 +1329,18 @@ enum SelfTest {
             let file = TeamStore.draftFile(id)
             let mine = await AutoJudge.judge(tool: "Write", input: ["file_path": file], project: main, provider: provider, allowedFile: file)
             let other = await AutoJudge.judge(tool: "Write", input: ["file_path": main + "/a"], project: main, provider: provider, allowedFile: file)
-            check("Triage may write only its proposal", mine.allow && !other.allow)
+            check("the chat may write only its proposal", mine.allow && !other.allow)
 
-            store.openTriage(id, message: "break")
+            store.openChat(id, message: "break")
             await wait("an unreadable proposal is reported") { store.teamDrafts[id]?.error != nil }
             store.acceptDraft(id)
             check("and cannot be accepted", store.teams[id] == nil)
-            store.openTriage(id, message: "fix it")
+            store.openChat(id, message: "fix it")
             await wait("and can be repaired") { store.teamDrafts[id]?.team != nil }
 
             store.acceptDraft(id)
             check("accepted", store.teams[id]?.roles.count == 1 && store.teamDrafts[id] == nil
-                  && store.localProjects[0].setupCommand == "make deps" && !store.needsTriage(store.localProjects[0]))
+                  && store.localProjects[0].setupCommand == "make deps")
             let checker = WorkTask.Role(rawValue: "rules-checker")
             check("a role knows who it is", checker.label == "Rules checker"
                   && store.agentSetup(id, role: checker).prompt?.contains("You work as this project's Rules checker: Read RULES.md.") == true)
@@ -1192,7 +1352,7 @@ enum SelfTest {
             check("the chat has the project's team", args().contains("--agents\n") && args().contains("rules-checker") && args().contains("A game."))
             await wait("and is idle afterwards") { !s.busy && store.workingCount(checker, in: id) == 0 }
 
-            // Old conversations are folded away; the open one and Triage's are not among them.
+            // Old conversations are folded away; the open one and the project's chat are not among them.
             let triage = store.localProjects[0].triageSession ?? ""
             store.localSessionLists[id] = ["old", "older", triage].map { SessionInfo(id: $0, title: $0, date: Date(), file: dir + "/" + $0) }
             store.localClaudeLists[id] = []
@@ -1201,6 +1361,19 @@ enum SelfTest {
             check("history holds old conversations", store.history(in: id).count == 2 && store.openChats(in: id).isEmpty)
             store.localSelection = .session(project: id, id: "old")
             check("an opened one leaves it", store.history(in: id).map(\.id) == ["older"] && store.openChats(in: id).map(\.id) == ["old"])
+
+            // What the owner changes on the project's page, and what the chat was asked to remember.
+            var setup = store.setup(id)
+            setup.check = "make fast"
+            store.saveSetup(setup, for: id)
+            store.addNote("Ask Ann first.", to: id)
+            store.addNote("Ask Ann first.", to: id)
+            check("the setup can be edited", store.teams[id]?.check == "make fast" && store.teams[id]?.roles.count == 1
+                  && store.teams[id]?.notes == "No network.\nAsk Ann first.")
+            let fresh = Project(name: "New", path: dir)
+            store.localProjects.append(fresh)
+            store.addNote("Only a note", to: fresh.id)
+            check("a note alone is not a setup", store.teams[fresh.id]?.notes == "Only a note" && store.teams[fresh.id]?.isIntroduced == false)
 
             // Sub-agents the repository brings along count as a team.
             try? fm.createDirectory(atPath: main + "/.claude/agents", withIntermediateDirectories: true)

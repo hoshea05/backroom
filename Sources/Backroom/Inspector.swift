@@ -35,6 +35,7 @@ struct InspectorView: View {
                 }
 
                 section("Usage") {
+                    if provider.offPeakHalfPrice { RateBadge() }
                     if provider.baseURL.contains("api.deepseek.com") {
                         HStack {
                             Text("Balance").foregroundStyle(.secondary)

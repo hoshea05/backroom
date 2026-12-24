@@ -29,7 +29,7 @@ struct BackroomApp: App {
                 Divider()
             }
             CommandGroup(replacing: .newItem) {
-                Button("New…") { store.startNew(in: store.page) }
+                Button("New") { store.startNew(in: store.page) }
                     .keyboardShortcut("n", modifiers: .command)
                 Button("New Session in General") { store.newTask(in: AppStore.general.id) }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
@@ -121,20 +121,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 /// What the window shows: a fresh session, a saved Backroom conversation, a Claude Code one, a task,
-/// or a project's own page and its page for new work.
+/// or a project's own page.
 enum Selection: Hashable {
     case newTask(project: UUID, token: UUID)
     case session(project: UUID, id: String)
     case claude(project: UUID, file: String)
     case task(project: UUID, id: UUID)
     case home(project: UUID)
-    case compose(project: UUID, role: WorkTask.Role)
     /// Always in General, and never saved.
     case incognito(token: UUID)
 
     var projectID: UUID {
         switch self {
-        case .newTask(let p, _), .session(let p, _), .claude(let p, _), .task(let p, _), .home(let p), .compose(let p, _): return p
+        case .newTask(let p, _), .session(let p, _), .claude(let p, _), .task(let p, _), .home(let p): return p
         case .incognito: return RemoteProtocol.generalID
         }
     }
@@ -142,7 +141,7 @@ enum Selection: Hashable {
     /// Not a conversation other machines can show.
     var localOnly: Bool {
         switch self {
-        case .task, .home, .compose, .incognito: return true
+        case .task, .home, .incognito: return true
         case .newTask, .session, .claude: return false
         }
     }
@@ -210,8 +209,18 @@ final class AppStore: ObservableObject {
     @Published var teamDrafts: [UUID: TeamDraft] = [:]
     /// Sub-agents found in the projects' own `.claude/agents`.
     @Published var ownAgents: [UUID: [TeamRole]] = [:]
-    /// New conversations that belong to Triage.
-    var triageTokens: Set<UUID> = []
+    // The project's chat, which hands out work (see DispatchActions.swift).
+    /// Chats without a message yet, with their project.
+    var triageTokens: [UUID: UUID] = [:]
+    /// When the owner last did something in a project.
+    var ownerSeen: [UUID: Date] = [:]
+    /// Ended tasks the chat has not been told about, and the chats that are answering such a report.
+    var reports: [UUID: [TaskReport]] = [:]
+    var reportTurns: Set<UUID> = []
+    /// How long a task has to be at rest before it counts as ended (tests use less).
+    var reportDelay = 2.0
+    /// Open this task on its changes.
+    var showChangesOf: UUID?
     /// Open incognito sessions, oldest first (see Incognito.swift).
     @Published var incognito: [UUID] = []
     /// Conversations used since launch; they stay out of the history.
@@ -219,8 +228,6 @@ final class AppStore: ObservableObject {
     /// Bumped when a conversation starts, ends, waits, or hands over to a sub-agent.
     @Published private var activity = 0
     private var lastActivity: [ObjectIdentifier: String] = [:]
-    /// Unsent text on the page for new work.
-    var composeDrafts: [UUID: String] = [:]
     /// Sidebar-listing watchers for freshly started sessions (keyed by session object).
     private var listingWatch: [ObjectIdentifier: Task<Void, Never>] = [:]
     var localBalances: [UUID: BalanceInfo] = [:]
@@ -310,6 +317,12 @@ final class AppStore: ObservableObject {
             if remoteMirror != nil { rpcFire("setMode", newValue.rawValue); return }
             modeRaw = newValue.rawValue; objectWillChange.send()
         }
+    }
+    /// What the owner can choose from; Bypass has to be allowed in Settings first.
+    var permissionModes: [PermissionMode] { [.auto, .plan] + (allowBypass ? [.bypass] : []) }
+    func pick(_ m: PermissionMode, for session: ClaudeSession) {
+        if !isRemote { mode = m }
+        session.setMode(m)
     }
     /// Default Effort for new conversations (Settings). Each conversation saves its own.
     var effort: Effort {
@@ -408,9 +421,9 @@ final class AppStore: ObservableObject {
         }
         localExpanded.insert(Self.general.id)
         for p in localProjects { loadTeam(p.id) }
-        // Start on the page of the project used last.
+        // Start in the chat of the project used last.
         let start = localProjects.first { $0.id.uuidString == lastProject } ?? localProjects.first
-        localSelection = start.map { .home(project: $0.id) } ?? .newTask(project: Self.general.id, token: UUID())
+        localSelection = start.map { chatSelection($0.id) } ?? .newTask(project: Self.general.id, token: UUID())
         reloadClaudeLocal()
         AppStore.current = self
         hostStateSink = objectWillChange.sink { [weak self] _ in
@@ -470,7 +483,7 @@ final class AppStore: ObservableObject {
             return taskSession(id)
         case .incognito(let token):
             return incognitoSession(token)
-        case .home, .compose:
+        case .home:
             return nil
         case .session(_, let id):
             s = ClaudeSession(project: project, resume: localSessionLists[project.id]?.first { $0.id == id }, background: true)
@@ -492,15 +505,24 @@ final class AppStore: ObservableObject {
         let triage = isTriage(sel)
         if triage {
             s.role = .triage
-            s.allowedFile = TeamStore.draftFile(project.id)
-        } else {
-            s.workLimit = { [weak self] in WorkLimit(minutes: self?.partMinutes ?? 8, lines: self?.partLines ?? 150, agents: self?.partAgents ?? 1) }
-            watchDepth(s)
-            s.onIdle = { [weak self, weak s] in if let s { self?.checkpoint(s) } }
+            // Claude Code does not make folders outside the project unasked.
+            try? FileManager.default.createDirectory(atPath: TeamStore.folder(project.id), withIntermediateDirectories: true)
+            // Without git there are no tasks, and the chat does the work itself.
+            if GitWorktree.isRepository(project.path) { s.allowedFile = TeamStore.draftFile(project.id) }
+            s.context = { [weak self] in self?.chatContext(project.id) }
+        }
+        s.workLimit = { [weak self] in WorkLimit(minutes: self?.partMinutes ?? 8, lines: self?.partLines ?? 150, agents: self?.partAgents ?? 1) }
+        watchDepth(s)
+        s.onIdle = { [weak self, weak s] in
+            guard let self, let s else { return }
+            self.checkpoint(s)
+            if triage { self.sendReports(project.id) }
         }
         s.agentSetup = { [weak self] in self?.agentSetup(project.id, role: triage ? .triage : .coder) ?? AgentSetup() }
         s.onTurnStart = { [weak self, weak s] in
             if let id = s?.sessionID { self?.recentChats.insert(id) }
+            // Reports and checkpoints go on without the owner.
+            if triage, let self, !self.reportTurns.contains(project.id), s?.aloneSeconds == 0 { self.ownerIsHere(project.id) }
         }
         s.onSessionID = { [weak self, weak s] sid in
             guard let self, let s else { return }
@@ -523,7 +545,15 @@ final class AppStore: ObservableObject {
         s.onTurnEnd = { [weak self, weak s] in
             guard let self else { return }
             self.refresh(project.id)
-            if triage { self.loadTeam(project.id); return }
+            if triage, let s {
+                self.loadTeam(project.id)
+                self.takeWork(project.id, from: s)
+                Task { @MainActor in
+                    self.checkpoint(s)
+                    self.sendReports(project.id)
+                }
+                return
+            }
             // After the session is done with the turn: a waiting message may start the next one.
             if let s { Task { @MainActor in self.checkpoint(s) } }
             // Give new conversations a short AI title after their first answer.
@@ -595,7 +625,7 @@ final class AppStore: ObservableObject {
         switch sel {
         case .session(let p, let id): return sessionLists[p]?.first { $0.id == id }
         case .claude(let p, let file): return claudeLists[p]?.first { $0.file == file }
-        case .newTask, .task, .home, .compose, .incognito: return nil
+        case .newTask, .task, .home, .incognito: return nil
         }
     }
 
@@ -886,7 +916,7 @@ final class AppStore: ObservableObject {
         ClaudeImport.linkMemory(projectPath: p.path)
         localSessionLists[p.id] = SessionIndex.list(projectPath: p.path)
         loadTeam(p.id)
-        newTaskLocal(in: p.id)
+        openChat(p.id)
         reloadClaudeLocal()
         return nil
     }

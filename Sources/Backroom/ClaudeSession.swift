@@ -167,6 +167,8 @@ final class ClaudeSession: ObservableObject {
     /// The project's briefing and sub-agents, asked for before every start.
     var agentSetup: (() -> AgentSetup)?
     private var startedSetup: AgentSetup?
+    /// What Claude has to know with every message but the owner does not see, e.g. the open tasks.
+    var context: (() -> String?)?
     /// A file outside the project that Auto lets this conversation write.
     var allowedFile: String?
     /// Set for an incognito session: Claude Code runs without saving it, so its process is all there is
@@ -365,7 +367,7 @@ final class ClaudeSession: ObservableObject {
         if !worker.isEmpty { args += ["--model", worker] }
         let setup = agentSetup?() ?? AgentSetup()
         startedSetup = setup
-        // Triage follows its own steps, not the ones for changing code.
+        // The project's chat has rules of its own, not the ones for changing code.
         let extra = [role == .triage ? nil : effort.protocolText(inTask: task != nil, limit: workLimit?() ?? WorkLimit()), task?.prompt, setup.prompt].compactMap { $0 }
         if !extra.isEmpty { args += ["--append-system-prompt", extra.joined(separator: "\n\n")] }
         // Claude Code otherwise keeps the prompt of the conversation's first message, so a changed
@@ -594,9 +596,13 @@ final class ClaudeSession: ObservableObject {
         if stretch == .owner || depth != nil { thinking = fixedThinking ?? depth ?? .low }
         ensure(effort: effort, provider: provider)
         guard running else { return false }
-        let (content, pics, files) = Self.content(trimmed, images)
+        var (content, pics, files) = Self.content(trimmed, images)
+        if !trimmed.hasPrefix("/"), let context = context?() {
+            let blocks = content as? [[String: Any]] ?? [["type": "text", "text": content]]
+            content = [["type": "text", "text": Self.hintPrefix + "\n" + context + "\n</backroom-hint>"] as [String: Any]] + blocks
+        }
         guard write(["type": "user", "message": ["role": "user", "content": content] as [String: Any]]) else { return false }
-        items.append(.user(text: trimmed, images: pics.map(\.data), files: files))
+        if !trimmed.hasPrefix(TaskReport.prefix) { items.append(.user(text: trimmed, images: pics.map(\.data), files: files)) }
         if trimmed == "/compact" { compacting = true; compactTurn = true }
         else {
             if stretch != .same { resetStretch() }
@@ -615,6 +621,16 @@ final class ClaudeSession: ObservableObject {
         return true
     }
 
+    /// For Backroom's own messages: an old conversation is read from disk first.
+    func sendWhenLoaded(_ text: String, provider: Provider, stretch: Stretch) {
+        guard loading else { send(text, effort: effort, provider: provider, stretch: stretch); return }
+        Task { @MainActor [weak self] in
+            while self?.loading == true { try? await Task.sleep(nanoseconds: 200_000_000) }
+            guard let self else { return }
+            self.send(text, effort: self.effort, provider: provider, stretch: stretch)
+        }
+    }
+
     private func beginTurn() {
         busy = true
         turnStart = Date()
@@ -629,6 +645,13 @@ final class ClaudeSession: ObservableObject {
         guard let parts = TaskPlan.parse(turnText) else { return nil }
         turnText = ""
         return parts
+    }
+
+    /// The work handed out in the last turn, once.
+    func takeWork() -> Dispatch? {
+        guard let work = Dispatch.parse(turnText) else { return nil }
+        turnText = ""
+        return work
     }
 
     // MARK: Limit

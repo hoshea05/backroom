@@ -26,7 +26,7 @@ Backroom.app (SwiftUI)
   checkpoint message (`AppStore.checkpoint`, `finishReview`) and the work goes on, until `aloneMinutes`.
 - `ProviderCall.swift`: small calls to the fast model, e.g. `DepthJudge`, which rates a message while Claude
   already works on it; `apply_flag_settings` changes the depth in the middle of a turn.
-- `ContentView.swift`: sidebar, chat, approval bar, toolbar (level, thinking, New Task), settings.
+- `ContentView.swift`: sidebar, chat, approval bar, the "…" menu.
 - `MarkdownParser.swift` (cmark-gfm to a small tree), `MarkdownText.swift` (tree to attributed text),
   `CodeHighlighter.swift` and `MarkdownView.swift`: replies as native text. Prose up to the next code
   block is one NSTextView, because every extra view costs time in each scroll step.
@@ -82,12 +82,16 @@ Backroom.app (SwiftUI)
 - `TaskActions.swift`: AppStore's task actions: create, set up, continue, merge, discard, reopen. A
   task's conversation is a `ClaudeSession` whose project path is the worktree.
 - `ProjectTeam.swift`: a project's setup (summary, notes, check, sub-agents) in
-  `~/.backroom/projects/<id>/setup.json`, Triage's proposal in `draft.json` beside it, and Triage's
-  prompt. The setup is given to every conversation of the project through the system prompt and
+  `~/.backroom/projects/<id>/setup.json`; what the project's chat proposes is in `draft.json` beside it. The setup is given to every conversation of the project through the system prompt and
   `--agents`, so the repository gets no files and every worktree has it.
-- `TeamActions.swift`: AppStore's pages (`Selection.home`, `.compose`), history, roles at work, and
-  Triage. `ProjectPage.swift`: project page, page for new work. `Sidebar.swift`: project picker and
-  the project's list.
+- `TeamActions.swift`: AppStore's pages, history and roles at work. `ProjectPage.swift`: a project's setup,
+  notes and progress (`Selection.home`). `Sidebar.swift`: project picker and the project's list.
+- `Dispatch.swift`, `DispatchActions.swift`, `TaskCards.swift`: the project's chat, a `ClaudeSession` with the
+  role `triage` (`Project.triageSession`), which hands out work. It ends a turn with a `backroom-work` block:
+  new tasks, messages to open tasks, notes. New tasks wait (`WorkTask.queued`) until there is room
+  (`AppStore.atOnce`), the tasks they need are closed, and the owner was there within `aloneMinutes`. When one is
+  at rest, the chat gets a `<backroom-report>` message, which is not shown, and may send it back twice without the
+  owner. The open tasks go along with every message as a `<backroom-hint>` (`ClaudeSession.context`).
 - `ManualView.swift`: shows `docs/manual`, which `build-app.sh` copies into the app. The list in its
   `README.md` is the table of contents.
 - `Incognito.swift`: incognito sessions in General (`Selection.incognito`). Claude Code runs with

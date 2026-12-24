@@ -183,7 +183,7 @@ enum SelectionJSON {
             return ["kind": "session", "projectId": project.uuidString, "id": id]
         case .claude(let project, let file):
             return ["kind": "claude", "projectId": project.uuidString, "file": file]
-        case .task, .home, .compose, .incognito:
+        case .task, .home, .incognito:
             return NSNull()   // tasks and project pages are not part of the remote protocol yet; incognito stays here
         }
     }
@@ -214,7 +214,7 @@ enum SelectionJSON {
             return "s:\(project.uuidString):\(id)"
         case .claude(let project, let file):
             return "c:\(project.uuidString):\(file)"
-        case .task, .home, .compose, .incognito:
+        case .task, .home, .incognito:
             return NSNull()
         }
     }
