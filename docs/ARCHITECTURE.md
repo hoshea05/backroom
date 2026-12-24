@@ -83,6 +83,10 @@ Backroom.app (SwiftUI)
   the project's list.
 - `ManualView.swift`: shows `docs/manual`, which `build-app.sh` copies into the app. The list in its
   `README.md` is the table of contents.
+- `Incognito.swift`: incognito sessions in General (`Selection.incognito`). Claude Code runs with
+  `--no-session-persistence`, without auto memory and with a temporary folder of its own, which is deleted at
+  the end. There is nothing to resume, so the process is never replaced: a new provider or **Stops** waits for
+  the next session. AppStore writes nothing down about it except the day's spend in `UsageLog`.
 - `TaskView.swift`: task page and header. `ClaudeFlags.swift`: which newer options the
   installed Claude Code knows.
 - `SelfTest.swift`: headless pipeline check used during development

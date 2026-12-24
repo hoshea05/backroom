@@ -169,6 +169,10 @@ final class ClaudeSession: ObservableObject {
     private var startedSetup: AgentSetup?
     /// A file outside the project that Auto lets this conversation write.
     var allowedFile: String?
+    /// Set for an incognito session: Claude Code runs without saving it, so its process is all there is
+    /// and cannot be replaced without losing what was said.
+    var incognito: IncognitoFiles?
+    private var toldProvider = false
     /// Sub-agents running right now, by tool call.
     private var runningRoles: [String: String] = [:]
     var activeRole: String? {
@@ -191,7 +195,7 @@ final class ClaudeSession: ObservableObject {
     var onTurnStart: (() -> Void)?
     var onTurnEnd: (() -> Void)?
     private var provider: Provider = .deepSeek
-    private var startedProvider: Provider?
+    private(set) var startedProvider: Provider?
 
     private var process: Process?
     /// Unsent text and attachments, kept while you look at other conversations.
@@ -323,6 +327,19 @@ final class ClaudeSession: ObservableObject {
             items.append(.note(text: "Claude Code (claude) not found. Install it first."))
             return
         }
+        if incognito != nil {
+            if !ClaudeFlags.known { ClaudeFlags.probe(claude, path: Self.loginPath) }
+            // Never fall back to a session that is saved.
+            guard ClaudeFlags.noPersistence else {
+                items.append(.note(text: "Incognito needs a newer Claude Code. Update it with `claude update`, then restart Backroom."))
+                return
+            }
+            if sessionID != nil {
+                sessionID = nil
+                contextUsed = 0
+                items.append(.note(text: "Claude Code had stopped. Incognito is not saved, so Claude does not know what was said above."))
+            }
+        }
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
                     "--verbose", "--include-partial-messages",
                     "--permission-prompt-tool", "stdio", "--permission-mode", mode.cliMode,
@@ -342,13 +359,19 @@ final class ClaudeSession: ObservableObject {
         if ClaudeFlags.agents, let agents = setup.agents { args += ["--agents", agents] }
         if ClaudeFlags.replayMessages { args.append("--replay-user-messages") }
         if ClaudeFlags.effort { args += ["--effort", thinking.rawValue] }
-        if let resume { args += ["--resume", resume] }
+        if incognito != nil { args.append("--no-session-persistence") }
+        else if let resume { args += ["--resume", resume] }
 
         var env = ProcessInfo.processInfo.environment
         env["CLAUDE_CONFIG_DIR"] = Paths.configDir
         // The variable would also overrule the effort of every sub-agent.
         env["CLAUDE_CODE_EFFORT_LEVEL"] = ClaudeFlags.effort ? nil : thinking.rawValue
         env["PATH"] = Self.loginPath
+        if let incognito {
+            incognito.create()
+            env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
+            env["CLAUDE_CODE_TMPDIR"] = incognito.folder
+        }
         env.removeValue(forKey: "ANTHROPIC_API_KEY")
         env.removeValue(forKey: "ANTHROPIC_AUTH_TOKEN")
 
@@ -415,6 +438,7 @@ final class ClaudeSession: ObservableObject {
             startedEffort = effort
             startedThinking = thinking
             startedProvider = provider
+            toldProvider = false
             self.provider = provider
         } catch {
             items.append(.note(text: "Could not start claude: \(error.localizedDescription)"))
@@ -435,6 +459,22 @@ final class ClaudeSession: ObservableObject {
             for _ in 0..<50 where p.isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
             if p.isRunning { kill(p.processIdentifier, SIGKILL); p.waitUntilExit() }
         }.value
+    }
+
+    /// Ends an incognito session and removes its files. A running turn is stopped first, so that
+    /// Claude Code still says what it cost.
+    func endIncognito() async {
+        onTurnEnd = nil
+        onIdle = nil
+        clearQueue()
+        if busy {
+            interrupt()
+            for _ in 0..<50 where busy { try? await Task.sleep(nanoseconds: 100_000_000) }
+        }
+        await stopAndWait()
+        items = []
+        side = []
+        incognito?.remove()
     }
 
     /// The process is gone: nothing it was doing can still be running, waiting for an answer
@@ -463,6 +503,14 @@ final class ClaudeSession: ObservableObject {
 
     /// Settings changed: restart on the same session so the next turn uses them.
     func ensure(effort: Effort, provider: Provider) {
+        if running, incognito != nil {
+            _ = applyThinking()
+            if provider != startedProvider, !toldProvider {
+                toldProvider = true
+                items.append(.note(text: "This incognito session stays on \(self.provider.name), with the settings it started with. Start a new one to use the changed provider."))
+            }
+            return
+        }
         if running, effort == startedEffort, provider == startedProvider,
            (agentSetup?() ?? AgentSetup()) == startedSetup, applyThinking() { return }
         stop()
@@ -656,7 +704,8 @@ final class ClaudeSession: ObservableObject {
         let q = SideQuestion(question: question)
         let before = side.compactMap { q in q.answer.map { ["question": q.question, "response": $0] } }.suffix(20)
         side.append(q)
-        if !running { start(effort: effort, provider: provider, resume: sessionID) }
+        // A new process would know nothing of an incognito session.
+        if !running, incognito == nil { start(effort: effort, provider: provider, resume: sessionID) }
         guard running, write(["type": "control_request", "request_id": q.id,
                               "request": ["subtype": "side_question", "question": question, "history": Array(before)] as [String: Any]])
         else { answerSide(q.id, nil, error: "Claude Code could not be started."); return }
@@ -770,6 +819,9 @@ final class ClaudeSession: ObservableObject {
         return true
     }
 
+    /// Changing when it stops needs a new process, which an incognito session cannot have.
+    var stopsFixed: Bool { incognito != nil && running }
+
     /// Change this conversation's Effort level. On a remote terminal it goes over RPC.
     func setEffort(_ e: Effort) {
         if let rb = remoteBridge {
@@ -777,7 +829,7 @@ final class ClaudeSession: ObservableObject {
             rb.fire("setEffort", e.wire)
             return
         }
-        guard e != effort else { return }
+        guard e != effort, !stopsFixed else { return }
         effort = e
         onEffortChange?(e)
     }
@@ -1198,6 +1250,7 @@ final class ClaudeSession: ObservableObject {
                 let tid = (block["tool_use_id"] as? String) ?? ""
                 let isErr = (block["is_error"] as? Bool) ?? false
                 let text = Self.text(of: block["content"])
+                incognito?.noteOutput(text)
                 if let i = items.lastIndex(where: { $0.id == "t-" + tid }),
                    case .tool(let id, let name, let summary, _, _) = items[i] {
                     items[i] = .tool(id: id, name: name, summary: summary,

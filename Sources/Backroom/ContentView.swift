@@ -35,6 +35,8 @@ struct ContentView: View {
                 ProjectPage(project: p).id(id)
             } else if !store.isRemote, case .compose(let id, let role) = store.selection, let p = store.project(id) {
                 NewWorkPage(project: p, role: role).id(store.selection)
+            } else if !store.isRemote, let sel = store.selection, case .incognito = sel, let session = store.session(for: sel) {
+                ChatView(session: session, project: AppStore.general).id(sel)
             } else if let sel = store.selection, !sel.localOnly, let project = store.project(sel.projectID),
                let session = store.session(for: sel) {
                 if case .claude = sel, let info = store.info(for: sel) {
@@ -122,6 +124,9 @@ struct ChatView: View {
             } else if session.role == .triage {
                 TriageHeader(project: project)
                 Divider()
+            } else if session.incognito != nil {
+                IncognitoHeader()
+                Divider()
             }
             if showChanges, let taskID, let task = store.task(taskID) {
                 ChangesView(task: task) { showChanges = false }
@@ -192,6 +197,7 @@ struct ChatView: View {
                         ForEach(Effort.allCases) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.inline)
+                    .disabled(session.stopsFixed)
                 } label: {
                     Text("Effort: \(session.fixedThinking?.label ?? "Auto")\(session.effort == .steps ? " · stops after every part" : "")")
                 }
@@ -225,6 +231,7 @@ struct ChatView: View {
     @ViewBuilder private var conversation: some View {
         ChatTranscript(session: session, project: project, providerName: store.activeProvider.name,
                        follow: follow)
+            .environment(\.incognito, session.incognito != nil)
         Divider()
         if session.contextUsed > ContextGuard.threshold, !session.busy, session.pending.isEmpty {
             ContextGuard(session: session, project: project)
@@ -440,6 +447,9 @@ struct ChatView: View {
             // A fresh session would leave the task and work in the project folder.
             if session.task != nil {
                 session.items.append(.note(text: "A task keeps one conversation. Use /compact to shorten it, or create a new task."))
+            } else if case .incognito(let token) = store.selection {
+                store.endIncognito(token)
+                store.newIncognito()
             } else {
                 store.newTask(in: project.id)
             }
@@ -502,7 +512,7 @@ private struct ChatTranscript: View {
                     if session.loading {
                         LoadingConversation()
                     } else if session.items.isEmpty {
-                        Text(project.id == AppStore.general.id ? "New session (General). Runs on \(providerName) in your home folder; move it to a project anytime." : "New session in \(project.name). Runs on \(providerName); nothing goes to Claude.")
+                        Text(session.incognito != nil ? "New incognito session. Runs on \(providerName) in your home folder. The conversation is not saved, and Claude's memory is off." : project.id == AppStore.general.id ? "New session (General). Runs on \(providerName) in your home folder; move it to a project anytime." : "New session in \(project.name). Runs on \(providerName); nothing goes to Claude.")
                             .foregroundStyle(.secondary)
                             .padding(.top, 40)
                             .frame(maxWidth: .infinity)
@@ -629,6 +639,7 @@ private struct ChatTranscript: View {
 
 struct ItemView: View, Equatable {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.incognito) private var incognito
     let item: ChatItem
     nonisolated static func == (a: ItemView, b: ItemView) -> Bool { a.item == b.item }
     @State private var expanded = false
@@ -653,7 +664,7 @@ struct ItemView: View, Equatable {
                                 Image(nsImage: img).resizable().scaledToFit()
                                     .frame(maxWidth: 240, maxHeight: 180)
                                     .clipShape(RoundedRectangle(cornerRadius: 6))
-                                    .onTapGesture(count: 2) { QuickLook.open(d) }
+                                    .onTapGesture(count: 2) { QuickLook.open(d, incognito: incognito) }
                                     .help("Double-click to open")
                             }
                         }
@@ -1143,8 +1154,9 @@ enum ImageCache {
 
 /// Opens image data in the default viewer.
 enum QuickLook {
-    static func open(_ data: Data) {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("backroom-\(UUID().uuidString).png")
+    static func open(_ data: Data, incognito: Bool = false) {
+        let dir = incognito ? IncognitoFiles.pictureFolder() : FileManager.default.temporaryDirectory
+        let url = dir.appendingPathComponent("backroom-\(UUID().uuidString).png")
         try? data.write(to: url)
         NSWorkspace.shared.open(url)
     }

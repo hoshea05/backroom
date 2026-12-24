@@ -33,6 +33,9 @@ struct BackroomApp: App {
                     .keyboardShortcut("n", modifiers: .command)
                 Button("New Session in General") { store.newTask(in: AppStore.general.id) }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
+                Button("New Incognito Session in General") { store.newIncognito() }
+                    .keyboardShortcut("n", modifiers: [.command, .option])
+                    .disabled(store.isRemote)
             }
             CommandMenu("Project") {
                 Button("Switch Project…") { store.pickingProject = true }
@@ -100,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ClaudeFlags.probe(claude, path: ClaudeSession.loginPath)
             }
         }
+        IncognitoFiles.removeAll()
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -107,7 +111,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
             AppStore.current?.stopTaskSetups()
-            for s in ClaudeSession.live.allObjects { s.stop() }
+            for s in ClaudeSession.live.allObjects { s.stop(); s.incognito?.remove() }
+            IncognitoFiles.removeAll()
             AppStore.current?.shutdown()
         }
     }
@@ -124,17 +129,20 @@ enum Selection: Hashable {
     case task(project: UUID, id: UUID)
     case home(project: UUID)
     case compose(project: UUID, role: WorkTask.Role)
+    /// Always in General, and never saved.
+    case incognito(token: UUID)
 
     var projectID: UUID {
         switch self {
         case .newTask(let p, _), .session(let p, _), .claude(let p, _), .task(let p, _), .home(let p), .compose(let p, _): return p
+        case .incognito: return RemoteProtocol.generalID
         }
     }
     var isTask: Bool { if case .task = self { return true }; return false }
     /// Not a conversation other machines can show.
     var localOnly: Bool {
         switch self {
-        case .task, .home, .compose: return true
+        case .task, .home, .compose, .incognito: return true
         case .newTask, .session, .claude: return false
         }
     }
@@ -204,6 +212,8 @@ final class AppStore: ObservableObject {
     @Published var ownAgents: [UUID: [TeamRole]] = [:]
     /// New conversations that belong to Triage.
     var triageTokens: Set<UUID> = []
+    /// Open incognito sessions, oldest first (see Incognito.swift).
+    @Published var incognito: [UUID] = []
     /// Conversations used since launch; they stay out of the history.
     @Published var recentChats: Set<String> = []
     /// Bumped when a conversation starts, ends, waits, or hands over to a sub-agent.
@@ -458,6 +468,8 @@ final class AppStore: ObservableObject {
             s = ClaudeSession(project: project)
         case .task(_, let id):
             return taskSession(id)
+        case .incognito(let token):
+            return incognitoSession(token)
         case .home, .compose:
             return nil
         case .session(_, let id):
@@ -583,7 +595,7 @@ final class AppStore: ObservableObject {
         switch sel {
         case .session(let p, let id): return sessionLists[p]?.first { $0.id == id }
         case .claude(let p, let file): return claudeLists[p]?.first { $0.file == file }
-        case .newTask, .task, .home, .compose: return nil
+        case .newTask, .task, .home, .compose, .incognito: return nil
         }
     }
 

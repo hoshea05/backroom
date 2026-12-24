@@ -67,6 +67,11 @@ struct FAQView: View {
         General runs in your home folder. Pick a project at the top left (⇧⌘P) to turn the whole
         window to it. Right-click a conversation → Move to, to file it in another project.
 
+        ## What does incognito keep?
+        **New Incognito Session** in General (⌥⌘N) saves no conversation and uses no memory. It is gone
+        when you end it or quit Backroom. Files it changes stay changed, its messages still go to the
+        provider, and its cost counts as usual.
+
         ## What do Triage and the team do?
         **Triage** gets to know a project and proposes its setup: sub-agents such as a reviewer,
         what every agent must know, and how a new task is prepared. Nothing is used before you
