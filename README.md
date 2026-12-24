@@ -1,9 +1,8 @@
 # Backroom
 
 A small native macOS app that runs **Claude Code on cheaper models** (DeepSeek by default)
-and adds one **Effort** switch: on Thorough, changes get a short plan, tests, and a fast
-reviewer when the diff is over a few lines; on Standard the main model does the same work
-without a reviewer, for speed. No Anthropic account is used.
+and keeps them from drifting: Claude works on by itself, asks only when it matters, and has to check
+its own work every few minutes. No Anthropic account is used.
 
 Why: frontier tokens are expensive. A cheaper model that plans, gets reviewed and fixes its
 own mistakes often matches a single pass of a stronger model, at a fraction of the cost.
@@ -28,14 +27,11 @@ Backroom reuses it instead of reinventing it.
   it. Claude answers from what it already knows and uses no tools.
 - **Titles:** new conversations get a short AI title after the first answer; right-click →
   **Summarize Title** / **Summarize All Titles** for older ones.
-- **Effort** (thinking depth follows it):
-
-  | Effort | What happens | Use it for |
-  |---|---|---|
-  | Quick | Just do it (low thinking), one-line progress notes. | questions, one-line fixes, running a script |
-  | Standard (default) | Direction card if unclear → 2-line plan → build and test → re-reads its own diff once (no reviewer subagent), low thinking. | everyday changes, small fixes |
-  | Thorough | Direction card if unclear → short plan → build → 1 fast reviewer on the diff (only if files changed), medium thinking. | everyday changes, small features |
-
+- **Asks only when it matters:** small decisions are Claude's. After 8 minutes or 150 changed lines it compares its
+  work with your request before it goes on, and after 30 minutes without you it waits. In a task, larger work runs in
+  parts, and Backroom runs the project's check after each. **Stops → After every part** waits for you instead. The
+  limits are in Settings → General.
+- **Effort** is how deep the model thinks: **Auto** rates each message and part, or pick Low, High or Max.
 - **Permission modes** (chip next to Send, menu like Claude Code's, changeable
   mid-task): **Auto** (the app asks the provider's fast model whether each command is low-risk;
   pushes, uploads, deletes outside the project, sudo, keys and release scripts are asked;
@@ -54,7 +50,7 @@ Backroom reuses it instead of reinventing it.
   endpoint: base URL, models (main / pro / fast), API key (Keychain), prices. Switch in
   Settings → Providers (the toolbar slot is the terminal selector).
 - **Manual** (⌘?): the [pages in docs/manual](docs/manual/README.md) (Chinese), inside the app. **FAQ** (Help menu)
-  explains the Effort levels with the active provider's model names.
+  explains which models do the work, with the active provider's names.
 - **Claude-style input:** Return sends. While Claude works, the message is read after the current
   step of the same turn; ⌘↩ or **Send now** does not wait. Commands such as `/compact` run at the
   end of the turn. Shift+Return adds a line (Return while typing with an

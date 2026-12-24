@@ -164,7 +164,13 @@ final class AppStore: ObservableObject {
     @Published var localExpanded: Set<UUID> = []
     /// Session ids whose title is being summarized right now.
     @Published var localTitling: Set<String> = []
-    @AppStorage("effort") var effortRaw = Effort.standard.rawValue
+    @AppStorage("effort") var effortRaw = Effort.natural.rawValue
+    /// How long one part of the work may get (see WorkLimit).
+    @AppStorage("partMinutes") var partMinutes = WorkLimit().minutes
+    @AppStorage("partLines") var partLines = WorkLimit().lines
+    /// How long Claude may go on by itself, checking itself in between, before it waits for the owner.
+    @AppStorage("aloneMinutes") var aloneMinutes = 30
+    @AppStorage("partAgents") var partAgents = WorkLimit().agents
     @AppStorage("permMode") var modeRaw = PermissionMode.auto.rawValue
     @AppStorage("activeProvider") var activeProviderRaw = ""
     var sessions: [Selection: ClaudeSession] = [:]
@@ -186,6 +192,8 @@ final class AppStore: ObservableObject {
     /// One message for the owner, shown as an alert.
     @Published var notice: String?
     var taskSetups: [UUID: TaskSetup] = [:]
+    /// Parts Backroom is busy with itself: running the check, or git (see PlanActions.swift).
+    @Published var partJobs: [UUID: TaskSetup] = [:]
     // Projects as pages (see TeamActions.swift).
     @AppStorage("lastProject") var lastProject = ""
     /// Project picked in the sidebar while another machine is shown, until something is opened there.
@@ -246,7 +254,7 @@ final class AppStore: ObservableObject {
     var localActiveProvider: Provider {
         localProviders.first { $0.id.uuidString == activeProviderRaw } ?? localProviders.first ?? .deepSeek
     }
-    var localEffort: Effort { Effort(rawValue: effortRaw) ?? .standard }
+    var localEffort: Effort { Effort(rawValue: effortRaw) ?? .natural }
     var localMode: PermissionMode { PermissionMode(rawValue: modeRaw) ?? .auto }
     var localAllProjects: [Project] { [Self.general] + localProjects }
     func localProject(_ id: UUID) -> Project? { localAllProjects.first { $0.id == id } }
@@ -295,7 +303,7 @@ final class AppStore: ObservableObject {
     }
     /// Default Effort for new conversations (Settings). Each conversation saves its own.
     var effort: Effort {
-        get { Effort(rawValue: remoteMirror?.effortRaw ?? effortRaw) ?? .standard }
+        get { Effort(rawValue: remoteMirror?.effortRaw ?? effortRaw) ?? .natural }
         set {
             if remoteMirror != nil { rpcSetDefaultEffort(newValue); return }
             effortRaw = newValue.rawValue; objectWillChange.send()
@@ -308,10 +316,10 @@ final class AppStore: ObservableObject {
         guard let client = terminalClient else { return }
         Task { [weak self] in
             do {
-                _ = try await client.rpc("setDefaultEffort", e.rawValue)
+                _ = try await client.rpc("setDefaultEffort", e.wire)
             } catch {
                 do {
-                    _ = try await client.rpc("setEffort", e.rawValue)
+                    _ = try await client.rpc("setEffort", e.wire)
                 } catch {
                     self?.remoteAlert = error.localizedDescription
                 }
@@ -473,6 +481,10 @@ final class AppStore: ObservableObject {
         if triage {
             s.role = .triage
             s.allowedFile = TeamStore.draftFile(project.id)
+        } else {
+            s.workLimit = { [weak self] in WorkLimit(minutes: self?.partMinutes ?? 8, lines: self?.partLines ?? 150, agents: self?.partAgents ?? 1) }
+            watchDepth(s)
+            s.onIdle = { [weak self, weak s] in if let s { self?.checkpoint(s) } }
         }
         s.agentSetup = { [weak self] in self?.agentSetup(project.id, role: triage ? .triage : .coder) ?? AgentSetup() }
         s.onTurnStart = { [weak self, weak s] in
@@ -481,6 +493,7 @@ final class AppStore: ObservableObject {
         s.onSessionID = { [weak self, weak s] sid in
             guard let self, let s else { return }
             SessionIndex.setEffort(s.effort, for: sid)
+            SessionIndex.setThinking(s.fixedThinking, for: sid)
             self.recentChats.insert(sid)
             if triage, let i = self.localProjects.firstIndex(where: { $0.id == project.id }),
                self.localProjects[i].triageSession != sid {
@@ -499,6 +512,8 @@ final class AppStore: ObservableObject {
             guard let self else { return }
             self.refresh(project.id)
             if triage { self.loadTeam(project.id); return }
+            // After the session is done with the turn: a waiting message may start the next one.
+            if let s { Task { @MainActor in self.checkpoint(s) } }
             // Give new conversations a short AI title after their first answer.
             if let id = s?.sessionID, SessionIndex.names()[id] == nil,
                let info = self.localSessionLists[project.id]?.first(where: { $0.id == id }) {

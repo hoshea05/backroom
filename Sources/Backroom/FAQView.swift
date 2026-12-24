@@ -18,17 +18,21 @@ struct FAQView: View {
         return """
         # Backroom FAQ
 
-        ## Which model does each Effort use?
-        Active provider: **\(p.name)**
+        ## When does Claude ask, and when does it just work?
+        It just works, and asks only when it matters: approaches with different outcomes, an unclear goal, something
+        very complex. After 8 minutes or 150 changed lines it has to check its own work against what you asked. If that is
+        fine it goes on; if not, it stops and asks. After 30 minutes without you it always waits.
 
-        | Effort | What happens | Use it for |
-        |---|---|---|
-        | Quick | `\(main)` just does it, one-line progress notes | questions, explanations, one-line fixes, running a script |
-        | Standard (default) | a **direction card** if the task is unclear; `\(main)` writes a 2-line plan, builds and runs tests, then re-reads its own diff once (no reviewer subagent) | everyday changes, small fixes, UI tweaks |
-        | Thorough | a **direction card** if the task is unclear; `\(main)` writes a short plan and builds; if the change is over ~20 lines, 1 × `\(fast)` reviews the diff | everyday changes, small features, multi-file edits |
+        In a task, larger work is split into parts. After each one Backroom runs the project's check itself; if that
+        fails twice, it stops. You can undo a part. To see every part before the next one, choose **Stops → After every
+        part**. All limits are in **Settings → General**.
 
-        Thinking depth: low on Quick and Standard, medium on Thorough. Writing "quick" in a
-        message skips the review steps for that message. Change the models in **Settings → Providers**.
+        ## What does Effort do?
+        It is how deep the model thinks. **Auto** rates each message and part: ordinary work thinks little, hard work and
+        reviews think more. Pick **Low**, **High** or **Max** at the top to fix it for one conversation.
+
+        ## Which model does the work?
+        Active provider: **\(p.name)**. `\(main)` plans and works, sub-agents use `\(fast)`. Change the models in **Settings → Providers**.
 
         ## Permission modes
         Click the mode chip next to **Send**. It can change at any

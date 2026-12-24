@@ -2,8 +2,18 @@ name: Mac CI
 
 on:
   workflow_dispatch:
+  # Feature branches run only through their pull request, so work in progress sends no failure mail.
   push:
-    branches: ['mac/**']
+    branches: [mac/dev]
+    paths:
+      - 'Sources/**'
+      - 'Package.*'
+      - 'assets/**'
+      - 'scripts/**'
+      - 'docs/manual/**'
+      - '.github/workflows/mac.yml'
+  pull_request:
+    branches: [mac/dev]
     paths:
       - 'Sources/**'
       - 'Package.*'
@@ -17,7 +27,8 @@ permissions:
 
 jobs:
   macos:
-    runs-on: macos-latest
+    # Intel: the Apple silicon machines often stay queued until the run fails. Releases still use them.
+    runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +37,7 @@ jobs:
         timeout-minutes: 5
         run: |
           status=0
-          for t in PROTOCOL STREAM APPLY_STATE SAFETY TASKS TEAM QUEUE MERGE MANUAL; do
+          for t in PROTOCOL STREAM APPLY_STATE SAFETY TASKS TEAM QUEUE MERGE PLAN MANUAL; do
             echo "== $t"
             env BACKROOM_SELFTEST_DIR="$(mktemp -d)" "BACKROOM_SELFTEST_$t=1" .build/debug/Backroom || status=1
           done

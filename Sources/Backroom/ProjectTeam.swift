@@ -72,7 +72,11 @@ struct ProjectTeam: Codable, Equatable {
         var out: [String: Any] = [:]
         for r in roles {
             var a: [String: Any] = ["description": r.description, "prompt": r.prompt]
-            if let t = r.tools, !t.isEmpty { a["tools"] = t }
+            if let t = r.tools, !t.isEmpty {
+                a["tools"] = t
+                // It only reads and judges: that is where thinking pays.
+                if !t.contains(where: AutoJudge.editTools.contains) { a["effort"] = Thinking.high.rawValue }
+            }
             out[r.name] = a
         }
         return (try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys, .withoutEscapingSlashes]))

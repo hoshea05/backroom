@@ -47,6 +47,8 @@ struct WorkTask: Identifiable, Codable, Equatable {
     let worktree: String
     /// Effort for the first message; afterwards each conversation remembers its own.
     let effort: String
+    /// Thinking depth the owner picked for the task; nil = automatic.
+    var thinking: Thinking?
     /// Who the task was given to; nil = the Coder.
     var role: Role?
     var conversations: [Conversation] = []
@@ -60,6 +62,8 @@ struct WorkTask: Identifiable, Codable, Equatable {
     var createdAt = Date()
     var closedAt: Date?
     var mergedCommit: String?
+    /// The work in parts, once the agent has proposed it.
+    var plan: TaskPlan?
 
     /// Where the agent works.
     var workdir: String { subdir.isEmpty ? worktree : worktree + "/" + subdir }
