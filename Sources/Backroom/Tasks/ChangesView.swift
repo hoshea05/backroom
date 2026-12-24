@@ -15,12 +15,17 @@ struct ChangesView: View {
 
     private var theme: AppTheme { .of(colorScheme) }
     private var comments: [LineComment] { store.taskComments[task.id] ?? [] }
+    /// The pull test that belongs to the changes as they are now.
+    private var pull: PullTest? { store.pullTest(task) }
 
     var body: some View {
         let files = store.taskChanges[task.id]?.files
         VStack(spacing: 0) {
             if let files, !files.isEmpty {
-                let file = files.first { $0.path == picked } ?? files[0]
+                let pull = pull
+                let file = files.first { $0.path == picked } ?? files.first { (pull?.marks($0.path).count(.unnoticed) ?? 0) > 0 } ?? files[0]
+                PullBar(task: task) { onSent() }
+                Divider()
                 HStack(spacing: 0) {
                     fileList(files, current: file.path).frame(width: 220)
                     Divider()
@@ -59,6 +64,10 @@ struct ChangesView: View {
                         Spacer(minLength: 4)
                         let n = comments.filter { $0.path == f.path }.count
                         if n > 0 { Label("\(n)", systemImage: "text.bubble").ui(11).foregroundStyle(theme.accent) }
+                        if let missed = pull?.marks(f.path).count(.unnoticed), missed > 0 {
+                            Circle().fill(.orange).frame(width: 7, height: 7)
+                                .help("The check passes without \(missed) of these lines")
+                        }
                         counts(f).ui(11)
                     }
                     .padding(.horizontal, 8).padding(.vertical, 4)
@@ -93,7 +102,8 @@ struct ChangesView: View {
     // MARK: One file
 
     private func diff(_ f: TaskChanges.File) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let marks = pull?.marks(f.path) ?? .init()
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(f.oldPath.map { "\($0) → \(f.path)" } ?? f.path).ui(12, mono: true).lineLimit(1).truncationMode(.middle)
                     .textSelection(.enabled)
@@ -109,7 +119,8 @@ struct ChangesView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(f.lines) { line in
-                            DiffLineRow(line: line) {
+                            DiffLineRow(line: line, mark: line.new.flatMap { line.old == nil ? marks.added[$0] : nil }
+                                        ?? line.old.flatMap { line.new == nil ? marks.removed[$0] : nil }) {
                                 guard line.kind != .gap else { return }
                                 text = ""
                                 commenting = commenting == line.id ? nil : line.id
@@ -173,8 +184,12 @@ struct ChangesView: View {
 
 private struct DiffLineRow: View {
     let line: TaskChanges.Line
+    /// What the pull test found.
+    var mark: PullTest.Verdict?
     let onTap: () -> Void
     @State private var hover = false
+
+    private var markColor: Color { mark == .unnoticed ? .orange : mark == .held ? .green : .clear }
 
     var body: some View {
         if line.kind == .gap {
@@ -192,9 +207,11 @@ private struct DiffLineRow: View {
             .padding(.vertical, 1)
             .background(line.kind == .added ? Color.green.opacity(0.13) : line.kind == .removed ? Color.red.opacity(0.12) : .clear)
             .overlay { if hover { Color.primary.opacity(0.05).allowsHitTesting(false) } }
+            .overlay(alignment: .leading) { markColor.frame(width: 4).allowsHitTesting(false) }
             .contentShape(Rectangle())
             .onHover { hover = $0 }
             .onTapGesture(perform: onTap)
+            .help(mark == .unnoticed ? "The check passes without this line" : mark == .held ? "The check fails without this line" : "")
         }
     }
 
@@ -252,6 +269,10 @@ struct MergeSheet: View {
                 Text("All changes of this task become one commit on \(task.baseBranch). The task closes and its folder is removed; "
                      + "its branch stays. Nothing is pushed.")
                     .ui(13).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if let pull = store.pullTest(task), pull.hasResult, let missed = pull.counts[.unnoticed] {
+                    Label("The check would not miss \(missed) of the changed lines. See Changes.", systemImage: "circle.fill")
+                        .ui(12).foregroundStyle(.orange)
+                }
                 TextField("Commit message", text: $message, axis: .vertical).textFieldStyle(.roundedBorder).lineLimit(1...5)
             } else {
                 Text("Both changed the same lines in these files. Nothing was merged. The agent can combine both sides in the task; then merge again.")

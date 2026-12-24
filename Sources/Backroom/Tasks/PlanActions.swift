@@ -1,7 +1,7 @@
 import Foundation
 
 /// The last output of a command that runs in the background.
-private final class LastOutput: @unchecked Sendable {
+final class LastOutput: @unchecked Sendable {
     private let lock = NSLock()
     private var value = ""
     var text: String {

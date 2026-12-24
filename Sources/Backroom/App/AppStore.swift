@@ -76,6 +76,9 @@ final class AppStore: ObservableObject {
     var taskSetups: [UUID: TaskSetup] = [:]
     /// Parts Backroom is busy with itself: running the check, or git (see PlanActions.swift).
     @Published var partJobs: [UUID: TaskSetup] = [:]
+    /// Pull tests at work, and what they found so far (see PullActions.swift).
+    var pullRunners: [UUID: PullRunner] = [:]
+    @Published var pullProgress: [UUID: PullTest] = [:]
     /// Open this task on its changes.
     var showChangesOf: UUID?
 

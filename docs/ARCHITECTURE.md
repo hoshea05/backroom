@@ -67,6 +67,11 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   is not touched) and merging: `git merge-tree` combines both sides without a checkout, the result
   becomes one commit, and `git merge --ff-only` brings it into the project folder, which git refuses
   when it would overwrite uncommitted work. `ChangesView.swift`: the page for both.
+- `PullTest.swift`: the pull test. `PullRunner` makes a second, detached worktree of a task in
+  `~/.backroom/worktrees/pull-test`, takes pieces of the change out, runs the project's check each time and splits
+  the pieces without which it fails. Under `sandbox-exec` the check may write only to the copy and to caches. The
+  result (`WorkTask.pull`) counts as long as the changes have the same git tree. `PullActions.swift`: AppStore's
+  side. `PullBar.swift`: the bar above the changes.
 - `SideChat.swift`: questions next to a conversation, over the control request `side_question`.
 - `TaskStore.swift`: the task record (`~/.claude-ds/backroom-tasks.json`), its states and the
   worktree rules given to the agent. Worktrees are in `~/.backroom/worktrees/<project>/<MMdd-xxxx>`

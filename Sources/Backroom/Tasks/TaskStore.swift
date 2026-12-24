@@ -76,6 +76,8 @@ struct WorkTask: Identifiable, Codable, Equatable {
     var sentBack: Int?
     /// The last thing the agent said.
     var lastWords: String?
+    /// What the last pull test found (see PullTest.swift).
+    var pull: PullTest?
 
     /// Where the agent works.
     var workdir: String { subdir.isEmpty ? worktree : worktree + "/" + subdir }

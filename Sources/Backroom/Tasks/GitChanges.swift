@@ -26,6 +26,8 @@ struct TaskChanges: Equatable {
     static let lineLimit = 3000
 
     var files: [File] = []
+    /// The files as they are now, as a git tree.
+    var tree = ""
     var added: Int { files.reduce(0) { $0 + $1.added } }
     var deleted: Int { files.reduce(0) { $0 + $1.deleted } }
 
@@ -147,7 +149,9 @@ extension GitWorktree {
         guard stat.ok else { throw Failure(stat.message) }
         let patch = run(["diff"] + range, in: worktree, path: path)
         guard patch.ok else { throw Failure(patch.message) }
-        return TaskChanges.parse(numstat: stat.out, patch: patch.out)
+        var changes = TaskChanges.parse(numstat: stat.out, patch: patch.out)
+        changes.tree = tree
+        return changes
     }
 
     /// Puts the task's work on its base branch as one commit. Nothing is changed when both sides

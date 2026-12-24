@@ -227,9 +227,11 @@ extension AppStore {
     /// The app is quitting: setup and check commands must not go on without it.
     func stopTaskSetups() {
         for s in Array(taskSetups.values) + Array(partJobs.values) { s.stop() }
+        for r in pullRunners.values { r.stop() }
     }
     func killTaskSetups() {
         for s in Array(taskSetups.values) + Array(partJobs.values) { s.kill() }
+        for r in pullRunners.values { r.kill() }
     }
 
     // MARK: Conversation
@@ -331,6 +333,7 @@ extension AppStore {
         }
         let key = Selection.task(project: t.projectID, id: id)
         await stopPartJob(id)
+        await stopPull(id)
         await sessions[key]?.stopAndWait()
         let result = await Task.detached {
             Result {
@@ -387,6 +390,7 @@ extension AppStore {
         taskBusy.insert(id)
         defer { taskBusy.remove(id) }
         let key = Selection.task(project: t.projectID, id: id)
+        await stopPull(id)
         await sessions[key]?.stopAndWait()
         let path = ClaudeSession.loginPath
         let outcome = try await Task.detached {

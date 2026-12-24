@@ -5,6 +5,12 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Added
+- **Pull Test** on a task's Changes page: takes the changes out again, piece by piece, in a copy of the task, and runs
+  the project's check each time. The check fails without the green lines and still passes without the orange ones,
+  so those could be wrong and nobody would notice. **Let the agent handle it** asks for a test, or to remove what
+  nobody needs. It uses your Mac and no tokens, and the check may write only to the copy and to caches. The merge
+  window mentions orange lines.
 
 ## [0.5.0] - 2026-12-25
 ### Added

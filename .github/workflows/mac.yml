@@ -37,7 +37,7 @@ jobs:
         timeout-minutes: 5
         run: |
           status=0
-          for t in TEXT SESSION PROJECTS STREAM SAFETY TASKS TEAM DISPATCH QUEUE MERGE PLAN MANUAL MARKDOWN INCOGNITO COST; do
+          for t in TEXT SESSION PROJECTS STREAM SAFETY TASKS TEAM DISPATCH QUEUE MERGE PLAN PULL MANUAL MARKDOWN INCOGNITO COST; do
             echo "== $t"
             env BACKROOM_SELFTEST_DIR="$(mktemp -d)" "BACKROOM_SELFTEST_$t=1" .build/debug/Backroom || status=1
           done
