@@ -269,6 +269,8 @@ class AppStore extends EventEmitter {
       selectionKey: selKey(this.selection),
       isTriage: this.isTriage(this.selection),
       info: this.info(this.selection),
+      question: this.isTriage(this.selection) ? this.taskQuestion(this.page) : null,
+      away: this.ownerIsAway(this.page),
       chats: this.chatsOf(this.page),
       states: Object.fromEntries(this.allProjects.map((p) => [p.id, this.projectState(p.id)])),
       tasks: this.tasks.map((t) => this.taskView(t)),
@@ -368,7 +370,7 @@ class AppStore extends EventEmitter {
       if (this.selection && this.sessions.get(selKey(this.selection)) === s) this.emitActiveSession();
       if (sel.kind === 'task') this.refreshTaskState(sel.id);
       // Conversations change many times a second; the sidebar only hears about what it shows.
-      const now = `${s.pending.length > 0}|${s.isThinking}|${s.activeRole || ''}`;
+      const now = `${s.pending.length}|${s.pending.length ? s.pending[0].id : ''}|${s.isThinking}|${s.activeRole || ''}`;
       if (this.lastActivity.get(s) === now) return;
       this.lastActivity.set(s, now);
       this.emitState();
@@ -1038,25 +1040,26 @@ class AppStore extends EventEmitter {
     if (s) s.interrupt();
   }
 
+  // The shown conversation asked, or a task whose question shows above the project's chat.
+  withRequest(reqId, fn) {
+    const shown = this.selection ? this.sessionFor(this.selection) : null;
+    for (const s of new Set([shown, ...this.sessions.values()])) {
+      const req = s && s.pending.find((r) => r.id === reqId);
+      if (req) return fn(s, req);
+    }
+    return undefined;
+  }
+
   answerActive(reqId, allow, always) {
-    const s = this.selection ? this.sessionFor(this.selection) : null;
-    if (!s) return;
-    const req = s.pending.find((r) => r.id === reqId);
-    if (req) s.answer(req, allow, always);
+    this.withRequest(reqId, (s, req) => s.answer(req, allow, always));
   }
 
   answerQuestionActive(reqId, answers) {
-    const s = this.selection ? this.sessionFor(this.selection) : null;
-    if (!s) return;
-    const req = s.pending.find((r) => r.id === reqId);
-    if (req) s.answerQuestion(req, answers);
+    this.withRequest(reqId, (s, req) => s.answerQuestion(req, answers));
   }
 
   skipQuestionActive(reqId) {
-    const s = this.selection ? this.sessionFor(this.selection) : null;
-    if (!s) return;
-    const req = s.pending.find((r) => r.id === reqId);
-    if (req) s.skipQuestion(req);
+    this.withRequest(reqId, (s, req) => s.skipQuestion(req));
   }
 
   async continueFreshActive() {

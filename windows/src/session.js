@@ -1700,6 +1700,8 @@ class ClaudeSession extends EventEmitter {
       mode: this.mode,
       effort: this.effort,
       stopsFixed: this.stopsFixed,
+      stretchSeconds: this.stretchSeconds,
+      stretchLines: this.stretchLines,
       thinking: this.thinking,
       fixedThinking: this.fixedThinking,
       isThinking: this.isThinking,

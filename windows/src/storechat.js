@@ -362,6 +362,15 @@ module.exports = {
 
   // MARK: What is going on
 
+  // What a task wants to know, shown above the input of the project's chat; the oldest task first.
+  taskQuestion(projectId) {
+    for (const t of this.tasksIn(projectId, true).reverse()) {
+      const s = this.liveTaskSession(t);
+      if (s && s.pending.length) return { task: t.id, title: t.title, pending: s.pending };
+    }
+    return null;
+  },
+
   // State of a conversation that is open in the background; null when nothing happens there.
   chatState(sel) {
     const s = this.sessions.get(this.selKey(sel));

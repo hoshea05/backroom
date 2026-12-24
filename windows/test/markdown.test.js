@@ -21,9 +21,10 @@ test('markdown: escapes raw HTML', () => {
 
 test('markdown: fenced code blocks keep text', () => {
   const html = renderMarkdown('Before\n\n```js\nconst x = "<b>";\nif (a < b) {}\n```\n\nAfter');
-  assert.ok(html.includes('<pre class="md-code"><code data-lang="js">'));
-  assert.ok(html.includes('const x = &quot;&lt;b&gt;&quot;;'));
-  assert.ok(html.includes('if (a &lt; b) {}'));
+  assert.ok(html.includes('<span>js</span>'));
+  const text = html.replace(/<[^>]+>/g, '');
+  assert.ok(text.includes('const x = &quot;&lt;b&gt;&quot;;'));
+  assert.ok(text.includes('if (a &lt; b) {}'));
   assert.ok(html.includes('<p>Before</p>'));
   assert.ok(html.includes('<p>After</p>'));
 });
@@ -64,4 +65,32 @@ test('markdown: FAQ renders a table', () => {
   const html = renderMarkdown(faq);
   assert.ok(html.includes('<table'));
   assert.ok(html.includes('<td>Quick</td>'));
+});
+
+test('code colours: nothing is lost, and strings and comments win over what is in them', () => {
+  const { pieces, highlight } = require('../renderer/highlight');
+  const kinds = (code, lang) => pieces(code, lang).map(([a, b, k]) => [k, code.slice(a, b)]);
+  assert.deepStrictEqual(kinds('let a = "if // x"; // if', 'js'), [
+    ['keyword', 'let'],
+    ['string', '"if // x"'],
+    ['comment', '// if'],
+  ]);
+  assert.deepStrictEqual(kinds('echo a#b $HOME # c', 'sh'), [
+    ['keyword', 'echo'],
+    ['property', '$HOME'],
+    ['comment', '# c'],
+  ]);
+  assert.deepStrictEqual(kinds('+a\n b\n-c', 'diff'), [['added', '+a'], ['removed', '-c']]);
+  assert.deepStrictEqual(kinds('<a href="x">if</a>', 'html').map((x) => x[0]), ['keyword', 'property', 'string', 'keyword']);
+  assert.deepStrictEqual(pieces('if x', 'unknown'), []);
+  const odd = "x = '''a\n\\";
+  assert.strictEqual(highlight(odd, 'py').replace(/<[^>]+>/g, ''), odd);
+});
+
+test('markdown: links and pictures of the manual only work inside the manual', () => {
+  const src = '[a](tasks.md) ![x](images/x.jpg) ![y](../../y.png)';
+  assert.ok(!renderMarkdown(src).includes('<img') && !renderMarkdown(src).includes('<a'));
+  const html = renderMarkdown(src, '../manual');
+  assert.ok(html.includes('src="../manual/images/x.jpg"') && html.includes('data-href="tasks.md"'));
+  assert.ok(!html.includes('y.png"'));
 });

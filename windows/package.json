@@ -32,6 +32,7 @@
       "renderer/**/*",
       "src/**/*",
       "assets/**/*",
+      "manual/**/*",
       "package.json",
       "!test/**"
     ],

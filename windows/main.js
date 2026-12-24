@@ -112,6 +112,25 @@ function openPath(p) {
   return shell.openPath(file);
 }
 
+// The end of what a background command printed; the file may be very large.
+async function processOutput(id) {
+  const p = store.withActive((s) => s.processes().find((x) => x.id === id));
+  // Agents write a transcript there, not text for people.
+  if (!p || p.name !== 'Bash' || !p.outputPath) return '';
+  let h;
+  try {
+    h = await fs.promises.open(p.outputPath, 'r');
+    const { size } = await h.stat();
+    const buf = Buffer.alloc(Math.min(size, 8000));
+    await h.read(buf, 0, buf.length, size - buf.length);
+    return buf.toString('utf8');
+  } catch {
+    return '';
+  } finally {
+    if (h) await h.close();
+  }
+}
+
 function setZoom(kind) {
   const current = Number(prefs.get('textZoom')) || 1;
   const steps = models.TEXT_ZOOM_STEPS;
@@ -161,12 +180,16 @@ function buildHandlers() {
     sendQueuedNow: () => store.withActive((c) => c.sendQueuedNow()),
     clearConversation: () => store.clearActive(),
     askSide: (text) => store.askSideActive(text),
-    cancelSide: () => store.withActive((c) => c.cancelSide()),
+    cancelSide: (id) => store.withActive((c) => c.cancelSide(id)),
     clearSide: () => store.withActive((c) => c.clearSide()),
     setThinking: (raw) => store.setThinking(raw),
     newIncognito: () => store.newIncognito(),
     endIncognito: (token) => store.endIncognito(token),
-    startTask: (id) => store.startNow(id),
+    startTask: (id) => {
+      const t = store.task(id);
+      if (t) store.ownerIsHere(t.projectID);
+      store.startNow(id);
+    },
     setUpTask: ({ id, skipCommand }) => store.setUpTask(id, { skipCommand }),
     continueTask: (id) => store.continueTask(id),
     renameTask: ({ id, title }) => store.renameTask(id, title),
@@ -180,18 +203,21 @@ function buildHandlers() {
     resolveConflicts: ({ id, files }) => store.resolveConflicts(id, files),
     startPart: (id) => store.startPart(id),
     resumePart: (id) => store.resumePart(id),
+    reviewPart: (id) => store.reviewPart(id),
     undoPart: (id) => store.undoPart(id),
     editSetup: ({ projectId, change }) => store.editSetup(projectId, change),
     acceptDraft: (projectId) => store.acceptDraft(projectId),
     dropDraft: (projectId) => store.dropDraft(projectId),
     removeRole: ({ projectId, name }) => store.removeRole(projectId, name),
     inspectRepo: (projectId) => inspect(store.project(projectId).path).catch((err) => ({ error: err.message })),
-    manual: () => readManual(path.join(__dirname, 'manual')),
+    openManual,
+    manual: () => ({ zoom: Number(prefs.get('textZoom')) || 1, pages: (readManual(path.join(__dirname, 'manual')) || { pages: [] }).pages }),
     removeQueued: ({ id }) => store.removeQueuedActive(id),
     resumeQueue: () => store.resumeQueueActive(),
     clearQueue: () => store.clearQueueActive(),
     compact: () => store.compactActive(),
     interrupt: () => store.interruptActive(),
+    processOutput: (id) => processOutput(id),
     stopProcess: (id) => store.stopProcessActive(id),
     answer: ({ reqId, allow, always }) => store.answerActive(reqId, allow, always),
     answerQuestion: ({ reqId, answers }) => store.answerQuestionActive(reqId, answers),
@@ -261,6 +287,7 @@ function buildHandlers() {
 
 const DEFAULT_WINDOW = { width: 1440, height: 920 };
 let quitting = false;
+let closed = false; // everything is saved, the app may go
 let tray = null;
 let boundsTimer = null;
 
@@ -319,8 +346,7 @@ function createTray() {
           label: 'Exit',
           click: () => {
             crashLog('exit from tray menu');
-            quitting = true;
-            app.quit();
+            quit();
           },
         },
       ])
@@ -329,6 +355,45 @@ function createTray() {
   } catch {
     tray = null;
   }
+}
+
+const background = () => (nativeTheme.shouldUseDarkColors ? '#0D1428' : '#FFFFFF');
+const WEB = { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false };
+
+// Pages stay ours: links open in the browser.
+function keepOnOwnPages(w) {
+  w.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  w.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith('file://')) e.preventDefault();
+  });
+}
+
+let manualWindow = null;
+
+function openManual() {
+  if (manualWindow) {
+    if (manualWindow.isMinimized()) manualWindow.restore();
+    manualWindow.focus();
+    return;
+  }
+  manualWindow = new BrowserWindow({
+    width: 1000,
+    height: 760,
+    minWidth: 720,
+    minHeight: 480,
+    title: 'Backroom Manual',
+    backgroundColor: background(),
+    webPreferences: WEB,
+  });
+  manualWindow.setMenu(null);
+  keepOnOwnPages(manualWindow);
+  manualWindow.on('closed', () => {
+    manualWindow = null;
+  });
+  manualWindow.loadFile(path.join(__dirname, 'renderer', 'manual.html'));
 }
 
 function createWindow() {
@@ -340,25 +405,14 @@ function createWindow() {
     minHeight: 580,
     center: true,
     title: 'Backroom',
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0D1428' : '#FFFFFF',
+    backgroundColor: background(),
     show: false,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false,
-    },
+    webPreferences: WEB,
   });
   win.once('ready-to-show', () => {
     if (!process.env.BACKROOM_CAPTURE) win.show();
   });
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
-    return { action: 'deny' };
-  });
-  win.webContents.on('will-navigate', (e, url) => {
-    if (!url.startsWith('file://')) e.preventDefault();
-  });
+  keepOnOwnPages(win);
   win.webContents.on('render-process-gone', (_e, details) => crashLog('render-process-gone: ' + JSON.stringify(details)));
   win.webContents.on('unresponsive', () => crashLog('renderer unresponsive'));
   win.on('unresponsive', () => crashLog('window unresponsive'));
@@ -416,8 +470,7 @@ function buildMenu() {
           label: 'Exit',
           click: () => {
             crashLog('exit from File menu');
-            quitting = true;
-            app.quit();
+            quit();
           },
         },
       ],
@@ -431,14 +484,14 @@ function buildMenu() {
         { type: 'separator' },
         { label: 'Side Chat', accelerator: 'CmdOrCtrl+;', click: () => sendCommand('side-chat') },
         { label: 'Changes', accelerator: 'CmdOrCtrl+Shift+D', click: () => sendCommand('changes') },
-        { label: 'Details', click: () => store.setPref('showDetails', !prefs.get('showDetails')) },
+        { label: 'Details', click: () => sendCommand('details') },
         ...(process.env.BACKROOM_CAPTURE ? [{ role: 'toggleDevTools' }] : []),
       ],
     },
     {
       label: 'Help',
       submenu: [
-        { label: 'Backroom Manual', accelerator: 'F1', click: () => sendCommand('open-manual') },
+        { label: 'Backroom Manual', accelerator: 'F1', click: openManual },
         { label: 'Backroom FAQ', click: () => sendCommand('open-faq') },
       ],
     },
@@ -527,21 +580,44 @@ if (!gotLock) {
     crashLog('window-all-closed quitting=' + quitting);
     if (quitting) app.quit();
   });
-  app.on('before-quit', () => {
-    crashLog('before-quit');
-    quitting = true;
-    if (boundsTimer) {
-      clearTimeout(boundsTimer);
-      boundsTimer = null;
-    }
-    saveWindowBounds();
-    if (tray) {
-      try {
-        tray.destroy();
-      } catch {}
-      tray = null;
-    }
-    if (store) store.stopAll();
-    removeAll();
+  app.on('before-quit', (e) => {
+    if (closed || !store) return;
+    // Something outside the app wants it gone (Windows shutting down, or a capture): the
+    // conversations still get their moment to save.
+    e.preventDefault();
+    quit(false);
   });
+}
+
+// `ask`: say what would be lost first.
+async function quit(ask = true) {
+  if (quitting) return;
+  const n = store.workingCount;
+  if (ask && n > 0) {
+    showWindow();
+    const r = await dialog.showMessageBox(win, {
+      type: 'warning',
+      message: n === 1 ? 'Claude is still working' : `Claude is still working in ${n} places`,
+      detail: 'Quitting stops it. You can continue there next time, but the step it is in is lost.',
+      buttons: ['Keep Working', 'Quit Anyway'],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (r.response !== 1 || quitting) return;
+  }
+  quitting = true;
+  crashLog('quit');
+  if (boundsTimer) clearTimeout(boundsTimer);
+  boundsTimer = null;
+  saveWindowBounds();
+  if (tray) tray.destroy();
+  tray = null;
+  try {
+    await store.quit();
+  } catch (err) {
+    crashLog('quit failed: ' + (err && err.stack ? err.stack : String(err)));
+  }
+  removeAll();
+  closed = true;
+  app.quit();
 }
