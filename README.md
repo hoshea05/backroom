@@ -47,8 +47,7 @@ Backroom reuses it instead of reinventing it.
 - **Import from Claude Code** (Settings): links your global `CLAUDE.md`, subagents, skills and
   memory into `~/.claude-ds`.
 - **Providers** (Settings → Providers): DeepSeek, local Ollama, or any Anthropic-compatible
-  endpoint: base URL, models (main / pro / fast), API key (Keychain), prices. Switch in
-  Settings → Providers (the toolbar slot is the terminal selector).
+  endpoint: base URL, models (main / pro / fast), API key (Keychain), prices. Switch there too.
 - **Manual** (⌘?): the [pages in docs/manual](docs/manual/README.md) (Chinese), inside the app. **FAQ** (Help menu)
   explains which models do the work, with the active provider's names.
 - **Claude-style input:** Return sends. While Claude works, the message is read after the current
@@ -77,14 +76,6 @@ security add-generic-password -s deepseek-api-key -a "$USER" -w   # paste key
 ./scripts/build-app.sh --install  # builds dist/Backroom.app and copies it to /Applications
 ```
 Terminal alternative: `./scripts/dsc <project-folder>` runs the same setup in the terminal.
-
-**Remote terminals (Tailscale):** every Backroom can host the app for another machine on the
-same Tailscale network. Turn on Settings → **Remote access (Tailscale)** on the machine to
-control (it listens only on its Tailscale address), then pick it from the terminal selector in
-the toolbar (the slot the provider dropdown used to take). The window then shows that
-machine's projects, conversations, chat and info panel; this Mac's tasks keep running in the
-background. Works between the Mac and Windows apps. Connected machines also share their daily
-spend maps so the balance ETA in the info panel is one estimate covering both.
 
 ## Privacy
 - Model traffic goes only to the active provider. Claude Code's telemetry, error reporting and
