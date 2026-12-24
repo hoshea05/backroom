@@ -1,0 +1,21 @@
+name: Windows trial
+on:
+  push:
+    branches: ['claude/project-thread-675dpe']
+jobs:
+  trial:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: windows
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22', cache: npm, cache-dependency-path: windows/package-lock.json }
+      - run: npm ci || true
+      - run: npm test 2>&1 | tail -400 || true
+      - run: SMOKE_KEEP=1 SMOKE_OUT="$PWD/smoke.png" npm run smoke 2>&1 | tail -40 || true
+      - run: npm run dist 2>&1 | tail -15 ; ls -la release/*.exe || true
+      - run: test -f smoke.png && { echo PNGSTART; base64 -w 200 smoke.png; echo PNGEND; } || true
