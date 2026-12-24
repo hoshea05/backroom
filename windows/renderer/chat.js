@@ -248,7 +248,7 @@ function chatEntries() {
   if (session.loading) return [{ key: 'loading', html: LOADING_HTML }];
   const entries = [];
   const blocks = chatBlocksOf(session.items || []);
-  if (!blocks.length) entries.push({ key: 'empty', html: `<div class="empty-hint">${esc(introduction())}</div>` });
+  if (!blocks.length) entries.push({ key: 'empty', html: `<div class="empty-hint"><div class="empty-title">${esc(S.selection.kind === 'incognito' ? 'Incognito' : activeProject().name)}</div><div>${esc(introduction())}</div></div>` });
   const start = windowStart(blocks, ui.followBottom && !ui.keepScroll);
   if (start > 0) entries.push({ key: 'earlier', html: '<button type="button" class="link-btn earlier" data-do="showEarlier">Show earlier messages</button>' });
   for (let i = start; i < blocks.length; i++) {
@@ -445,7 +445,7 @@ function taskDetail(t) {
       if (t.planWaits) return t.planWaits;
       const c = t.changes;
       const words = taskWords(t);
-      return (words ? words + '\n' : '') + (!c || !c.files ? 'No files changed.' : `${count(c.files, 'file')} changed, +${c.added} −${c.deleted}`);
+      return (words ? words + '\n' : '') + (!c || !c.files ? 'No files changed.' : [`${count(c.files, 'file')} changed`, [c.added > 0 ? `+${c.added}` : '', c.deleted > 0 ? `−${c.deleted}` : ''].filter(Boolean).join(' ')].filter(Boolean).join(', '));
     }
     default:
       return '';

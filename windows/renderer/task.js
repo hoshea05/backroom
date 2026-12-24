@@ -71,7 +71,7 @@ function messageHtml({ title, detail, log, working, buttons }) {
 function taskHeadHtml(t) {
   const c = t.changes;
   const changed = c && c.files > 0;
-  const counts = changed && !ui.showChanges ? `<span class="diff-add">+${c.added}</span><span class="diff-del">−${c.deleted}</span>` : '';
+  const counts = changed && !ui.showChanges ? diffHtml(c.added, c.deleted) : '';
   return `<div class="chat-head">
     <button type="button" class="plain-btn back" data-do="openChat" title="Back to the project's chat">${icon('chevronLeft', 13)}<span>Chat</span></button>
     <div class="head-title" title="${esc(`${t.request}\n\n${roleName(t.role)}, on ${t.branch} from ${t.baseBranch}`)}"><div class="head-name">${esc(t.title)}</div>

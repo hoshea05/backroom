@@ -314,6 +314,29 @@ test('jobs: output, exit code, and stopping what the command started', async () 
   await new Promise((r) => setTimeout(r, 1000));
   assert.equal(fs.existsSync(file), false);
   assert.equal(await long.run('echo no', dir), -1);
+
+  // One that does not listen, and what it started, end as well.
+  const deaf = new Job();
+  const pids = path.join(dir, 'pids.txt');
+  fs.writeFileSync(path.join(dir, 'child.js'), "process.on('SIGTERM',()=>{});require('fs').appendFileSync('pids.txt',process.pid+'\\n');setInterval(()=>{},1000)");
+  fs.writeFileSync(path.join(dir, 'deaf.js'), "require('child_process').spawn(process.execPath,['child.js'],{stdio:'inherit'});require('./child.js')");
+  const ended = deaf.run(`${node} deaf.js`, dir);
+  const list = () => (fs.existsSync(pids) ? fs.readFileSync(pids, 'utf8').trim().split('\n').map(Number) : []);
+  const until = async (ok) => {
+    for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 25));
+    assert.ok(ok());
+  };
+  await until(() => list().length === 2);
+  deaf.stop();
+  assert.notEqual(await ended, 0);
+  const alive = (pid) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  await until(() => !list().some(alive));
 });
 
 test('efforts of earlier versions, limits, and the options Claude Code knows', () => {
