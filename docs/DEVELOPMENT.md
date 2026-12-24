@@ -52,6 +52,8 @@ built and tested on GitHub, with an installer to download from the run. The Mac 
   and a pull request into `mac/dev` lets GitHub build it.)
 - The commit carries everything for that task: code, docs, and its line under
   `## [Unreleased]` in `CHANGELOG.md`.
+- **A failed run sends the owner an email.** Trial builds on GitHub report errors in their log and
+  end green; only a finished change gets the real check, once.
 - Found a mistake before pushing? Amend the commit instead of adding a fix-up commit.
 - Message: a short imperative summary line; a bullet list in the body if the task has parts.
   Commits are authored by the owner; no AI attribution lines.
