@@ -26,16 +26,17 @@ never rewritten.
   Max. It replaces Quick / Standard / Thorough; Thorough asked for "medium", which DeepSeek takes for "high" on every step.
 - The FAQ is now only in the Help menu.
 - Replies look like Claude's: clearer headings, lists, tables and quotes, and code blocks as cards with their
-  language, colours and a copy button. A whole reply can be selected at once up to the next code block, and
-  bold text next to Chinese punctuation is shown as bold.
+  language, colours and a copy button (without a language, long lines wrap). A whole reply can be selected
+  at once up to the next code block, and bold text next to Chinese punctuation is shown as bold.
 ### Fixed
 - Long conversations scrolled slowly and the input did not answer. The chat now lays out
   the newest part and adds earlier messages when you stop scrolling near its top. Scrolling itself no
-  longer updates the chat.
+  longer updates the chat. Scrolling up while a reply is written, even a little, is not pulled back.
 - The window froze while a tool result with a large picture came in, and while a conversation with thousands
   of steps opened. Moving any window to another display no longer jumps the chat to the newest message.
 - `build-app.sh --install` stops when signing fails, and moves the old app to `~/Backroom-backups`
   instead of deleting it.
+- Two spinners showed while Claude was thinking or running a step.
 - Continuing a conversation after Backroom was restarted charged all its earlier turns again, so the
   cost was too high and the balance seemed to last shorter. Days already recorded are not changed.
 

@@ -253,7 +253,8 @@ struct ToolGroupView: View, Equatable {
         VStack(alignment: .leading, spacing: 6) {
             Button { withAnimation(Motion.quick) { open.toggle() } } label: {
                 HStack(spacing: 8) {
-                    if current != nil { ChatSpinner() }
+                    // Unfolded, the running step has the spinner.
+                    if current != nil, !(open && rows.contains { $0.running }) { ChatSpinner() }
                     Text(current ?? StepBuilder.headline(items)).lineLimit(1).truncationMode(.tail)
                     DiffCount(added: added, removed: removed)
                     if failed { Image(systemName: "exclamationmark.circle").foregroundStyle(.red) }

@@ -52,9 +52,14 @@ struct CodeBlockView: View {
                 Text(language).ui(12).foregroundStyle(Color(nsColor: MDColor.quiet))
                     .padding(.leading, 14).padding(.top, 9)
             }
-            CodeTextView(text: code)
-                .padding(.top, language.isEmpty ? 9 : 6)
-                .padding(.trailing, language.isEmpty ? 30 : 0)   // room for the copy button
+            if language.isEmpty {
+                // Often a text to copy, such as a prompt: wrapped, so that all of it can be read.
+                ProseView(text: code)
+                    .padding(.top, 11).padding(.bottom, 13).padding(.leading, 14)
+                    .padding(.trailing, 40)   // room for the copy button
+            } else {
+                CodeTextView(text: code).padding(.top, 6)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .topTrailing) { CopyCodeButton(code: code).padding(.top, language.isEmpty ? 9 : 5).padding(.trailing, 7) }

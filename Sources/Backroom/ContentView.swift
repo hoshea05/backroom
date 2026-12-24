@@ -525,7 +525,7 @@ struct ChatTranscript: View {
                             .frame(maxWidth: .infinity)
                     }
                     let blocks = DisplayBlock.group(session.items)
-                    let start = window.start(blocks, following: follow.distanceFromBottom < 80, weight: \.weight)
+                    let start = window.start(blocks, following: follow.following, weight: \.weight)
                     if start > 0 {
                         EarlierMessages { showEarlier() }
                     }
@@ -538,7 +538,7 @@ struct ChatTranscript: View {
                                 .id(id)
                         }
                     }
-                    if session.busy {
+                    if session.busy, blocks.last?.showsProgress != true {
                         HStack(spacing: 8) {
                             ChatSpinner()
                             Text("Working…").ui(13).foregroundStyle(.secondary)
@@ -553,7 +553,7 @@ struct ChatTranscript: View {
                 .padding(.horizontal, 28).padding(.top, 20)
                 .frame(maxWidth: .infinity)
             }
-            .defaultScrollAnchor(.bottom)
+            .opensAtBottom()
             // Recreate the scroll view once history has loaded: a LazyVStack that fills in
             // after the scroll view appeared could stay blank until scrolled.
             .id(session.loading)
@@ -573,32 +573,21 @@ struct ChatTranscript: View {
             .onReceive(session.itemsDidChange) { _ in
                 if follow.jumpOnSend {
                     follow.jumpOnSend = false
-                    DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
-                    return
-                }
-                guard follow.distanceFromBottom < 80 else { return }
-                let moves = follow.movesUp
-                DispatchQueue.main.async {
-                    // Scrolled up in the meantime: stay there.
-                    if follow.movesUp == moves { proxy.scrollTo("bottom", anchor: .bottom) }
+                    follow.jump()
+                } else {
+                    follow.pin()
                 }
             }
-            .onChange(of: session.busy) { _, busy in
-                if !busy && follow.distanceFromBottom < 80 {
-                    proxy.scrollTo("bottom", anchor: .bottom)
-                }
+            .onChange(of: session.busy) { follow.pin() }
+            .onAppear {
+                follow.jump()
+                DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
             }
-            .onAppear { DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) } }
             // Moving the window to another display changes the scroll view's geometry/backing;
             // macOS then nudges the offset up a little, so pin it back unless you read further up.
-            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification)) { _ in if !follow.away { pinBottom(proxy) } }
-            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeBackingPropertiesNotification)) { _ in if !follow.away { pinBottom(proxy) } }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in if !follow.away { pinBottom(proxy) } }
-            // Resizing reflows the chat: stay pinned to the newest message when following,
-            // and leave the position alone when scrolled up.
-            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification)) { _ in
-                if follow.distanceFromBottom < 80 { pinBottom(proxy) }
-            }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification)) { _ in if !follow.away { follow.jump() } }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeBackingPropertiesNotification)) { _ in if !follow.away { follow.jump() } }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in if !follow.away { follow.jump() } }
         }
     }
 
@@ -608,16 +597,6 @@ struct ChatTranscript: View {
         guard start > 0 else { return }
         follow.holdPlace()
         window.showEarlier(blocks, before: start, weight: \.weight)
-    }
-
-    /// Re-pin the chat to the newest message after the window moves to another display
-    /// (a second pass while macOS finishes re-laying out the scroll view).
-    private func pinBottom(_ proxy: ScrollViewProxy) {
-        for delay in [0.0, 0.25] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                proxy.scrollTo("bottom", anchor: .bottom)
-            }
-        }
     }
 }
 
@@ -681,6 +660,7 @@ struct ItemView: View, Equatable {
                     let folded = long && !expandedInput
                     ZStack(alignment: .bottom) {
                         Text(text).ui(14).textSelection(.enabled)
+                            .lineSpacing(4)   // as in the replies
                             .lineLimit(folded ? 8 : nil)
                         if folded {
                             LinearGradient(colors: [theme.userBubble.opacity(0), theme.userBubble],
@@ -956,7 +936,7 @@ struct ImportedView: View {
                 .background(ScrollWatcher(follow: follow))
                 .padding(16)
             }
-            .defaultScrollAnchor(.bottom)
+            .opensAtBottom()
             .id(session.loading)
             .onReceive(follow.restingNearTop) { showEarlier() }
             Divider()
@@ -1182,6 +1162,12 @@ enum DisplayBlock: Identifiable {
     var weight: Int {
         if case .single(let item) = self { return item.weight }
         return 1
+    }
+
+    /// Its line has a spinner of its own while Claude is at it ("Thinking…"), so no second one is needed.
+    @MainActor var showsProgress: Bool {
+        if case .tools(_, let items) = self { return StepBuilder.liveLine(items) != nil }
+        return false
     }
 
     static func isFoldable(_ item: ChatItem) -> Bool {

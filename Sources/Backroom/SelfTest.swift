@@ -1266,7 +1266,7 @@ enum SelfTest {
             items.append(.assistant(id: "\(i)", text: reply))
         }
         let after = await scrollRun("newest page", items, dir, out: ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_OUT"]) {
-            check("adds earlier messages in place", $0)
+            check($0, $1)
         }
         ChatWindow.page = 1_000_000
         let before = await scrollRun("everything", items, dir, out: nil)
@@ -1392,7 +1392,7 @@ enum SelfTest {
     ---
 
     ```
-    plain text without a language
+    plain text without a language, such as a prompt to copy, whose long lines wrap instead of running out of the card at the right
     ```
     ```diff
     + added
@@ -1403,7 +1403,7 @@ enum SelfTest {
 
     /// Prints the timings and returns the height of what was laid out.
     private static func scrollRun(_ name: String, _ items: [ChatItem], _ dir: String, out: String?,
-                                  earlier: ((Bool) -> Void)? = nil) async -> CGFloat {
+                                  check: ((String, Bool) -> Void)? = nil) async -> CGFloat {
         func ms(_ work: () -> Void) -> Double {
             let t = CACurrentMediaTime()
             work()
@@ -1500,7 +1500,43 @@ enum SelfTest {
             }
         }
         // Resting near the top adds earlier messages without moving what is on screen.
-        if let earlier {
+        if let check {
+            func write(_ from: Int) async {
+                for i in from..<from + 10 {
+                    session.items[session.items.count - 1] = .assistant(id: "199", text: String(written.prefix(i * 40)))
+                    update()
+                    try? await Task.sleep(nanoseconds: 40_000_000)
+                }
+            }
+            await write(10)
+            check("follows a reply while it is written", follow.distanceFromBottom < 1)
+            // Even a small move up ends it, also right after a piece came in.
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + up / 2))
+            let stay = clip.bounds.minY
+            follow.pin()
+            await write(20)
+            check("stays where the reader scrolled up to", doc.isFlipped ? abs(clip.bounds.minY - stay) < 1 : follow.distanceFromBottom > 25)
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: doc.isFlipped ? doc.frame.maxY - clip.bounds.height : doc.frame.minY))
+            await write(30)
+            check("follows again at the bottom", follow.distanceFromBottom < 1)
+            // The same before the first word, while Claude thinks.
+            session.items += [.user(text: "One more question"), .thinking(id: "t", text: "", seconds: 0)]
+            session.busy = true
+            update()
+            check("one spinner while it thinks", DisplayBlock.group(session.items).last?.showsProgress == true)
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + up / 40))
+            let spot = clip.bounds.minY
+            for i in 0..<10 {
+                session.items[session.items.count - 1] = .thinking(id: "t", text: String(repeating: "hm ", count: i * 20), seconds: 0)
+                update()
+                try? await Task.sleep(nanoseconds: 40_000_000)
+            }
+            check("can scroll up while it thinks", !follow.following && (!doc.isFlipped || abs(clip.bounds.minY - spot) < 1))
+            session.busy = false
+            session.items.removeLast(2)
+            follow.jump()
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            update()
             clip.scroll(to: NSPoint(x: clip.bounds.minX, y: doc.isFlipped ? 60 : doc.frame.height - clip.bounds.height - 60))
             scroll.reflectScrolledClipView(clip)
             update()
@@ -1508,7 +1544,7 @@ enum SelfTest {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             update()
             print("EARLIER \(Int(was)) -> \(Int(doc.frame.height)) pt, place \(Int(place)) -> \(Int(follow.distanceFromBottom))")
-            earlier(doc.frame.height > was + 500 && abs(follow.distanceFromBottom - place) < 2)
+            check("adds earlier messages in place", doc.frame.height > was + 500 && abs(follow.distanceFromBottom - place) < 2)
         }
         window.orderOut(nil)
         window.contentView = nil

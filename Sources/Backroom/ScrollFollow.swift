@@ -15,8 +15,37 @@ final class ScrollFollow: ObservableObject {
     /// Scrolling has stopped not far below the top: time to add earlier messages, unnoticed.
     let restingNearTop = PassthroughSubject<Void, Never>()
     private var fromTop: CGFloat = 0
-    /// Counts moves towards older messages, which only the reader makes.
-    private(set) var movesUp = 0
+    /// The newest message stays in view while the chat grows. Any move up by the reader ends it,
+    /// coming back to the bottom starts it again.
+    private(set) var following = true
+    private var pinning = false
+    private var pins = 0
+    /// Scrolls to the end at once; set by the watcher. SwiftUI's own scrollTo is carried out in a
+    /// later layout, and could pull back a reader who scrolled up in the meantime.
+    var scrollToEnd: (() -> Void)?
+
+    /// The chat is about to change its size: stay at its end, if the reader is there.
+    func pin() {
+        guard following else { return }
+        pinning = true
+        pins += 1
+        let mine = pins
+        DispatchQueue.main.async { [weak self] in self?.atEnd() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, self.pins == mine else { return }
+            self.atEnd()
+            self.pinning = false
+        }
+    }
+
+    /// Go to the newest message and follow it, wherever the reader is.
+    func jump() {
+        following = true
+        pin()
+    }
+
+    var staysAtEnd: Bool { following && pinning }
+    private func atEnd() { if staysAtEnd { scrollToEnd?() } }
     private var screen: CGFloat = 0
     private var lastMove = 0.0
     private var waiting = false
@@ -35,21 +64,31 @@ final class ScrollFollow: ObservableObject {
         }
     }
 
-    func moved(to distance: CGFloat, fromTop: CGFloat, screen: CGFloat) {
-        let sameSize = abs((distance + fromTop + screen) - (distanceFromBottom + self.fromTop + self.screen)) < 0.5
-        if sameSize, screen == self.screen, fromTop < self.fromTop - 0.5 { movesUp += 1 }
+    /// Returns whether it was only scrolled, with the content and the window as they were.
+    @discardableResult
+    func moved(to distance: CGFloat, fromTop: CGFloat, screen: CGFloat) -> Bool {
+        let sameSize = abs((distance + fromTop) - (distanceFromBottom + self.fromTop)) < 0.5 && screen == self.screen
+        if sameSize {
+            // A gesture can start with half a point at a time. Less is only rounding to pixels.
+            if fromTop < self.fromTop - 0.3, distance > 0.4 { following = false }
+            if fromTop > self.fromTop + 0.3, distance < 40 { following = true }
+        } else if distance > 80, !pinning {
+            following = false   // something was unfolded here: do not run away from it
+        }
+        if distance <= 0.4 { following = true }
         distanceFromBottom = distance
         self.fromTop = fromTop
         self.screen = screen
         lastMove = CACurrentMediaTime()
         if nearTop, !waiting { waiting = true; waitForRest() }
-        guard (distance > 260) != away else { return }
+        guard (distance > 260) != away else { return sameSize }
         // Not during the layout that moved it, and a reply that grows is followed a moment later.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             let now = self.distanceFromBottom > 260
             if now != self.away { withAnimation(Motion.quick) { self.away = now } }
         }
+        return sameSize
     }
 
     private var nearTop: Bool { screen > 0 && fromTop < screen * 1.5 }
@@ -97,20 +136,41 @@ struct ScrollWatcher: NSViewRepresentable {
             moved()
         }
 
+        private var size = NSSize.zero
+
         @objc private func moved() {
             guard let scroll, let doc = scroll.documentView, let follow else { return }
             let clip = scroll.contentView
-            var below = doc.isFlipped ? doc.frame.maxY - clip.bounds.maxY : clip.bounds.minY - doc.frame.minY
-            if let held = follow.held, abs(below - held) > 0.5 {
-                let y = clip.bounds.minY + (doc.isFlipped ? below - held : held - below)
-                below = held
-                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
-                scroll.reflectScrolledClipView(clip)
+            if clip.bounds.size != size {
+                size = clip.bounds.size
+                follow.pin()
             }
-            follow.moved(to: below, fromTop: doc.frame.height - clip.bounds.height - below, screen: clip.bounds.height)
+            follow.scrollToEnd = { [weak self] in self?.moved() }
+            let below = doc.isFlipped ? doc.frame.maxY - clip.bounds.maxY : clip.bounds.minY - doc.frame.minY
+            // What the reader did counts first.
+            let scrolled = follow.moved(to: below, fromTop: doc.frame.height - clip.bounds.height - below, screen: clip.bounds.height)
+            guard let target = follow.held ?? (follow.staysAtEnd ? 0 : nil), abs(below - target) > 0.3,
+                  !(scrolled && below < 0),   // let it bounce at the end
+                  doc.frame.height > clip.bounds.height else { return }
+            // Moving it calls this again, with the new place.
+            let y = clip.bounds.minY + (doc.isFlipped ? below - target : target - below)
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
+            scroll.reflectScrolledClipView(clip)
         }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
+extension View {
+    /// Opens at the newest message. Later, ScrollFollow decides: SwiftUI would also hold the bottom
+    /// when something is unfolded there, and move the clicked line away.
+    @ViewBuilder func opensAtBottom() -> some View {
+        if #available(macOS 15, *) {
+            defaultScrollAnchor(.bottom, for: .initialOffset)
+        } else {
+            defaultScrollAnchor(.bottom)
+        }
     }
 }
 
