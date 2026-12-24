@@ -393,6 +393,11 @@ enum SelfTest {
             check("a provider change keeps the process", starts().count == 1 && notes(s).contains("stays on Fake"), notes(s))
             check("two turns are charged", s.tokensIn == 2_000_000 && s.costCNY >= 0, "\(s.tokensIn)")
 
+            if let out = ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_OUT"] {
+                let window = ContentView().environmentObject(store).ui(13).frame(width: 1100, height: 640)
+                snapshot(window, out + "/light.png", dark: false)
+                snapshot(window, out + "/dark.png", dark: true)
+            }
             check("nothing is remembered", SessionIndex.efforts()["INCOGNITO-TEST"] == nil && SessionIndex.names()["INCOGNITO-TEST"] == nil
                   && SessionIndex.thinking("INCOGNITO-TEST") == nil && !store.recentChats.contains("INCOGNITO-TEST"))
             check("not in the list", !store.conversations(in: AppStore.general.id).contains { $0.id == "INCOGNITO-TEST" })
