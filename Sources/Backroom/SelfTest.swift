@@ -51,6 +51,7 @@ enum SelfTest {
             runManualTest()
             return
         }
+        if env["BACKROOM_SELFTEST_MARKDOWN"] != nil { runMarkdownTest(env["BACKROOM_SELFTEST_OUT"]) }
         if env["BACKROOM_SELFTEST_SCROLL"] != nil {
             Task { @MainActor in await runScrollTest(dir) }
             return
@@ -92,24 +93,14 @@ enum SelfTest {
                 }
             }.padding(16).frame(width: 640).background(Color(nsColor: .windowBackgroundColor))
                 .environment(\.textZoom, Double(env["BACKROOM_SELFTEST_ZOOM"] ?? "1") ?? 1)
-            let r = ImageRenderer(content: view)
-            if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-               let png = rep.representation(using: .png, properties: [:]) {
-                try? png.write(to: URL(fileURLWithPath: out)); print("RENDERED")
-            }
+            snapshot(view, out, dark: env["BACKROOM_SELFTEST_DARK"] != nil)
             exit(0)
         }
         if let out = env["BACKROOM_SELFTEST_RENDER"] {
             let store = AppStore()
             let md = env["BACKROOM_SELFTEST_MD"].flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? FAQView.faq(store.activeProvider); let view = MarkdownView(text: md).padding(24).frame(width: 640)
                 .background(Color(nsColor: .windowBackgroundColor))
-            let r = ImageRenderer(content: view)
-            r.scale = 1
-            if let img = r.nsImage, let tiff = img.tiffRepresentation,
-               let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
-                try? png.write(to: URL(fileURLWithPath: out))
-                print("RENDERED", out)
-            }
+            snapshot(view, out, dark: env["BACKROOM_SELFTEST_DARK"] != nil)
             exit(0)
         }
         if let file = env["BACKROOM_SELFTEST_HANDOFF"] {
@@ -1139,6 +1130,109 @@ enum SelfTest {
         exit(failed == 0 ? 0 : 1)
     }
 
+    /// Draws a view into a PNG, native text views too (ImageRenderer leaves those out).
+    private static func snapshot(_ view: some View, _ out: String, dark: Bool) {
+        let content = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 400),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.contentView = content
+        window.setContentSize(content.fittingSize)
+        window.orderFrontRegardless()
+        for _ in 0..<5 {
+            content.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        guard let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return print("NOT RENDERED") }
+        content.cacheDisplay(in: content.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+        window.orderOut(nil)
+        print("RENDERED", out, Int(content.bounds.width), "x", Int(content.bounds.height))
+    }
+
+    /// Checks the Markdown parser. With a folder in `out`, also draws a sample in light and dark.
+    private static func runMarkdownTest(_ out: String?) -> Never {
+        var failed = 0
+        func check(_ name: String, _ ok: Bool) { print(ok ? "PASS" : "FAIL", name); if !ok { failed += 1 } }
+        func parse(_ s: String) -> [MDBlock] { MarkdownParser.parse(s) }
+        check("bold next to Chinese punctuation",
+              parse("**注意：**请看 `a**b` 和**“重点”**内容") == [.paragraph([
+                .strong([.text("注意：")]), .text("请看 "), .code("a**b"), .text(" 和"), .strong([.text("“重点”")]), .text("内容")])])
+        check("lines of Chinese join without a space", parse("中文\n换行 a\nb") == [.paragraph([.text("中文换行 a b")])])
+        check("a list with code and tasks", parse("1. a\n   ```sh\n   ls\n   ```\n2. - [x] b") == [.list(start: 1, tight: true, [
+            MDItem(checked: nil, blocks: [.paragraph([.text("a")]), .code(language: "sh", "ls")]),
+            MDItem(checked: nil, blocks: [.list(start: nil, tight: true, [MDItem(checked: true, blocks: [.paragraph([.text("b")])])])]),
+        ])])
+        check("a table", parse("| a | b |\n|:-:|--:|\n| 1 | 2 |") == [.table([.center, .right], [[[.text("a")], [.text("b")]], [[.text("1")], [.text("2")]]])])
+        check("half a code block, as while it is written", parse("```py\nx = 1") == [.code(language: "py", "x = 1")])
+        let code = "let x = \"a\" // b"
+        check("code is coloured", CodeHighlighter.pieces(code, language: "swift").map { (code as NSString).substring(with: $0.range) } == ["let", "\"a\"", "// b"])
+        if let out {
+            let view = MarkdownView(text: markdownSample).padding(24).frame(width: 768).background(Color(nsColor: .windowBackgroundColor))
+            snapshot(view, out + "/light.png", dark: false)
+            snapshot(view, out + "/dark.png", dark: true)
+        }
+        print(failed == 0 ? "MARKDOWN OK" : "MARKDOWN FAILED \(failed)")
+        exit(failed == 0 ? 0 : 1)
+    }
+
+    private static let markdownSample = """
+    # 标题一 Heading one
+    A paragraph with **bold**, *italic*, ~~struck~~ text, `inline code` and a [link](https://example.com). It is long enough to wrap onto a second line, so that the space between the lines can be seen, and `a longer piece of inline code that may wrap` too.
+
+    **注意：**这一段是中文，用来检查 `代码` 和标点旁边的**加粗**效果，也要足够长，才能看到换行以后的行距是否合适，读起来是不是舒服。
+    ## Heading two
+    - first point
+    - second point with `code` that is long enough to wrap onto the next line, which has to start under the text and not under the bullet
+      - nested point
+        - third level
+      - another one
+    - last point
+
+    ### Heading three
+    1. Run the build:
+       ```bash
+       cd ~/project && swift build -c release # quiet
+       ```
+    2. Then look at the result.
+
+       A second paragraph in the same item.
+    10. Tenth
+
+    - [x] done
+    - [ ] still open
+
+    > A quote with **bold** text that is long enough to wrap onto a second line, so that the bar at its left can be checked.
+    >
+    > > And a quote in it.
+
+    ```swift
+    /// Loads the rules.
+    @MainActor func load(_ path: String) async throws -> [Rule] {
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return [] } // a long line that needs to scroll sideways
+        return text.split(separator: "\n").map { Rule(String($0), weight: 1.5) }
+    }
+    ```
+
+    | File | 说明 | Lines |
+    |:-----|:----:|------:|
+    | `Rules.swift` | reads the list **once** | 120 |
+    | `MarkdownText.swift` | 把 Markdown 变成文字，这一格比较长，需要换行才能放得下全部的内容 | 1,024 |
+
+    ---
+
+    ```
+    plain text without a language
+    ```
+    ```diff
+    + added
+    - removed
+    ```
+    The end.
+    """
+
     /// Prints the timings and returns the height of what was laid out.
     private static func scrollRun(_ name: String, _ items: [ChatItem], _ dir: String, out: String?,
                                   earlier: ((Bool) -> Void)? = nil) async -> CGFloat {
@@ -1196,7 +1290,10 @@ enum SelfTest {
         let clip = scroll.contentView
         let up: CGFloat = doc.isFlipped ? -40 : 40
         var end = CACurrentMediaTime() + 12
-        for _ in 0..<60 where CACurrentMediaTime() < end {
+        // Up for a while, then down again, within what is laid out.
+        let count = Int(ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_STEPS"] ?? "") ?? 60
+        for i in 0..<count where CACurrentMediaTime() < end {
+            let up = (i / 30) % 2 == 0 ? up : -up
             steps.append(ms {
                 clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: clip.bounds.origin.y + up))
                 scroll.reflectScrolledClipView(clip)
@@ -1208,9 +1305,11 @@ enum SelfTest {
         line("scroll step", steps)
         line("find what is under the pointer", clicks)
         end = CACurrentMediaTime() + 8
-        for i in 0..<30 where CACurrentMediaTime() < end {
+        // A reply that grows, as it does while Claude writes.
+        let written = Array(repeating: "Some **bold** words, `code` and more text to fill the lines of a reply.\n\n- a point\n\n```swift\nlet x = 1 // one\n```\n\n", count: 12).joined()
+        for i in 0..<100 where CACurrentMediaTime() < end {
             pieces.append(ms {
-                session.items[session.items.count - 1] = .assistant(id: "199", text: "Piece \(i)")
+                session.items[session.items.count - 1] = .assistant(id: "199", text: String(written.prefix((i + 1) * 15)))
                 update()
             })
             await Task.yield()

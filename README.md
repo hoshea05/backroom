@@ -60,7 +60,7 @@ Backroom reuses it instead of reinventing it.
   cost estimate, active time, context used with a **Compact** button and an **Auto-compact at** setting (Auto picks 250K–400K
   from how many steps your turns take), running tools / background commands with elapsed time,
   and files changed.
-- Replies are rendered with [MarkdownUI](https://github.com/gonzalezreal/swift-markdown-ui) (remote images are never fetched); consecutive tool calls fold into one line ("Ran 3 commands") that expands on click.
+- Replies are parsed with [cmark-gfm](https://github.com/swiftlang/swift-cmark) and shown as native text (remote images are never fetched); consecutive tool calls fold into one line ("Ran 3 commands") that expands on click.
 - Streaming chat with tool calls, and an **approval bar** for every action Claude Code would
   ask about (Allow / Deny / Allow all edits this task).
 - Dock badge when a task finishes in the background. Blocked folders (`blocked-paths.txt`) are refused.

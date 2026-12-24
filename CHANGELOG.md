@@ -19,6 +19,9 @@ never rewritten.
 - **Effort** is now how deep the model thinks: **Auto** (default) rates each message and part, or pick Low, High or
   Max. It replaces Quick / Standard / Thorough; Thorough asked for "medium", which DeepSeek takes for "high" on every step.
 - The FAQ is now only in the Help menu.
+- Replies look like Claude's: clearer headings, lists, tables and quotes, and code blocks as cards with their
+  language, colours and a copy button. A whole reply can be selected at once up to the next code block, and
+  bold text next to Chinese punctuation is shown as bold.
 ### Fixed
 - Long conversations scrolled slowly and the input did not answer. The chat now lays out
   the newest part and adds earlier messages when you stop scrolling near its top. Scrolling itself no
