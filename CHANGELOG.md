@@ -6,6 +6,37 @@ never rewritten.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-25
+A review of the whole app: bugs, speed and structure.
+### Removed
+- Remote access over Tailscale, and the terminal selector. It showed only plain chats, without tasks or the project
+  page, and opened a network port. Everything on this Mac stays as it was.
+### Faster
+- Sending a picture, long command outputs and reading the lists of conversations no longer hold up the window.
+- A conversation that rests for 20 minutes gives its Claude Code process (a few hundred megabytes) back. The next
+  message picks it up where it was.
+- A long pasted text is laid out only as far as it is shown.
+### Changed
+- Quitting while an agent works asks first.
+- The cost of titles and Auto's checks counts towards the daily pace of the balance.
+### Fixed
+- Messages: ones that start with `<` were missing from reopened conversations; Backroom's own waiting messages counted as
+  yours, so Claude worked on longer without you; Stop at rest marked the next turn as stopped.
+- When Claude Code was killed in the middle of a turn, nothing was said and the project's chat waited for ever. Error
+  texts with Chinese characters could get lost.
+- Tasks: more than eight in one answer were dropped without a word; one that waits for a task listed after it started
+  at once; a message to a task that had not started was refused; a role without a description made the whole setup unreadable;
+  a waiting task counted as "Setup failed" after a restart.
+- Lists: a new conversation had two entries; deleting or moving a conversation at work could bring it back or cut it off; an older look
+  through the Claude Code conversations could replace a newer one; a project could not be dragged to the last place.
+- **Delete** in the sidebar with the project's chat selected threw the whole chat away.
+- Blocked folders: a link to a folder, or its name in other capitals, was not recognised, and conversations
+  read before a folder was blocked stayed visible. `/x/foo-2` no longer counts as `/x/foo`.
+- Files that cannot be read (projects, providers, spend) are kept aside instead of being overwritten.
+- Pasting from Excel, Word or Numbers inserts the text, not a picture of it.
+- Turning **Needs an API key** off and on again finds the saved key.
+- An output of `.zprofile` no longer ends up in the PATH. The day in the spend log follows the time zone.
+
 ## [0.4.1] - 2026-12-24
 ### Added
 - Every project has one **Chat** that hands out the work: say what you want, and it splits it into tasks, starts

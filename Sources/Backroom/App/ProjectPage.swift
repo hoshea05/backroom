@@ -153,7 +153,7 @@ private struct EditableRow: View {
                 Button("Save", action: done)
             } else {
                 Text(value.isEmpty ? hint : value).ui(13, mono: mono && !value.isEmpty)
-                    .foregroundStyle(value.isEmpty ? .tertiary : .primary).textSelection(.enabled)
+                    .foregroundStyle(value.isEmpty ? .secondary : .primary).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Button("Edit") { text = value; editing = true; typing = true }.buttonStyle(.link).accessibilityLabel("Edit \(name)")

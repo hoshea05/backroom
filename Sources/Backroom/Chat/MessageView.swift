@@ -86,9 +86,10 @@ struct ItemView: View, Equatable {
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(text, forType: .string)
-                } label: { Label("Copy", systemImage: "doc.on.doc").ui(12) }
+                } label: { Image(systemName: "doc.on.doc").ui(11).foregroundStyle(.tertiary) }
                 .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
+                .help("Copy this reply")
+                .accessibilityLabel("Copy")
             } }
         case .tool(_, let name, let summary, let result, let isError):
             VStack(alignment: .leading, spacing: 4) {

@@ -11,9 +11,11 @@ jobs:
       matrix:
         os: [macos-15-intel, macos-26-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Build and test
         run: |
           set +e
@@ -25,13 +27,26 @@ jobs:
               h=$(mktemp -d); mkdir -p out/$t
               env HOME=$h CFFIXED_USER_HOME=$h GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t \
                 BACKROOM_SELFTEST_OUT=$PWD/out/$t BACKROOM_SELFTEST_DIR="$(mktemp -d)" "BACKROOM_SELFTEST_$t=1" .build/debug/Backroom > out/$t.txt 2>&1
-              echo "== $t exit $?"; grep -E "FAIL|rror" out/$t.txt | head -20
+              c=$?; echo "== $t exit $c"; grep -E "FAIL|rror" out/$t.txt | head -20
+              [ $c -gt 1 ] && tail -45 out/$t.txt
             )
           done
-          swift build -c release > rel.log 2>&1; echo "RELEASE exit $?"
+          swift build -c release > rel.log 2>&1; c=$?; echo "RELEASE exit $c"; [ $c != 0 ] && tail -30 rel.log | cut -c1-600
           for t in PERF SCROLL; do
             h=$(mktemp -d)
             env HOME=$h CFFIXED_USER_HOME=$h BACKROOM_SELFTEST_OUT=$PWD/out/long-chat.png BACKROOM_SELFTEST_DIR="$(mktemp -d)" "BACKROOM_SELFTEST_$t=1" .build/release/Backroom 2>&1 | tail -40
+          done
+          echo "== PERF of 0.4.1"
+          git worktree add ../base 681f7bb > /dev/null 2>&1
+          python3 .github/basepatch.py ../base .
+          (cd ../base && swift build -c release > ../base.log 2>&1; echo "BASE exit $?"; grep error: ../base.log | head)
+          for b in .build/release ../base/.build/release; do for i in 1 2 3; do
+            h=$(mktemp -d); echo "-- $b"
+            env HOME=$h CFFIXED_USER_HOME=$h BACKROOM_SELFTEST_DIR="$(mktemp -d)" BACKROOM_SELFTEST_PERF=1 $b/Backroom 2>&1 | grep PERF
+          done; done
+          for f in out/DISPATCH/*.png out/INCOGNITO/*.png out/MARKDOWN/*.png; do
+            sips -s format jpeg -s formatOptions 70 -Z 1400 $f --out /tmp/x.jpg > /dev/null 2>&1
+            echo "IMG $(basename $(dirname $f))-$(basename $f .png) $(base64 -i /tmp/x.jpg | tr -d '\n')"
           done
           true
       - uses: actions/upload-artifact@v4

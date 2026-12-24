@@ -72,6 +72,11 @@ extension SelfTest {
             check("a deleted one is gone", !fm.fileExists(atPath: folders[0] + "/two.jsonl") && ids(a) == ["chat"])
             check("and the project's chat is shown", store.selection.map { store.isTriage($0) } == true)
 
+            // /clear in the project's chat.
+            store.startChatOver(a)
+            check("the chat starts over", store.selection.map { store.isTriage($0) && $0 != .session(project: a, id: "chat") } == true
+                  && fm.fileExists(atPath: folders[0] + "/chat.jsonl") && store.history(in: a).map(\.id).contains("chat"))
+
             // The order of projects.
             @MainActor func drag(_ p: UUID, _ to: UUID) -> String {
                 _ = store.drop([AppStore.dragID(project: p)], onto: to)

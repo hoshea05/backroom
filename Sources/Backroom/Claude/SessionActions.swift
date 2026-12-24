@@ -166,19 +166,21 @@ extension AppStore {
         guard let id = s.sessionID, let file = SessionIndex.transcript(id, workdir: project.path) else { return false }
         let title = SessionIndex.names()[id] ?? sessionLists[project.id]?.first { $0.id == id }?.title ?? "the previous session"
         guard let note = await HandOff.make(for: file, provider: activeProvider) else { return false }
-        if s.role == .triage, let i = projects.firstIndex(where: { $0.id == project.id }) {
-            // The project keeps one chat: the new one takes over, the old one becomes history.
-            sessions = sessions.filter { $0.value !== s }
-            s.stop()
-            recentChats.remove(id)
-            projects[i].triageSession = nil
-            ProjectStore.save(projects)
-            selection = chatSelection(project.id)
-        } else {
-            newTask(in: project.id)
-        }
+        if s.role == .triage { startChatOver(project.id) } else { newTask(in: project.id) }
         selection.flatMap(session(for:))?.draft = "Continuing from \u{201C}\(title)\u{201D}:\n\(note)\n\n"
         return true
+    }
+
+    /// A project keeps one chat: an empty one takes over, the old one becomes history. Open tasks go on.
+    func startChatOver(_ id: UUID) {
+        guard let i = projects.firstIndex(where: { $0.id == id }) else { return }
+        let old = projects[i].triageSession
+        for (key, s) in sessions where key.projectID == id && isTriage(key) { s.stop(); sessions[key] = nil }
+        triageTokens = triageTokens.filter { $0.value != id }
+        if let old { recentChats.remove(old) }
+        projects[i].triageSession = nil
+        ProjectStore.save(projects)
+        selection = chatSelection(id)
     }
 
     // MARK: Lists
@@ -191,6 +193,9 @@ extension AppStore {
         return (own + claude.filter { !ownIDs.contains($0.id) }).sorted { $0.date > $1.date }
     }
 
+    /// One project after the other: all at once would keep every core busy at launch.
+    private static let reader = DispatchQueue(label: "backroom.lists", qos: .userInitiated)
+
     /// Reads a project's conversations from disk, off the main thread. Calls while it reads are
     /// answered by one more reading at the end.
     func refresh(_ projectID: UUID) {
@@ -198,7 +203,9 @@ extension AppStore {
         guard listing[projectID] == nil else { listing[projectID] = true; return }
         listing[projectID] = false
         Task { @MainActor in
-            let list = await Task.detached(priority: .userInitiated) { SessionIndex.list(projectPath: path) }.value
+            let list = await withCheckedContinuation { done in
+                Self.reader.async { done.resume(returning: SessionIndex.list(projectPath: path)) }
+            }
             if project(projectID) != nil, sessionLists[projectID] != list { sessionLists[projectID] = list }
             if listing.removeValue(forKey: projectID) == true { refresh(projectID) }
         }

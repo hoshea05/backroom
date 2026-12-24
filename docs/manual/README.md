@@ -15,10 +15,9 @@ Backroom 让 Claude Code 用更便宜的模型（默认 DeepSeek）替你干活�
 7. [Effort 和 Stops：想多深，什么时候停](effort.md)
 8. [费用和信息栏](usage.md)
 9. [设置](settings.md)
-10. [远程控制另一台电脑](remote.md)
-11. [快捷键](shortcuts.md)
-12. [遇到问题](troubleshooting.md)
-13. [名词解释](glossary.md)
+10. [快捷键](shortcuts.md)
+11. [遇到问题](troubleshooting.md)
+12. [名词解释](glossary.md)
 
 ## 五分钟上手
 
@@ -34,7 +33,6 @@ Backroom 让 Claude Code 用更便宜的模型（默认 DeepSeek）替你干活�
 |---|---|---|
 | 对话、附件、Effort、权限、费用、设置 | 有 | 有 |
 | 接着聊 Claude Code 里的旧对话 | 有 | 有 |
-| 远程控制另一台电脑 | 有 | 有 |
 | 项目对话自动派活、项目页 | 有 | 没有 |
 | 任务、Changes、Merge | 有 | 没有 |
 | 旁聊（Side chat） | 有 | 没有 |

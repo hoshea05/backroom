@@ -87,18 +87,20 @@ extension SelfTest {
             check(what, until())
         }
         func named(_ title: String) -> WorkTask? { store.allTasks.first { $0.title == title } }
-        func draw(_ name: String) {
+        func draw(_ name: String, width: CGFloat = 1240) {
             guard let out = ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_OUT"] else { return }
             for dark in [true, false] {
                 let window = HStack(spacing: 0) {
                     SidebarView(alert: .constant(nil), renaming: .constant(nil), renameText: .constant("")).frame(width: 250)
-                    if case .home = store.selection {
+                    if case .task(_, let id) = store.selection, let task = store.task(id) {
+                        TaskPane(task: task)
+                    } else if case .home = store.selection {
                         ProjectPage(project: project)
                     } else if let sel = store.selection, let s = store.session(for: sel) {
                         ChatView(session: s, project: project)
                     }
                 }
-                .environmentObject(store).ui(13).frame(width: 1240, height: 780)
+                .environmentObject(store).ui(13).frame(width: width, height: 780)
                 snapshot(window, out + "/\(name)-\(dark ? "dark" : "light").png", dark: dark)
             }
         }
@@ -126,8 +128,11 @@ extension SelfTest {
             check("what it did is remembered", named("Show project setup")?.lastWords?.hasPrefix("The project page") == true)
             check("it still waits for the merge", named("Add project notes")?.queued == true)
             draw("3-ready")
+            draw("3-narrow", width: 820)
 
             guard let first = named("Show project setup") else { check("first", false); exit(1) }
+            store.selection = .task(project: id, id: first.id)
+            draw("5-task")
             do {
                 let outcome = try await store.mergeTask(first.id, message: "Show project setup")
                 check("merged", store.task(first.id)?.phase == .merged, "\(outcome)")

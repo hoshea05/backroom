@@ -132,7 +132,6 @@ struct ChatView: View {
         ChatTranscript(session: session, project: project, providerName: store.activeProvider.name,
                        follow: follow)
             .environment(\.incognito, session.incognito != nil)
-        Divider()
         if session.contextUsed > ContextGuard.threshold, !session.busy, session.pending.isEmpty {
             ContextGuard(session: session, project: project)
         }
@@ -352,6 +351,8 @@ struct ChatView: View {
             } else if case .incognito(let token) = store.selection {
                 store.endIncognito(token)
                 store.newIncognito()
+            } else if isMain {
+                store.startChatOver(project.id)
             } else {
                 store.newTask(in: project.id)
             }

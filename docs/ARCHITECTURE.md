@@ -15,10 +15,20 @@ Backroom.app (SwiftUI)
        --resume <session id>            (continue a saved conversation)
 ```
 
-- `ClaudeSession.swift`: process lifecycle, writes user turns and `control_response`s to
-  stdin, parses stdout events: `system/init` (session id), `assistant` (text, tool_use),
+The sources are in `App` (window, projects, settings), `Claude` (running Claude Code and reading its
+files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
+
+- `AppStore.swift`: the state of the app. What can be done with it is in extensions by subject:
+  `SessionActions` (open, list, name, move, delete), `ProjectActions`, `TeamActions`, `TaskActions`,
+  `PlanActions`, `DispatchActions`, `Incognito`. Lists are read off the main thread and assigned when they changed.
+- `ClaudeProcess.swift`: one `claude`. Writes messages in order and reads and parses its output off the main
+  thread; `ClaudeSession` only gets finished events. A conversation that rests for 20 minutes gives its process
+  up (`AppStore.stopIdle`) and is resumed by the next message.
+- `ClaudeSession.swift`: a conversation: starting, sending, the queue, limits, approvals.
+  `SessionEvents.swift` turns events into chat rows: `system/init` (session id), `assistant` (text, tool_use),
   `user` (tool_result), `control_request/can_use_tool` (approval), `result` (usage → cost).
-- `Models.swift`: projects, when it hands back (`Effort`: natural/steps, sent to other machines as standard/thorough), thinking depth (`Thinking`) and working rules, limits, pricing, blocked-folder check.
+  `SessionProcesses.swift`: what runs in the background, and the cost of a turn.
+- `Models.swift`: projects, when it hands back (`Effort`: natural/steps), thinking depth (`Thinking`) and working rules, limits, pricing, blocked-folder check.
 - `TaskPlan.swift`, `PlanActions.swift`, `PlanCard.swift`: a task's work in parts. The agent ends a turn with
   a `backroom-plan` block; the plan is saved with the task. Before a part the files are kept as a git tree
   (`GitWorktree.snapshot`), which the result is compared with and Undo goes back to. The time, line and
@@ -26,7 +36,8 @@ Backroom.app (SwiftUI)
   checkpoint message (`AppStore.checkpoint`, `finishReview`) and the work goes on, until `aloneMinutes`.
 - `ProviderCall.swift`: small calls to the fast model, e.g. `DepthJudge`, which rates a message while Claude
   already works on it; `apply_flag_settings` changes the depth in the middle of a turn.
-- `ContentView.swift`: sidebar, chat, approval bar, the "…" menu.
+- `ContentView.swift`: the window. `ChatView.swift`: input, queue and the "…" menu; `ChatTranscript.swift`: the rows;
+  `MessageView.swift`: one message; `ApprovalView.swift`: approvals and questions.
 - `MarkdownParser.swift` (cmark-gfm to a small tree), `MarkdownText.swift` (tree to attributed text),
   `CodeHighlighter.swift` and `MarkdownView.swift`: replies as native text. Prose up to the next code
   block is one NSTextView, because every extra view costs time in each scroll step.
@@ -45,29 +56,10 @@ Backroom.app (SwiftUI)
   `backroom-claude-assign.json`); `copyForResume` keeps only user/assistant/system/summary lines,
   re-joins `parentUuid` links over dropped lines, and replaces block types the DeepSeek
   endpoint rejects (e.g. `tool_reference`) with a text note.
-- `SettingsView.swift`: General (incl. Remote access) and Providers tabs.
-- `Tailscale.swift`: lists the machines on the tailnet (`tailscale status --json`) and this
-  Mac's Tailscale address.
-- `RemoteHost.swift`: embedded host for other Backrooms — HTTP + SSE (`/ping`, `/events`,
-  `/rpc`), bound to the Tailscale IP only, wire-compatible with `windows/src/host.js`.
-  `GET /events?patch=1` opts a client into incremental session snapshots: the first snapshot
-  (and any key change) is full `{key, state}`; later ones are `{key, state (no items),
-  itemsFrom, items}` where `items` replaces the tail from index `itemsFrom` onward. Clients
-  without the query keep getting full snapshots and images inline. Patch clients get gzip
-  compression when they send `Accept-Encoding: gzip`, stripped user-image bytes (`data: ""`)
-  in snapshots, and raw bytes from `GET /image?key=<key>&item=<id>&index=<n>`.
-- `RemoteClient.swift`: client for another machine's host (SSE stream + RPC). Requests
-  `?patch=1`; applies incremental session snapshots in order and coalesces full ones; fills
-  stripped user images lazily via `/image`.
-- `UsageLog.swift`: daily spend history and the balance ETA; merges local + peer maps
-  (`backroom-usage-peers.json`) into one shared pace (mirrors `windows/src/usage.js`).
-- `SessionIndex.swift` also stores per-conversation Effort (`backroom-session-efforts.json`,
-  shared file name with Windows); `ClaudeSession` runs Claude Code with
+- `SettingsView.swift`: General and Providers tabs.
+- `UsageLog.swift`: daily spend history and the balance ETA. `Provider.charge` adds both turns and the small calls of `ProviderCall`.
+- `SessionIndex.swift` also stores per-conversation Effort (`backroom-session-efforts.json`); `ClaudeSession` runs Claude Code with
   `--include-partial-messages` and coalesces `stream_event` deltas into the chat (~25 fps).
-- `RemoteProtocol.swift`: the state/session JSON shared with the Windows line, the remote
-  session proxy (ClaudeSession forwarding actions over RPC) and the host RPC handlers.
-  AppStore keeps this Mac's local data separate from the remote mirror, so switching back to
-  this Mac restores everything immediately and the host keeps serving local state.
 - `GitWorktree.swift`: every git command behind tasks (inspect, add, copy ignored local files,
   close) and the check for commands that reach past a task. It never forces a removal or deletes a
   branch.
@@ -100,8 +92,10 @@ Backroom.app (SwiftUI)
   the next session. AppStore writes nothing down about it except the day's spend in `UsageLog`.
 - `TaskView.swift`: task page and header. `ClaudeFlags.swift`: which newer options the
   installed Claude Code knows.
-- `SelfTest.swift`: headless pipeline check used during development
-  (`BACKROOM_SELFTEST_DIR=<empty dir> .build/debug/Backroom`).
+- `SelfTest/`: checks without a person, against a fake Claude Code
+  (`BACKROOM_SELFTEST_DIR=<empty dir> BACKROOM_SELFTEST_TASKS=1 .build/debug/Backroom`; the names are in
+  `SelfTest.swift`). `PERF` measures how long the window stands still; run it with HOME and CFFIXED_USER_HOME set
+  to an empty folder.
 
 Messages during a turn are written to stdin right away with a `uuid`; Claude Code echoes one
 (`isReplay`) when the model gets it, which moves it from the queue into the chat. **Send now** uses
@@ -117,6 +111,5 @@ turn uses the new setting without losing the conversation.
   charges only what is new. Cost is an estimate. A turn that is cut off because Backroom quits is not charged.
 - Subagent activity shows as ↳ tool rows of the main conversation.
 - General runs in the home folder; moving a conversation moves its transcript file.
-- Tasks are local: other machines do not see them, and cannot send while one is open here.
 - Side chats are kept until Backroom quits.
 - Tasks need a git repository with a commit and without submodules.

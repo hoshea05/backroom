@@ -4,7 +4,7 @@
 # and keeps the version that was there in ~/Backroom-backups.
 set -euo pipefail
 cd "${0:A:h}/.."
-VERSION="${VERSION:-0.4.1}"
+VERSION="${VERSION:-0.5.0}"
 swift build -c release
 APP=dist/Backroom.app
 rm -rf "$APP"

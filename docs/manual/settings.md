@@ -13,7 +13,6 @@
 | Wait for me after … minutes on its own | 你不在时最多自己做多久，默认 30 分钟 |
 | Text size | 字的大小，也可以用 ⌘+ 和 ⌘− |
 | Allow bypass permissions | 允许使用“什么都不问”的模式。关掉后，正在用它的对话会回到 Auto |
-| Remote access (Tailscale) | 让你的其他电脑控制这一台，见[远程控制](remote.md) |
 | Import from Claude Code | 把你在 Claude Code 里的全局 `CLAUDE.md`、帮手、技能和记忆接过来用 |
 | Open config folder | 打开配置文件夹 `~/.claude-ds` |
 | Edit blocked folders | 写下[不让它碰的文件夹](permissions.md) |

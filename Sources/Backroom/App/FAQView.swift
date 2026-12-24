@@ -35,7 +35,7 @@ struct FAQView: View {
         Active provider: **\(p.name)**. `\(main)` plans and works, sub-agents use `\(fast)`. Change the models in **Settings → Providers**.
 
         ## Permission modes
-        Click the mode at the bottom left of the input. It can change at any time, even while a task runs.
+        Choose one under **Permissions** in the … menu. It can change at any time, even while a task runs.
 
         | Mode | What runs without asking |
         |---|---|
@@ -46,7 +46,7 @@ struct FAQView: View {
         Blocked folders and the deny rules in settings apply in every mode.
 
         ## What does it cost?
-        **Usage** in the … menu shows the estimate for the open conversation, from the prices in
+        **Show Details** in the … menu shows the estimate for the open conversation, from the prices in
         **Settings → Providers**. Titles and Auto's checks count towards the daily pace. DeepSeek is half price off-peak (outside Mon–Fri 01–04 and 06–10 UTC).
 
         ## Does anything go to Claude or Anthropic?
