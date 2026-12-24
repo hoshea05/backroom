@@ -86,8 +86,8 @@ struct ItemView: View, Equatable {
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(text, forType: .string)
-                } label: { Image(systemName: "doc.on.doc").ui(11).foregroundStyle(.secondary).opacity(0.7) }
-                .buttonStyle(.borderless)
+                } label: { Image(systemName: "doc.on.doc").ui(11).foregroundStyle(Color(nsColor: MDColor.quiet)) }
+                .buttonStyle(.plain)
                 .help("Copy this reply")
                 .accessibilityLabel("Copy")
             } }
