@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 extension SelfTest {
@@ -57,15 +58,19 @@ extension SelfTest {
         let session = ClaudeSession(project: Project(name: "ask", path: root))
         let provider = Provider(name: "Fake", baseURL: "http://127.0.0.1:1", keychainService: "",
                                 mainModel: "fake", proModel: "", fastModel: "")
+        // Every change counts, also when a slow Mac stands still while one card replaces another.
+        var seen: [String] = []
+        let watch = session.$pending.sink { cards in
+            let now = cards.map(\.id).joined(separator: ",")
+            if seen.last != now { seen.append(now) }
+        }
         check("message accepted", session.send("/compact", effort: .steps, provider: provider))
-        var seen = [""]
         let started = Date()
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
             MainActor.assumeIsolated {
-                let now = session.pending.map(\.id).joined(separator: ",")
-                if seen.last != now { seen.append(now) }
                 guard !session.running || Date().timeIntervalSince(started) > 15 else { return }
                 timer?.invalidate()
+                _ = watch
                 // Leave a moment for anything that would still arrive after the exit.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                     MainActor.assumeIsolated {
