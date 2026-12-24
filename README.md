@@ -46,9 +46,10 @@ encrypted with Windows DPAPI.
 
 ## Features
 ### macOS only (since 0.4.0)
-- **Projects are pages:** pick a project in the top left corner and the whole window shows its team,
-  tasks and conversations. Old conversations are folded away.
-- **Triage** gets to know a new project and proposes its sub-agents. You accept them before they are used.
+- **Projects are pages:** pick a project in the top left corner and the whole window shows its chat,
+  its page and its tasks. Old conversations are folded away.
+- **One chat per project** (since 0.4.1): say what you want done. It splits the work into tasks, starts them, looks
+  at the result and reports; you answer when it matters and click **Merge**.
 - **Tasks:** an agent works in its own git worktree and branch; your project folder stays as it is.
   **Changes** shows the result file by file, a click on a line leaves a comment for the agent, and
   **Merge** puts it on your branch as one commit (needs git 2.38 or later; nothing is pushed).
