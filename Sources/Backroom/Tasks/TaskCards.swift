@@ -94,7 +94,9 @@ struct TaskCard: View, Equatable {
         case .ready where task.plan?.waitsFor != nil: return task.plan?.waitsFor ?? ""
         case .ready:
             let n = facts.files ?? 0
-            return (words.isEmpty ? "" : words + "\n") + (n == 0 ? "No files changed." : "\(n) file\(n == 1 ? "" : "s") changed, +\(facts.added) −\(facts.deleted)")
+            let lines = [facts.added > 0 ? "+\(facts.added)" : "", facts.deleted > 0 ? "−\(facts.deleted)" : ""].filter { !$0.isEmpty }.joined(separator: " ")
+            let files = n == 0 ? "No files changed." : "\(n) file\(n == 1 ? "" : "s") changed" + (lines.isEmpty ? "" : ", " + lines)
+            return (words.isEmpty ? "" : words + "\n") + files
         case .discarded, .merged: return ""
         }
     }

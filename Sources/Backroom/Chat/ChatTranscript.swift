@@ -33,10 +33,14 @@ struct ChatTranscript: View {
                     if session.loading {
                         LoadingConversation()
                     } else if session.items.isEmpty {
-                        Text(introduction)
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 40)
-                            .frame(maxWidth: .infinity)
+                        VStack(spacing: 8) {
+                            Text(session.incognito != nil ? "Incognito" : project.name).ui(20, .semibold)
+                            Text(introduction).ui(14).foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: 440)
+                        }
+                        .padding(.top, 96).padding(.bottom, 24)
+                        .frame(maxWidth: .infinity)
                     }
                     let blocks = DisplayBlock.group(session.items)
                     let start = window.start(blocks, following: follow.following, weight: \.weight)
@@ -69,8 +73,7 @@ struct ChatTranscript: View {
                 .frame(maxWidth: .infinity)
             }
             .opensAtBottom()
-            // Recreate the scroll view once history has loaded: a LazyVStack that fills in
-            // after the scroll view appeared could stay blank until scrolled.
+            // Recreate the scroll view once history has loaded, so that it opens like a new one.
             .id(session.loading)
             .overlay(alignment: .bottomTrailing) {
                 JumpToBottomButton(follow: follow) {

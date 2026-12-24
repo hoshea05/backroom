@@ -44,11 +44,9 @@ extension SelfTest {
         timer = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { _ in
             MainActor.assumeIsolated {
                 var assistant = ""
-                var thinking = ""
                 for item in session.items {
                     switch item {
                     case .assistant(_, let t): assistant = t
-                    case .thinking(_, let t, _): thinking = t
                     default: break
                     }
                 }

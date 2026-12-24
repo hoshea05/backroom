@@ -93,6 +93,11 @@ enum ClaudeImport {
         var title: String
         var counts: [String: Int]      // project path -> occurrences
         var touchesBlocked: Bool
+
+        /// Still true for a file like this, and counted for all these projects.
+        func covers(_ paths: [String], mtime: Double, size: Int) -> Bool {
+            self.mtime == mtime && self.size == size && paths.allSatisfy { counts[$0] != nil }
+        }
     }
 
     /// Manual "Move to" choices: transcript file -> project id ("" = hide).
@@ -108,6 +113,34 @@ enum ClaudeImport {
         if let data = try? JSONEncoder().encode(d) { SafeFile.write(data, to: overridesFile) }
     }
 
+    private nonisolated static func cached(_ blocked: [String]) -> [String: Entry] {
+        guard let data = FileManager.default.contents(atPath: cacheFile),
+              let index = try? JSONDecoder().decode(Index.self, from: data),
+              index.version == Index.current, index.blocked == blocked else { return [:] }
+        return index.files
+    }
+
+    private nonisolated static func read(_ file: String, mtime: Double, size: Int, paths: [String], blocked: [String]) -> Entry? {
+        guard let (cwd, title) = header(file), let raw = FileManager.default.contents(atPath: file) else { return nil }
+        let data = actions(raw)
+        var counts: [String: Int] = [:]
+        for p in paths {
+            counts[p] = occurrences(of: p, in: data) + occurrences(of: p.replacingOccurrences(of: Paths.home, with: "~"), in: data)
+        }
+        let touches = blocked.contains { occurrences(of: $0, in: data, limit: 1) > 0 }
+        return Entry(mtime: mtime, size: size, cwd: cwd, title: title, counts: counts, touchesBlocked: touches)
+    }
+
+    /// The project a conversation belongs to: the owner's choice, else the folder it ran in, else
+    /// the one it worked on most.
+    private nonisolated static func owner(_ e: Entry, _ projects: [Project], chosen: String?) -> Project? {
+        if let chosen { return projects.first { $0.id.uuidString == chosen } }
+        let around = projects.filter { e.cwd == $0.path || e.cwd.hasPrefix($0.path + "/") }
+        if let inside = around.max(by: { $0.path.count < $1.path.count }) { return inside }
+        let most = projects.max { (e.counts[$0.path] ?? 0) < (e.counts[$1.path] ?? 0) }
+        return most.flatMap { (e.counts[$0.path] ?? 0) >= 3 ? $0 : nil }
+    }
+
     /// Claude Code conversations that belong to the given projects. Runs off the main thread.
     /// A conversation belongs to a project when it ran inside the project folder, or (for
     /// conversations started elsewhere, e.g. the home folder) when the project path appears in
@@ -115,9 +148,7 @@ enum ClaudeImport {
     nonisolated static func assign(projects: [Project]) -> [UUID: [SessionInfo]] {
         let fm = FileManager.default
         let blocked = Paths.blockedRoots()
-        var cache: [String: Entry] = [:]
-        if let data = fm.contents(atPath: cacheFile), let index = try? JSONDecoder().decode(Index.self, from: data),
-           index.version == Index.current, index.blocked == blocked { cache = index.files }
+        let cache = cached(blocked)
         let manual = overrides()
         let names = SessionIndex.names()
         let paths = projects.map(\.path)
@@ -130,38 +161,14 @@ enum ClaudeImport {
                 let file = dir + "/" + f
                 guard let attrs = try? fm.attributesOfItem(atPath: file),
                       let date = attrs[.modificationDate] as? Date else { continue }
-                let size = (attrs[.size] as? Int) ?? 0
-                var entry = cache[file]
-                let stale = entry == nil || entry!.mtime != date.timeIntervalSince1970 || entry!.size != size
-                    || paths.contains { entry!.counts[$0] == nil }
-                if stale {
-                    guard let (cwd, title) = header(file), let raw = fm.contents(atPath: file) else { continue }
-                    let data = actions(raw)
-                    var counts: [String: Int] = [:]
-                    for p in paths {
-                        counts[p] = occurrences(of: p, in: data)
-                            + occurrences(of: p.replacingOccurrences(of: Paths.home, with: "~"), in: data)
-                    }
-                    let touches = blocked.contains { occurrences(of: $0, in: data, limit: 1) > 0 }
-                    entry = Entry(mtime: date.timeIntervalSince1970, size: size, cwd: cwd, title: title,
-                                  counts: counts, touchesBlocked: touches)
-                }
-                guard let e = entry else { continue }
+                let mtime = date.timeIntervalSince1970, size = (attrs[.size] as? Int) ?? 0
+                let known = cache[file].flatMap { $0.covers(paths, mtime: mtime, size: size) ? $0 : nil }
+                guard let e = known ?? read(file, mtime: mtime, size: size, paths: paths, blocked: blocked) else { continue }
                 newCache[file] = e
-                if stale { changed = true }
+                if known == nil { changed = true }
                 if e.touchesBlocked || Paths.isBlocked(e.cwd) { continue }
 
-                var target: Project?
-                if let m = manual[file] {
-                    target = projects.first { $0.id.uuidString == m }
-                } else if let inside = projects.filter({ e.cwd == $0.path || e.cwd.hasPrefix($0.path + "/") })
-                            .max(by: { $0.path.count < $1.path.count }) {
-                    target = inside
-                } else if let best = projects.max(by: { (e.counts[$0.path] ?? 0) < (e.counts[$1.path] ?? 0) }),
-                          (e.counts[best.path] ?? 0) >= 3 {
-                    target = best
-                }
-                guard let target else { continue }
+                guard let target = owner(e, projects, chosen: manual[file]) else { continue }
                 let id = String(f.dropLast(6))
                 result[target.id, default: []].append(
                     SessionInfo(id: id, title: names[id] ?? e.title, date: date, file: file,

@@ -152,8 +152,7 @@ struct TaskHeader: View {
                 HStack(spacing: 5) {
                     Text(showChanges ? "Conversation" : "Changes")
                     if let changes, !changes.files.isEmpty, !showChanges {
-                        Text("+\(changes.added)").foregroundStyle(.green)
-                        Text("−\(changes.deleted)").foregroundStyle(.red)
+                        DiffCount(added: changes.added, removed: changes.deleted)
                     }
                 }
                 .monospacedDigit()
