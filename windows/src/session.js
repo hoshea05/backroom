@@ -1476,7 +1476,7 @@ class ClaudeSession extends EventEmitter {
             this.items.push({
               type: 'note',
               id: uuid(),
-              text: 'Error: ' + (r !== undefined && r !== null ? String(r) : 'unknown'),
+              text: 'Error: ' + (r ? String(r) : (Array.isArray(o.errors) && o.errors.filter(Boolean).join('\n')) || 'unknown'),
             });
             paused = true;
           } else {

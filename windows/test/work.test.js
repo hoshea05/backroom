@@ -22,7 +22,7 @@ const { IncognitoFiles } = require('../src/incognito');
 const providers = require('../src/providers');
 const models = require('../src/models');
 
-const tmp = (name) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), name)));
+const tmp = (name) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), name)));
 const sh = (dir, ...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
 
 function repo() {
@@ -54,7 +54,7 @@ test('worktree: inspect names the reason a folder cannot have tasks', async () =
   fs.mkdirSync(path.join(r.dir, 'sub'));
   fs.writeFileSync(path.join(r.dir, 'new.txt'), 'x');
   const info = await git.inspect(path.join(r.dir, 'sub'));
-  assert.equal(fs.realpathSync(info.top), r.dir);
+  assert.equal(fs.realpathSync.native(info.top), r.dir);
   assert.equal(info.subdir, 'sub');
   assert.equal(info.current, 'main');
   assert.deepEqual(info.branches, ['main']);

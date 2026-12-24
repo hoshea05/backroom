@@ -29,7 +29,7 @@ async function waitFor(cond, label, timeout = 10000) {
 }
 
 function open(t, { replies = [], prefs = {}, project = {}, git = true } = {}) {
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'backroom-work-')));
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'backroom-work-')));
   const configDir = path.join(home, '.claude-ds');
   const dir = path.join(home, 'my project');
   fs.mkdirSync(configDir, { recursive: true });

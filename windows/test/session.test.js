@@ -213,6 +213,8 @@ test('compact command and error results', async (t) => {
   assert.ok(s.items.some((i) => i.text === 'Compacted: 120,000 → 20,000 tokens'));
   s.send('ERROR_RESULT', [], 'natural', testProvider());
   await waitFor(() => !s.busy && s.items.some((i) => i.type === 'note' && i.text === 'Error: boom happened'), 8000, 'error note');
+  s.send('ERROR_LIST', [], 'natural', testProvider());
+  await waitFor(() => !s.busy && s.items.some((i) => i.type === 'note' && i.text === 'Error: settings not loaded'), 8000, 'error from the list');
   s.stop();
 });
 
