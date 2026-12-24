@@ -317,8 +317,6 @@ private struct ProseView: NSViewRepresentable {
 private struct CodeTextView: NSViewRepresentable {
     let text: NSAttributedString
     private static let margin: CGFloat = 14
-    /// Below the last line, where the scroller of wide code goes.
-    private static let below: CGFloat = 13
 
     /// Scrolls sideways; everything else goes to the chat around it.
     final class Sideways: NSScrollView {
@@ -352,7 +350,6 @@ private struct CodeTextView: NSViewRepresentable {
         func show(_ text: NSAttributedString) {
             code.show(text)
             size = code.natural
-            size.height += CodeTextView.below
             fit()
         }
 
@@ -361,9 +358,14 @@ private struct CodeTextView: NSViewRepresentable {
             fit()
         }
 
+        private func isWide(_ width: CGFloat) -> Bool { size.width + 2 * CodeTextView.margin > width }
+
+        /// With the space below the last line, where the scroller of wide code goes.
+        func height(for width: CGFloat) -> CGFloat { size.height + (isWide(width) ? 18 : 13) }
+
         private func fit() {
             guard bounds.width > 0 else { return }
-            let wide = size.width + 2 * CodeTextView.margin > bounds.width
+            let wide = isWide(bounds.width)
             if wide, scroll == nil {
                 let s = Sideways(frame: bounds)
                 s.drawsBackground = false
@@ -400,6 +402,6 @@ private struct CodeTextView: NSViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: Host, context: Context) -> CGSize? {
         var width = proposal.width ?? ChatLayout.width
         if !width.isFinite { width = ChatLayout.width }
-        return CGSize(width: width, height: nsView.size.height)
+        return CGSize(width: width, height: nsView.height(for: width))
     }
 }
