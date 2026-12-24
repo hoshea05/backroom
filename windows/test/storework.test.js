@@ -306,6 +306,19 @@ test('a project with open tasks cannot be removed, and without git the chat work
   assert.equal(c.store.tasks.length, 0);
 });
 
+test('/clear in the project chat starts it over and leaves the open tasks alone', async (t) => {
+  const { store, state } = open(t, { replies: [{ match: 'Please do one', say: work({ tasks: [{ title: 'One', request: 'Say something' }] }) }] });
+  store.openChat(PROJECT, 'Please do one');
+  await waitFor(() => state('One') === 'ready' && !store.sessionFor(store.selection).busy, 'the task');
+  const old = store.project(PROJECT).triageSession;
+  store.clearActive();
+  assert.equal(store.project(PROJECT).triageSession, undefined);
+  assert.ok(store.isTriage(store.selection), 'the new conversation is the chat');
+  assert.equal(store.sessionFor(store.selection).items.length, 0);
+  assert.ok(![...store.sessions.keys()].some((k) => k.endsWith(old)));
+  assert.equal(store.tasks.length, 1);
+});
+
 test('without git the chat works in the folder itself', (t) => {
   const c = open(t, { git: false });
   const s = c.store.sessionFor(c.store.selection);

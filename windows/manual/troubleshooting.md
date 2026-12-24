@@ -28,7 +28,7 @@
 - **Merge 按钮是灰的**：还没有改动，或者它还在干活、在等你回答。
 - **提示 conflicts**：点 **Let the agent resolve it**，做完再合并一次。
 - **提示 git could not update it**：你的项目文件夹里有没提交的改动，会被覆盖。先提交或移开，再合并。什么都没有丢。
-- **提示需要 git 2.38**：更新 Xcode 命令行工具。
+- **提示需要 git 2.38**：更新 [Git](https://git-scm.com/downloads/win)。
 
 ## 任务里找不到我刚改的东西
 

@@ -10,6 +10,7 @@ function renderAll() {
   watchChanges();
   renderToolbar();
   renderSidebar();
+  document.title = `${activeProject().name} — Backroom`;
   const page = renderPage();
   const chat = $('chat-col');
   if (chat.classList.contains('hidden') !== page) {
@@ -44,7 +45,11 @@ function onStateUpdate(next) {
     ui.showChanges = !!t && ui.openChanges === t;
     ui.openChanges = null;
     // A new conversation that was saved is still the same one.
-    if (!isSameConversation(S.selectionKey, next.selectionKey)) ui.side = false;
+    if (!isSameConversation(S.selectionKey, next.selectionKey)) {
+      ui.side = false;
+      // The window's menu still works over a dialog: a question about a task goes with its page.
+      if (ui.modal && ['merge', 'discard'].includes(ui.modal.type) && !ui.modal.working) closeModal();
+    }
   }
   S = next;
   renderAll();

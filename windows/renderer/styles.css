@@ -409,7 +409,7 @@ button {
   gap: 4px;
   background: none;
   border: none;
-  color: var(--secondary);
+  color: var(--tertiary);
   font-size: calc(12px * var(--z));
   cursor: pointer;
   padding: 2px 0;
@@ -2901,6 +2901,10 @@ textarea:focus-visible {
 
 /* ---------- Dark ---------- */
 
+input::placeholder,
+textarea::placeholder {
+  color: var(--placeholder);
+}
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;

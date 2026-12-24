@@ -68,7 +68,7 @@ function renderItemHtml(item) {
     if (!text.trim()) return '';
     return `<div class="assistant-block">
       <div class="md">${renderMarkdown(text)}</div>
-      <button type="button" class="copy-btn" data-copy-id="${esc(item.id)}">${icon('copy', 12)}<span>Copy</span></button>
+      <button type="button" class="copy-btn" data-copy-id="${esc(item.id)}" title="Copy this reply" aria-label="Copy">${icon('copy', 12)}</button>
     </div>`;
   }
   if (item.type === 'tool') {
@@ -360,9 +360,9 @@ function wireChat() {
       const item = session && (session.items || []).find((it) => it.type === 'assistant' && it.id === id);
       if (item) {
         api.copyText(visibleText(item.text));
-        copy.innerHTML = `${icon('check', 12)}<span>Copied</span>`;
+        copy.innerHTML = icon('check', 12);
         setTimeout(() => {
-          if (copy && copy.isConnected) copy.innerHTML = `${icon('copy', 12)}<span>Copy</span>`;
+          if (copy && copy.isConnected) copy.innerHTML = icon('copy', 12);
         }, 1200);
       }
       return;
@@ -421,6 +421,16 @@ function taskWords(t) {
   return line.replace(/[*`#]/g, '').trim().slice(0, 200);
 }
 
+// The agent is at rest, but parts of its plan are still to come: nothing to merge or close yet.
+function planWaits(t) {
+  const p = t.plan;
+  if (!p || t.state !== 'ready') return '';
+  if (p.state === 'proposed') return p.current === 0 && !p.undone ? 'Its plan waits for you.' : `Part ${p.current + 1} of ${p.parts.length} waits for you.`;
+  if (p.state !== 'review') return '';
+  if (p.result && p.result.stopped) return `Part ${p.current + 1} of ${p.parts.length} stopped early.`;
+  return p.current < p.parts.length - 1 ? `Part ${p.current + 1} of ${p.parts.length} is finished, the next one waits for you.` : '';
+}
+
 function taskDetail(t) {
   switch (t.state) {
     case 'waiting':
@@ -444,7 +454,8 @@ function taskDetail(t) {
     case 'ready': {
       const c = t.changes;
       const words = taskWords(t);
-      return (words ? words + '\n' : '') + (!c || !c.files ? 'No files changed.' : `${count(c.files, 'file')} changed, +${c.added} −${c.deleted}`);
+      return (words ? words + '\n' : '') + (planWaits(t) ||
+        (!c || !c.files ? 'No files changed.' : `${count(c.files, 'file')} changed, +${c.added} −${c.deleted}`));
     }
     default:
       return '';
@@ -462,6 +473,7 @@ function taskButtons(t) {
     case 'setupFailed':
       return b('setUpTask', 'Try again', true) + b('openTask', 'Look at it');
     case 'ready':
+      if (planWaits(t)) return b('openTask', 'Look at it', true);
       if (t.changes && t.changes.files) return b('merge', 'Merge', true, `Put the changes on ${t.baseBranch} as one commit`) + b('seeChanges', 'See changes');
       return t.changes ? b('closeTask', 'Close', false, 'Take it off the list. It changed no files.') : b('openTask', 'Look at it');
     default:

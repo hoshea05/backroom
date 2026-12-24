@@ -42,7 +42,7 @@ Backroom reuses it instead of reinventing it.
   memory into `~/.claude-ds`.
 - **Providers** (Settings → Providers): DeepSeek, local Ollama, or any Anthropic-compatible
   endpoint: base URL, models (main / pro / fast), API key (Keychain), prices. Switch in
-  Settings → Providers (on Windows the toolbar slot is the terminal selector).
+  Settings → Providers.
 - **FAQ** (⌘?) explains
   the Effort levels with the active provider's model names.
 - **Claude-style input:** Return sends (while a reply is running, it queues the message instead:
@@ -74,22 +74,14 @@ Terminal alternative: `./scripts/dsc <project-folder>` runs the same setup in th
 
 ## Windows
 The same app lives in `windows/` (Electron) and shares the same `~/.claude-ds` state files on Windows (`%USERPROFILE%\.claude-ds`).
-1. Install Claude Code for Windows (for example `irm https://claude.ai/install.ps1 | iex`) and reopen the terminal.
+1. Install [Git for Windows](https://git-scm.com/downloads/win) 2.38 or newer (tasks need it) and Claude Code for Windows (for example `irm https://claude.ai/install.ps1 | iex`), and reopen the terminal.
 2. In PowerShell, from the repo: `powershell -ExecutionPolicy Bypass -File scripts\setup-ds-config.ps1`.
 3. Get the app: download the Windows installer (`Backroom.Setup.<version>.exe`) from
    the GitHub **Releases** page, or run from source with Node 22+: `cd windows && npm ci && npm start`. Build the installer with `npm run dist`.
 4. Add the DeepSeek key in Settings → Providers; it is stored encrypted (Windows DPAPI) in `%USERPROFILE%\.claude-ds\backroom-keys.json`.
 
-**Remote terminals (Windows, Tailscale):** every Backroom can host the app for another machine
-on the same Tailscale network. Turn on Settings → **Remote access (Tailscale)** on the machine to
-control (it listens only on its Tailscale address), then pick it from the terminal selector in
-the toolbar (the slot the provider dropdown used to take). The window then shows that machine's
-projects, conversations, chat and info panel; this PC's tasks keep running in the background.
-Works between the Windows and Mac apps; connected machines also share their daily spend maps
-so the balance ETA in the info panel is one estimate covering both.
-
 Windows differences: the key reaches Claude Code through `ANTHROPIC_API_KEY` instead of a Keychain helper, the review
-protocol reaches it through `--append-system-prompt-file`, Settings and FAQ open as dialogs, and there is no taskbar badge.
+protocol reaches it through `--append-system-prompt-file`, Settings and FAQ open as dialogs, and the taskbar button shows a mark when a task needs you or is done.
 Tests: `cd windows && npm test` (Node) and `npm run smoke` (Electron end-to-end, needs a desktop session).
 
 ## Privacy

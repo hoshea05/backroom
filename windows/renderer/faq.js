@@ -1,10 +1,19 @@
 'use strict';
 // Short help page. Model names come from the active provider. Mirrors FAQView.swift.
 
+// The page's own line breaks are not the reader's; headings, tables and lists keep theirs.
+const joinLines = (text) =>
+  text.split('\n').reduce((out, line) => {
+    const last = out[out.length - 1];
+    if (line && last && !/^(#|\||- )/.test(line) && !/^(#|\|)/.test(last)) out[out.length - 1] = `${last} ${line.trim()}`;
+    else out.push(line);
+    return out;
+  }, []).join('\n');
+
 function faqText(p) {
   const main = String(p.mainModel || '').replace(/\[1m\]/g, '');
   const fast = p.fastModel || main;
-  return `# Backroom FAQ
+  return joinLines(`# Backroom FAQ
 
 ## When does Claude ask, and when does it just work?
 It just works, and asks only when it matters: approaches with different outcomes, an unclear goal, something
@@ -87,7 +96,7 @@ When the model wants to run a command or change a file, an orange bar appears:
   conversations go to the Recycle Bin; Claude ones are only hidden.
 - **Titles:** a new conversation gets a short AI title after its first answer (fast
   model, well under a cent). Right-click a conversation → **Summarize Title**, or a
-  project → **Summarize All Titles** (skips ones you named yourself).`;
+  project → **Summarize All Titles** (skips ones you named yourself).`);
 }
 
 const openFAQ = () => openModal({ type: 'faq' });

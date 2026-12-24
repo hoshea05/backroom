@@ -46,7 +46,7 @@ const flow = `
     throw new Error('timeout: ' + label);
   };
   const out = {};
-  await waitFor(() => document.querySelector('.project-row'), 'sidebar');
+  await waitFor(() => document.querySelector('.picker-btn'), 'sidebar');
   const ta = document.getElementById('composer');
   ta.value = 'hello USE_TOOL';
   ta.dispatchEvent(new Event('input', { bubbles: true }));
@@ -75,11 +75,11 @@ const flow = `
   document.getElementById('question-submit').click();
   await waitFor(() => [...document.querySelectorAll('.assistant-block .md')].some((x) => x.textContent.includes('Alpha')) && !document.querySelector('.working-row'), 'answer reply');
   await waitFor(() => !document.querySelector('.question-card'), 'question gone');
-  document.querySelector('[data-tb="faq"]').click();
+  openFAQ();
   await waitFor(() => document.querySelector('.faq-body table'), 'faq table');
   out.faqRows = document.querySelectorAll('.faq-body table tbody tr').length;
   document.querySelector('[data-modal="close"]').click();
-  document.querySelector('[data-tb="settings"]').click();
+  openSettings();
   await waitFor(() => document.querySelector('.settings-modal'), 'settings');
   document.querySelector('[data-settings-tab="providers"]').click();
   await waitFor(() => document.querySelector('.prov-editor'), 'provider editor');
@@ -104,7 +104,7 @@ const env = {
 };
 
 // Own user-data dir: the single-instance lock and prefs do not collide with a running Backroom.
-const child = spawn(electron, ['.', `--user-data-dir=${path.join(home, 'user-data')}`], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+const child = spawn(electron, ['.', ...(process.getuid && process.getuid() === 0 ? ['--no-sandbox'] : []), `--user-data-dir=${path.join(home, 'user-data')}`], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
 let log = '';
 child.stdout.on('data', (d) => (log += d));
 child.stderr.on('data', (d) => (log += d));
@@ -124,7 +124,7 @@ child.on('exit', (code) => {
       if (!result.stepTexts || !result.stepTexts.includes('run echo')) ok = false;
       if (!result.detail || !result.detail.includes('$ echo hi') || !result.detail.includes('hi')) ok = false;
       if (result.questionText !== 'Which direction?') ok = false;
-      if (result.faqRows !== 6) ok = false;
+      if (result.faqRows !== 3) ok = false;
       if (result.providerName !== 'TestProvider') ok = false;
       if (result.title !== 'Demo — Backroom') ok = false;
     } catch {

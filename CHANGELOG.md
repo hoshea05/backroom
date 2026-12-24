@@ -5,6 +5,39 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+The Windows app now does what the Mac app does. The window was rebuilt for it.
+### Added
+- **One chat per project that hands out the work.** Say what you want done; it splits it into tasks, runs up to two at a
+  time, checks what they did and comes back when something is ready or needs you. A project page holds the setup,
+  the notes and the progress.
+- **Tasks** work in their own copy of the code (a git worktree under `~/.backroom`). **Changes** shows every file line by
+  line, a click on a line comments on it, and **Merge** or **Discard** ends the task. Needs git 2.38 or newer.
+- Larger tasks go part by part, with the project's check command after each one. A part can be undone.
+- Effort is Auto, Low, High or Max, and **Stops** says when Claude waits for you. It checks its own work after 8 minutes or
+  150 changed lines and waits after 30 minutes on its own; the limits are in Settings.
+- Messages sent while Claude works are read after the current step. Ctrl+Enter sends one at once.
+- A side chat (Ctrl+;) for questions that should not interrupt the work.
+- Incognito sessions in General: nothing is saved, and Claude's memory is off.
+- Background commands show their output and can be stopped one by one.
+- The manual is in the app (F1), code in replies is coloured, and there is a dark theme that follows Windows.
+### Removed
+- Remote access over Tailscale, and the terminal selector. It showed only plain chats, without tasks or the project
+  page, and opened a network port. Everything on this PC stays as it was.
+### Changed
+- The window shows one project at a time. Switch at the top left or with Ctrl+Shift+P, or with Ctrl+1 to Ctrl+9.
+- Quitting while an agent works asks first.
+- `/clear` in a project's chat starts that chat over; open tasks go on.
+- A conversation that rests for 20 minutes gives its Claude Code process back. The next message picks it up.
+- The cost of titles and Auto's checks counts towards the daily pace of the balance.
+### Fixed
+- The cost of a conversation was counted twice after it was resumed.
+- Messages that start with `<` were missing from reopened conversations.
+- When Claude Code was killed in the middle of a turn, nothing was said. Error texts with Chinese characters could get lost.
+- Deleting or moving a conversation at work could bring it back or cut it off; a new one had two entries.
+- Blocked folders: a link to a folder was not recognised, and `/x/foo-2` counted as `/x/foo`.
+- Files that cannot be read (projects, providers, spend) are kept aside instead of being overwritten.
+- Pasting from Excel or Word inserts the text, not a picture of it.
+- Turning **Needs an API key** off and on again finds the saved key.
 
 ## [0.4.1] - 2026-12-24
 No changes on Windows. This release brings new features and fixes to the macOS app.

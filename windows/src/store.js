@@ -584,20 +584,29 @@ class AppStore extends EventEmitter {
       note = await providers.makeHandOff(file, this.activeProvider, this.keyStore, { fetchImpl: this.fetchImpl, usageLog: this.usageLog });
     } catch {}
     if (!note) return false;
-    if (s.role === 'triage') {
-      // The project keeps one chat: the new one takes over, the old one becomes history.
-      for (const [key, x] of [...this.sessions]) if (x === s) this.sessions.delete(key);
-      s.stop();
-      this.recentChats.delete(id);
-      delete project.triageSession;
-      this.saveProjects();
-      this.select(this.chatSelection(project.id));
-    } else this.newTask(project.id);
+    if (s.role === 'triage') this.startChatOver(project.id);
+    else this.newTask(project.id);
     const fresh = this.sessionFor(this.selection);
     if (fresh) fresh.draft = `Continuing from \u201C${title}\u201D:\n${note}\n\n`;
     this.emitState();
     this.emitActiveSession();
     return true;
+  }
+
+  // A project keeps one chat: an empty one takes over, the old one becomes history. Open tasks go on.
+  startChatOver(projectId) {
+    const project = this.project(projectId);
+    if (!project) return;
+    for (const [key, s] of [...this.sessions]) {
+      if (s.role !== 'triage' || key.split(':')[1] !== projectId) continue;
+      this.sessions.delete(key);
+      s.stop();
+    }
+    for (const [token, id] of [...this.chatTokens]) if (id === projectId) this.chatTokens.delete(token);
+    this.recentChats.delete(project.triageSession);
+    delete project.triageSession;
+    this.saveProjects();
+    this.select(this.chatSelection(projectId));
   }
 
   rename(s, projectId, title) {
@@ -999,7 +1008,8 @@ class AppStore extends EventEmitter {
       this.newIncognito();
     } else if (sel.kind === 'task') {
       this.withActive((s) => s.appendNote('A task keeps one conversation. Use /compact to shorten it, or create a new task.'));
-    } else this.newTask(sel.projectId);
+    } else if (this.isTriage(sel)) this.startChatOver(sel.projectId);
+    else this.newTask(sel.projectId);
   }
 
   askSideActive(text) {

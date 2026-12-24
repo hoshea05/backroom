@@ -48,7 +48,7 @@ function setupHtml(setup) {
       return `<div class="setup-row"><span class="setup-name">${name}</span><textarea id="setup-text" class="text-input${mono ? ' mono' : ''}" rows="1" placeholder="${esc(hint)}"></textarea>
         <button type="button" class="plain-btn bordered" data-do="saveSetup">Save</button></div>`;
     }
-    return `<div class="setup-row"><span class="setup-name">${name}</span><span class="setup-value${value ? (mono ? ' mono' : '') : ' tertiary'}">${esc(value || hint)}</span>
+    return `<div class="setup-row"><span class="setup-name">${name}</span><span class="setup-value${value ? (mono ? ' mono' : '') : ' secondary'}">${esc(value || hint)}</span>
       <button type="button" class="link-btn" data-do="editField" data-field="${key}" aria-label="Edit ${name}">Edit</button></div>`;
   });
   return `<section><h2>Setup</h2>${rows.join('')}</section>`;
@@ -65,7 +65,7 @@ function progressHtml(projectId) {
   const day = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
   const rows = [...open, ...shown].map(
     (t) => `<div class="progress-row" data-do="openTask" data-menu="task" data-id="${esc(t.id)}">${dot(t.state, true, t.label)}
-      <div class="progress-text"><div class="ellipsis">${esc(t.title)}</div><div class="secondary small progress-words">${esc(t.lastWords || t.request)}</div></div>
+      <div class="progress-text"><div class="ellipsis">${esc(t.title)}</div><div class="secondary small progress-words">${esc(taskWords(t))}</div></div>
       <div class="progress-side"><div>${esc(t.label)}</div><div>${esc(day.format(t.closedAt || t.createdAt))}</div></div></div>`
   );
   const more = closed.length > shown.length ? `<button type="button" class="link-btn" data-do="toggleClosed">Show all (${closed.length})</button>` : '';
