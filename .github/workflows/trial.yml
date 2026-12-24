@@ -38,10 +38,13 @@ jobs:
             h=$(mktemp -d)
             env HOME=$h CFFIXED_USER_HOME=$h BACKROOM_SELFTEST_OUT=$PWD/out/long-chat.png BACKROOM_SELFTEST_DIR="$(mktemp -d)" "BACKROOM_SELFTEST_$t=1" .build/release/Backroom 2>&1 | tail -40
           done
-          for i in 1 2 3; do
-            h=$(mktemp -d); echo "-- new"
-            env HOME=$h CFFIXED_USER_HOME=$h BACKROOM_SELFTEST_DIR="$(mktemp -d)" BACKROOM_SELFTEST_PERF=1 .build/release/Backroom 2>&1 | grep PERF
-          done
+          git worktree add ../base 681f7bb > /dev/null 2>&1
+          python3 .github/basepatch.py ../base .
+          (cd ../base && swift build -c release > ../base.log 2>&1; echo "BASE exit $?"; grep error: ../base.log | head)
+          for b in .build/release ../base/.build/release; do for i in 1 2 3; do
+            h=$(mktemp -d); echo "-- $b"
+            env HOME=$h CFFIXED_USER_HOME=$h BACKROOM_SELFTEST_DIR="$(mktemp -d)" BACKROOM_SELFTEST_PERF=1 $b/Backroom 2>&1 | grep PERF
+          done; done
           for f in out/DISPATCH/*.png out/INCOGNITO/*.png out/MARKDOWN/*.png; do
             sips -s format jpeg -s formatOptions 70 -Z 1400 $f --out /tmp/x.jpg > /dev/null 2>&1
             echo "IMG $(basename $(dirname $f))-$(basename $f .png) $(base64 -i /tmp/x.jpg | tr -d '\n')"

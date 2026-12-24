@@ -23,26 +23,24 @@ extension SelfTest {
             }
         }
         SafeFile.write((try? JSONEncoder().encode(projects)) ?? Data(), to: Paths.projectsFile)
-        try? Data(repeating: UInt8(ascii: "x"), count: 300_000).write(to: URL(fileURLWithPath: dir + "/long.txt"))
-        // Slow to start, as the real one; then a long run of commands with long outputs.
+        // Slow to start and quick to read, as the real one; then a long run of commands, each with as
+        // much output as Claude Code passes on by default. (`read` of a shell takes single bytes.)
         fakeClaude(dir, "perf", #"""
-        #!/bin/sh
-        [ "$1" = "--help" ] && exit 0
-        sleep 1
-        printf '{"type":"system","subtype":"init","session_id":"PERF","slash_commands":[]}\n'
-        while read -r line; do
-          case "$line" in *commands*)
-            i=0
-            while [ $i -lt 200 ]; do
-              i=$((i+1))
-              printf '{"type":"assistant","message":{"id":"m%s","content":[{"type":"tool_use","id":"t%s","name":"Read","input":{"file_path":"/x/a.txt"}}],"usage":{"input_tokens":1}}}\n' $i $i
-              printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t%s","content":"' $i
-              cat "$(dirname "$0")/long.txt"
-              printf '"}]}}\n'
-            done;;
-          esac
-          printf '{"type":"result","subtype":"success","is_error":false,"modelUsage":{}}\n'
-        done
+        #!/usr/bin/perl
+        $| = 1;
+        exit 0 if ($ARGV[0] // "") eq "--help";
+        sleep 1;
+        print qq({"type":"system","subtype":"init","session_id":"PERF","slash_commands":[]}\n);
+        my $long = "x" x 30000;
+        while (my $line = <STDIN>) {
+          if (length($line) < 100000 && $line =~ /commands/) {
+            for my $i (1..200) {
+              print qq({"type":"assistant","message":{"id":"m$i","content":[{"type":"tool_use","id":"t$i","name":"Bash","input":{"command":"ls"}}],"usage":{"input_tokens":1}}}\n);
+              print qq({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t$i","content":"$long"}]}}\n);
+            }
+          }
+          print qq({"type":"result","subtype":"success","is_error":false,"modelUsage":{}}\n);
+        }
         """#)
 
         Task { @MainActor in
@@ -70,18 +68,18 @@ extension SelfTest {
             let s = ClaudeSession(project: projects[0])
             freeze.reset()
             start = Date()
-            s.send("look", images: [Attachment(name: "big", data: Data(count: 5_000_000), mediaType: "image/png")],
+            s.send("look", images: [Attachment(name: "big", data: Data(count: 2_500_000), mediaType: "image/png")],
                    effort: .natural, provider: fakeProvider)
             await wait(60) { !s.busy }
             await freeze.settle()
-            report("sending a 5 MB picture", start)
+            report("sending a picture of 2.5 MB", start)
 
             freeze.reset()
             start = Date()
             s.send("commands", effort: .natural, provider: fakeProvider)
             await wait(120) { !s.busy }
             await freeze.settle()
-            report("200 outputs of 300 KB", start)
+            report("200 outputs of 30 KB", start)
             s.stop()
             exit(0)
         }

@@ -122,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             AppStore.current?.stopTaskSetups()
             ClaudeSession.stopAll()
+            AppStore.current?.killTaskSetups()
             IncognitoFiles.removeAll()
         }
     }

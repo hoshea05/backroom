@@ -91,6 +91,18 @@ extension SelfTest {
                   && !s.running && store.page != a)
             check("its conversations stay on disk", fm.fileExists(atPath: folders[0] + "/chat.jsonl"))
             for f in folders { try? fm.removeItem(atPath: f) }
+
+            // A check that does not listen is stopped all the same.
+            let setup = TaskSetup(), alive = dir + "/alive", asked = Date()
+            let job = Task.detached { setup.runCommand("trap '' TERM; while :; do date > alive; sleep 0.2; done", in: dir) { _ in } }
+            await wait(10) { fm.fileExists(atPath: alive) }
+            let ran = fm.fileExists(atPath: alive)
+            setup.stop()
+            _ = await job.value
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            try? fm.removeItem(atPath: alive)
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            check("Stop ends a command that ignores it", ran && !fm.fileExists(atPath: alive) && Date().timeIntervalSince(asked) < 15)
             check.finish()
         }
     }

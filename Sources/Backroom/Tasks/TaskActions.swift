@@ -15,10 +15,25 @@ final class TaskSetup: @unchecked Sendable {
         stopped = true
         let p = process
         lock.unlock()
-        guard let p, p.isRunning else { return }
-        // What the shell started (npm, xcodebuild) has to stop too, or it keeps writing files.
+        guard let p else { return }
+        signal(p, SIGTERM)
+        // A command can ignore that, or have inherited a mask that blocks it.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { self.signal(p, SIGKILL) }
+    }
+
+    /// The app is quitting and can't wait for it.
+    func kill() {
+        lock.lock()
+        let p = process
+        lock.unlock()
+        if let p { signal(p, SIGKILL) }
+    }
+
+    /// What the shell started (npm, xcodebuild) has to stop too, or it keeps writing files.
+    private func signal(_ p: Process, _ number: Int32) {
+        guard p.isRunning else { return }
         let pid = p.processIdentifier
-        if getpgid(pid) == pid { kill(-pid, SIGTERM) } else { p.terminate() }
+        _ = Foundation.kill(getpgid(pid) == pid ? -pid : pid, number)
     }
 
     /// Runs `command` in the user's login shell and reports its output (the last few thousand
@@ -209,9 +224,12 @@ extension AppStore {
         }
     }
 
-    /// The app is quitting: setup commands must not go on without it.
+    /// The app is quitting: setup and check commands must not go on without it.
     func stopTaskSetups() {
         for s in Array(taskSetups.values) + Array(partJobs.values) { s.stop() }
+    }
+    func killTaskSetups() {
+        for s in Array(taskSetups.values) + Array(partJobs.values) { s.kill() }
     }
 
     // MARK: Conversation
