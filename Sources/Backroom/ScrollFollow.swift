@@ -21,11 +21,16 @@ final class ScrollFollow: ObservableObject {
 
     /// Distance to the newest message that must not change while earlier ones are added on top.
     private(set) var held: CGFloat?
+    private var holds = 0
 
     /// Keep the reader's place during the next layout.
     func holdPlace() {
         held = distanceFromBottom
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.held = nil }
+        holds += 1
+        let mine = holds
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            if let self, self.holds == mine { self.held = nil }
+        }
     }
 
     func moved(to distance: CGFloat, fromTop: CGFloat, screen: CGFloat) {

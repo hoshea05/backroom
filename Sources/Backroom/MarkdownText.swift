@@ -4,7 +4,7 @@ import AppKit
 enum MDColor {
     static let text = dynamic(0x1D1D1F, 0xE9EDF8)
     static let quiet = dynamic(0x6E6E73, 0xA3AEC9)
-    static let line = dynamic(0xE3E3E0, 0xFFFFFF, darkAlpha: 0.16)
+    static let line = dynamic(0xD8D8D4, 0xFFFFFF, darkAlpha: 0.16)
     static let code = dynamic(0x9B2C2C, 0xF5A3A3)
     static let codeFill = dynamic(0xF3F2EF, 0xFFFFFF, darkAlpha: 0.10)
     static let blockFill = dynamic(0xF8F8F6, 0xFFFFFF, darkAlpha: 0.06)
@@ -33,12 +33,47 @@ extension NSAttributedString.Key {
     static let mdCode = NSAttributedString.Key("backroom.code")
     /// Quoted text: x positions of the bars at its left, as [CGFloat].
     static let mdQuote = NSAttributedString.Key("backroom.quote")
+    /// A task's box, true when it is done.
+    static let mdTask = NSAttributedString.Key("backroom.task")
+}
+
+/// The columns of a table. Their widths depend on how wide the chat is.
+final class MDTable {
+    let table = NSTextTable()
+    var blocks: [(column: Int, block: NSTextTableBlock)] = []
+    /// Width of each column's longest cell on one line.
+    var natural: [CGFloat] = []
+    static let padding: CGFloat = 10
+    private var fitted: CGFloat = 0
+
+    /// Columns take what their text needs; the widest ones share what is missing or left over.
+    /// Returns false if nothing changed.
+    func fit(_ width: CGFloat) -> Bool {
+        guard width != fitted, !natural.isEmpty else { return false }
+        fitted = width
+        let room = max(width - CGFloat(natural.count) * 2 * Self.padding, 40)
+        var widths = natural
+        let sum = natural.reduce(0, +)
+        if sum <= room {
+            widths = natural.map { $0 + (room - sum) * $0 / max(sum, 1) }
+        } else {
+            var left = room, wide = Set(natural.indices)
+            while let small = wide.first(where: { natural[$0] <= left / CGFloat(wide.count) }) {
+                left -= natural[small]
+                wide.remove(small)
+            }
+            for i in wide { widths[i] = left / CGFloat(wide.count) }
+        }
+        for (column, block) in blocks { block.setContentWidth(widths[column].rounded(.down), type: .absoluteValueType) }
+        return true
+    }
 }
 
 /// A piece of a rendered message. Prose stays together, so it can be selected as one.
 struct MDPart {
     enum Content {
         case text(NSAttributedString)
+        case table(NSAttributedString, MDTable)
         case code(language: String, NSAttributedString)
         case image(URL)
         case rule
@@ -54,6 +89,7 @@ struct MarkdownText {
     private static let cache: NSCache<NSString, Box> = {
         let c = NSCache<NSString, Box>()
         c.countLimit = 300
+        c.totalCostLimit = 2_000_000   // characters: a reply that grows adds one entry per step
         return c
     }()
 
@@ -63,7 +99,7 @@ struct MarkdownText {
         var m = MarkdownText(size: size, base: base)
         m.add(MarkdownParser.parse(text), Place())
         m.flush()
-        cache.setObject(Box(m.parts), forKey: key)
+        cache.setObject(Box(m.parts), forKey: key, cost: key.length)
         return m.parts
     }
 
@@ -74,6 +110,7 @@ struct MarkdownText {
         var depth = 0
         /// List marker for the next paragraph, and where its text starts.
         var marker: String?
+        var checked: Bool?
         var spacing: CGFloat = 10
     }
 
@@ -119,7 +156,6 @@ struct MarkdownText {
             case .table(let aligns, let rows):
                 flush()
                 table(aligns, rows, place)
-                flush()
             }
             place.marker = nil
         }
@@ -135,6 +171,7 @@ struct MarkdownText {
             p.indent += width
             p.depth += 1
             p.spacing = tight ? 4 : 8
+            p.checked = item.checked
             if let checked = item.checked { p.marker = checked ? "☑" : "☐" }
             else if let start { p.marker = "\(start + i)." }
             else { p.marker = ["•", "◦", "▪"][min(place.depth, 2)] }
@@ -171,7 +208,15 @@ struct MarkdownText {
         if let marker = place.marker {
             style.firstLineHeadIndent = markerIndent
             style.tabStops = [NSTextTab(textAlignment: .left, location: place.indent)]
-            line.append(NSAttributedString(string: marker, attributes: [.font: font, .foregroundColor: MDColor.quiet]))
+            var a: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: look.color]
+            if let checked = place.checked {
+                a[.foregroundColor] = NSColor.clear   // drawn as a box, copied as text
+                a[.mdTask] = checked
+            } else if "•◦".contains(marker.prefix(1)) {
+                a[.font] = NSFont.systemFont(ofSize: size * 1.35)
+                a[.baselineOffset] = -size * 0.1
+            }
+            line.append(NSAttributedString(string: marker, attributes: a))
         }
         if !place.bars.isEmpty { look.extra[.mdQuote] = place.bars }
         append(content, look, to: line)
@@ -182,7 +227,7 @@ struct MarkdownText {
         if run.length > 0 {
             // The line end belongs to the paragraph before it.
             run.append(NSAttributedString(string: "\n", attributes: run.attributes(at: run.length - 1, effectiveRange: nil)
-                .filter { $0.key != .mdCode && $0.key != .link }))
+                .filter { $0.key != .mdCode && $0.key != .link && $0.key != .mdTask }))
         }
         if line.length == 0 { line.append(NSAttributedString(string: "\u{200B}", attributes: [.font: NSFont.systemFont(ofSize: size)])) }
         let all = NSRange(location: 0, length: line.length)
@@ -209,20 +254,23 @@ struct MarkdownText {
     }
 
     private mutating func table(_ aligns: [MDAlign], _ rows: [[[MDInline]]], _ place: Place) {
-        let table = NSTextTable()
+        let info = MDTable()
+        let table = info.table
         table.numberOfColumns = max(aligns.count, 1)
-        table.layoutAlgorithm = .automaticLayoutAlgorithm
+        table.layoutAlgorithm = .fixedLayoutAlgorithm
         table.collapsesBorders = true
-        table.hidesEmptyCells = false
+        info.natural = Array(repeating: 24, count: table.numberOfColumns)
+        let out = NSMutableAttributedString()
         for (r, row) in rows.enumerated() {
             for c in 0..<table.numberOfColumns {
                 let block = NSTextTableBlock(table: table, startingRow: r, rowSpan: 1, startingColumn: c, columnSpan: 1)
-                block.setWidth(6, type: .absoluteValueType, for: .padding)
-                block.setWidth(c == 0 ? 2 : 10, type: .absoluteValueType, for: .padding, edge: .minX)
-                block.setWidth(10, type: .absoluteValueType, for: .padding, edge: .maxX)
+                for (edge, space) in [(NSRectEdge.minX, MDTable.padding), (.maxX, MDTable.padding), (.minY, 5), (.maxY, 8)] {
+                    block.setWidth(space, type: .absoluteValueType, for: .padding, edge: edge)
+                }
                 block.setWidth(1, type: .absoluteValueType, for: .border, edge: .maxY)
                 block.setBorderColor(MDColor.line)
                 block.verticalAlignment = .topAlignment
+                info.blocks.append((c, block))
                 let style = NSMutableParagraphStyle()
                 style.textBlocks = [block]
                 style.minimumLineHeight = (size * 1.45).rounded()
@@ -231,11 +279,13 @@ struct MarkdownText {
                 let cell = NSMutableAttributedString()
                 let font = NSFont.systemFont(ofSize: size * 0.95, weight: r == 0 ? .semibold : .regular)
                 append(c < row.count ? row[c] : [], Look(font: font, color: MDColor.text), to: cell)
+                info.natural[c] = max(info.natural[c], ceil(cell.size().width) + 2)
                 cell.append(NSAttributedString(string: "\n", attributes: [.font: font]))
                 cell.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: cell.length))
-                run.append(cell)
+                out.append(cell)
             }
         }
+        parts.append(MDPart(content: .table(out, info), indent: place.indent))
     }
 
     // MARK: Inlines

@@ -1212,7 +1212,7 @@ enum SelfTest {
     /// Loads the rules.
     @MainActor func load(_ path: String) async throws -> [Rule] {
         guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return [] } // a long line that needs to scroll sideways
-        return text.split(separator: "\n").map { Rule(String($0), weight: 1.5) }
+        return text.split(separator: "\\n").map { Rule(String($0), weight: 1.5) }
     }
     ```
 
@@ -1315,6 +1315,18 @@ enum SelfTest {
             await Task.yield()
         }
         line("streamed piece", pieces)
+        // How a longer page and a longer reply count.
+        if ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_STEPS"] != nil, out != nil {
+            for size in [5_000, 20_000, 60_000] {
+                let long = String(String(repeating: written, count: 80).prefix(size))
+                line("streamed piece at \(size) characters", (0..<20).map { i in
+                    ms {
+                        session.items[session.items.count - 1] = .assistant(id: "199", text: long + String(written.prefix(i * 15)))
+                        update()
+                    }
+                })
+            }
+        }
         // Resting near the top adds earlier messages without moving what is on screen.
         if let earlier {
             clip.scroll(to: NSPoint(x: clip.bounds.minX, y: doc.isFlipped ? 60 : doc.frame.height - clip.bounds.height - 60))

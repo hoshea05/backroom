@@ -16,6 +16,7 @@ struct MarkdownView: View {
                 Group {
                     switch part.content {
                     case .text(let s): ProseView(text: s)
+                    case .table(let s, let table): ProseView(text: s, table: table)
                     case .code(let language, let code): CodeBlockView(language: language, code: code)
                     case .image(let url): PictureView(url: url)
                     case .rule: Divider().padding(.vertical, 4)
@@ -52,10 +53,11 @@ struct CodeBlockView: View {
                     .padding(.leading, 14).padding(.top, 9)
             }
             CodeTextView(text: code)
-                .padding(.top, language.isEmpty ? 12 : 7).padding(.bottom, 12)
+                .padding(.top, language.isEmpty ? 10 : 6).padding(.bottom, 12)
+                .padding(.trailing, language.isEmpty ? 30 : 0)   // room for the copy button
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .topTrailing) { CopyCodeButton(code: code).padding(6) }
+        .overlay(alignment: .topTrailing) { CopyCodeButton(code: code).padding(.top, language.isEmpty ? 8 : 5).padding(.trailing, 7) }
         .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: MDColor.blockFill)))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(nsColor: MDColor.line)))
     }
@@ -79,7 +81,6 @@ private struct CopyCodeButton: View {
                 .font(.system(size: 12))
                 .foregroundStyle(Color(nsColor: MDColor.quiet))
                 .frame(width: 26, height: 24)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: MDColor.blockFill)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -103,12 +104,31 @@ private final class MDLayoutManager: NSLayoutManager {
                     let next = self.characterRange(forGlyphRange: line, actualGlyphRange: nil)
                     let goesOn = NSMaxRange(next) < storage.length
                         && storage.attribute(.mdQuote, at: NSMaxRange(next), effectiveRange: nil) != nil
-                    for x in bars {
-                        let bar = NSRect(x: origin.x + x, y: origin.y + rect.minY, width: 3,
-                                         height: goesOn ? rect.height : used.maxY - rect.minY)
-                        bar.fill()
-                    }
+                    let first = next.location == 0 || storage.attribute(.mdQuote, at: next.location - 1, effectiveRange: nil) == nil
+                    let top = rect.minY + (first ? 4 : 0), bottom = goesOn ? rect.maxY : used.maxY + 2
+                    for x in bars { NSRect(x: origin.x + x, y: origin.y + top, width: 3, height: bottom - top).fill() }
                 }
+            }
+            storage.enumerateAttribute(.mdTask, in: chars) { value, range, _ in
+                guard let done = value as? Bool, let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont else { return }
+                let glyph = glyphIndexForCharacter(at: range.location)
+                let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil), at = location(forGlyphAt: glyph)
+                let side = (font.pointSize * 0.93).rounded()
+                let box = NSRect(x: (origin.x + line.minX + at.x).rounded() + 0.5,
+                                 y: (origin.y + line.minY + at.y - (font.capHeight + side) / 2).rounded() + 0.5, width: side, height: side)
+                let path = NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3)
+                guard done else { MDColor.quiet.setStroke(); path.lineWidth = 1; path.stroke(); return }
+                MDColor.link.setFill()
+                path.fill()
+                let tick = NSBezierPath()
+                tick.move(to: NSPoint(x: box.minX + side * 0.24, y: box.minY + side * 0.52))
+                tick.line(to: NSPoint(x: box.minX + side * 0.43, y: box.minY + side * 0.71))
+                tick.line(to: NSPoint(x: box.minX + side * 0.77, y: box.minY + side * 0.31))
+                tick.lineWidth = 1.6
+                tick.lineCapStyle = .round
+                tick.lineJoinStyle = .round
+                NSColor.white.setStroke()
+                tick.stroke()
             }
             storage.enumerateAttribute(.mdCode, in: chars) { value, range, _ in
                 guard value != nil, let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont else { return }
@@ -182,13 +202,31 @@ final class MDTextView: NSTextView {
         needsDisplay = true
     }
 
+    var table: MDTable?
+
+    private func fit(_ width: CGFloat) {
+        guard let container = textContainer, let storage = textStorage else { return }
+        if let table, table.fit(width) {
+            layoutManager?.invalidateLayout(forCharacterRange: NSRange(location: 0, length: storage.length), actualCharacterRange: nil)
+        }
+        if container.size.width != width { container.size.width = width }
+    }
+
+    /// Fixed line heights leave their room above the letters; this puts half of it below.
+    override var textContainerOrigin: NSPoint {
+        let o = super.textContainerOrigin
+        return wraps && table == nil ? NSPoint(x: o.x, y: o.y - 2) : o
+    }
+
     func height(for width: CGFloat) -> CGFloat {
         let width = max(width, 20)
         if let known = heights[width] { return known }
         guard let container = textContainer, let manager = layoutManager else { return 0 }
-        if container.size.width != width { container.size.width = width }
+        fit(width)
         manager.ensureLayout(for: container)
-        let h = ceil(manager.usedRect(for: container).height)
+        // A table ends with a line break, whose empty line does not count.
+        let extra = manager.extraLineFragmentRect
+        let h = ceil(extra.height > 0 ? extra.minY : manager.usedRect(for: container).height)
         heights[width] = h
         return h
     }
@@ -203,7 +241,7 @@ final class MDTextView: NSTextView {
 
     override func setFrameSize(_ size: NSSize) {
         super.setFrameSize(size)
-        if wraps, let container = textContainer, size.width > 20, container.size.width != size.width { container.size.width = size.width }
+        if wraps, size.width > 20 { fit(size.width) }
     }
 
     override func clicked(onLink link: Any, at charIndex: Int) {
@@ -220,6 +258,7 @@ final class MDTextView: NSTextView {
 
 private struct ProseView: NSViewRepresentable {
     let text: NSAttributedString
+    var table: MDTable?
     @Environment(\.openURL) private var openURL
 
     func makeNSView(context: Context) -> MDTextView {
@@ -233,6 +272,7 @@ private struct ProseView: NSViewRepresentable {
     private func update(_ v: MDTextView) {
         let openURL = openURL
         v.open = { openURL($0) }
+        v.table = table
         v.show(text)
     }
 
@@ -243,15 +283,40 @@ private struct ProseView: NSViewRepresentable {
     }
 }
 
-/// Code scrolls sideways when it is wide; everything else goes to the chat around it.
+/// Code that fits is a plain text view. Only wide code gets a scroll view around it, because each
+/// one costs time whenever the chat scrolls.
 private struct CodeTextView: NSViewRepresentable {
     let text: NSAttributedString
     private static let margin: CGFloat = 14
 
-    final class Scroll: NSScrollView {
-        let code = MDTextView.make(wraps: false)
-        var size = NSSize.zero
+    /// Scrolls sideways; everything else goes to the chat around it.
+    final class Sideways: NSScrollView {
         private var sideways = false
+
+        override func scrollWheel(with event: NSEvent) {
+            // One gesture goes one way until it ends, also while it rolls out.
+            if event.phase == .began || event.phase == .mayBegin || (event.phase == [] && event.momentumPhase == []) {
+                sideways = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
+            } else if event.phase == .changed, !sideways, event.scrollingDeltaY == 0, event.scrollingDeltaX != 0 {
+                sideways = true
+            }
+            if sideways { super.scrollWheel(with: event) } else { nextResponder?.scrollWheel(with: event) }
+        }
+    }
+
+    final class Host: NSView {
+        private let code = MDTextView.make(wraps: false)
+        private var scroll: Sideways?
+        private(set) var size = NSSize.zero
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            clipsToBounds = true
+            code.textContainerInset = NSSize(width: CodeTextView.margin, height: 0)
+            addSubview(code)
+        }
+        required init?(coder: NSCoder) { nil }
+        override var isFlipped: Bool { true }
 
         func show(_ text: NSAttributedString) {
             code.show(text)
@@ -265,41 +330,42 @@ private struct CodeTextView: NSViewRepresentable {
         }
 
         private func fit() {
-            let want = NSSize(width: max(size.width + 2 * CodeTextView.margin, contentSize.width), height: size.height)
-            if code.frame.size != want { code.setFrameSize(want) }
-        }
-
-        override func scrollWheel(with event: NSEvent) {
-            let fits = code.frame.width <= contentSize.width + 0.5
-            // One gesture goes one way until it ends, also while it rolls out.
-            if event.phase == .began || event.phase == .mayBegin || (event.phase == [] && event.momentumPhase == []) {
-                sideways = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
-            } else if event.phase == .changed, !sideways, event.scrollingDeltaY == 0, event.scrollingDeltaX != 0 {
-                sideways = true
+            guard bounds.width > 0 else { return }
+            let wide = size.width + 2 * CodeTextView.margin > bounds.width
+            if wide, scroll == nil {
+                let s = Sideways(frame: bounds)
+                s.drawsBackground = false
+                s.borderType = .noBorder
+                s.hasHorizontalScroller = true
+                s.scrollerStyle = .overlay
+                s.autohidesScrollers = true
+                s.verticalScrollElasticity = .none
+                s.horizontalScrollElasticity = .none
+                addSubview(s)
+                s.documentView = code
+                scroll = s
+            } else if !wide, let s = scroll {
+                s.documentView = nil
+                s.removeFromSuperview()
+                scroll = nil
+                addSubview(code)
+                code.setFrameOrigin(.zero)
             }
-            if fits || !sideways { nextResponder?.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
+            scroll?.frame = bounds
+            let want = NSSize(width: max(size.width + 2 * CodeTextView.margin, bounds.width), height: size.height)
+            if code.frame.size != want { code.setFrameSize(want) }
         }
     }
 
-    func makeNSView(context: Context) -> Scroll {
-        let v = Scroll()
-        v.drawsBackground = false
-        v.borderType = .noBorder
-        v.scrollerStyle = .overlay
-        v.autohidesScrollers = true
-        v.hasVerticalScroller = false
-        v.hasHorizontalScroller = true
-        v.verticalScrollElasticity = .none
-        v.horizontalScrollElasticity = .none
-        v.code.textContainerInset = NSSize(width: Self.margin, height: 0)
-        v.documentView = v.code
+    func makeNSView(context: Context) -> Host {
+        let v = Host()
         v.show(text)
         return v
     }
 
-    func updateNSView(_ v: Scroll, context: Context) { v.show(text) }
+    func updateNSView(_ v: Host, context: Context) { v.show(text) }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: Scroll, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: Host, context: Context) -> CGSize? {
         var width = proposal.width ?? ChatLayout.width
         if !width.isFinite { width = ChatLayout.width }
         return CGSize(width: width, height: nsView.size.height)

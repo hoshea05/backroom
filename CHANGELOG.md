@@ -26,6 +26,8 @@ never rewritten.
 - Long conversations scrolled slowly and the input did not answer. The chat now lays out
   the newest part and adds earlier messages when you stop scrolling near its top. Scrolling itself no
   longer updates the chat.
+- The window froze while a tool result with a large picture came in, and while a conversation with thousands
+  of steps opened. Moving any window to another display no longer jumps the chat to the newest message.
 - Continuing a conversation after Backroom was restarted charged all its earlier turns again, so the
   cost was too high and the balance seemed to last shorter. Days already recorded are not changed.
 

@@ -74,8 +74,8 @@ enum MarkdownParser {
         case "list":
             let ordered = cmark_node_get_list_type(node) == CMARK_ORDERED_LIST
             let items = children(node).map { item in
-                MDItem(checked: kind(item) == "tasklist" ? cmark_gfm_extensions_get_tasklist_item_checked(item) : nil,
-                       blocks: blocks(in: item))
+                task(MDItem(checked: kind(item) == "tasklist" ? cmark_gfm_extensions_get_tasklist_item_checked(item) : nil,
+                            blocks: blocks(in: item)))
             }
             return .list(start: ordered ? Int(cmark_node_get_list_start(node)) : nil,
                          tight: cmark_node_get_list_tight(node) != 0, items)
@@ -92,6 +92,17 @@ enum MarkdownParser {
             return .table(aligns, children(node).map { row in children(row).map { inlines(in: $0) } })
         default: return nil
         }
+    }
+
+    /// cmark misses the box of a task that starts inside another list item.
+    private static func task(_ item: MDItem) -> MDItem {
+        guard item.checked == nil, case .paragraph(let content)? = item.blocks.first,
+              case .text(let s)? = content.first else { return item }
+        for (mark, checked) in [("[ ] ", false), ("[x] ", true), ("[X] ", true)] where s.hasPrefix(mark) {
+            let rest = [MDInline.text(String(s.dropFirst(4)))] + content.dropFirst()
+            return MDItem(checked: checked, blocks: [.paragraph(rest)] + item.blocks.dropFirst())
+        }
+        return item
     }
 
     private static func inlines(in node: Node) -> [MDInline] {

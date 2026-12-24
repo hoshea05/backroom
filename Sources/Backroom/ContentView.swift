@@ -525,12 +525,12 @@ struct ChatTranscript: View {
                         }
                     }
                 }
-                Color.clear.frame(height: 1).id("bottom")
+                Color.clear.frame(height: 20).id("bottom")   // the margin below the newest message
                 }
                 .background(ScrollWatcher(follow: follow))
                 // A comfortable reading width, centered, like the Claude app.
                 .frame(maxWidth: ChatLayout.width)
-                .padding(.horizontal, 28).padding(.vertical, 20)
+                .padding(.horizontal, 28).padding(.top, 20)
                 .frame(maxWidth: .infinity)
             }
             .defaultScrollAnchor(.bottom)
@@ -566,10 +566,10 @@ struct ChatTranscript: View {
             }
             .onAppear { DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) } }
             // Moving the window to another display changes the scroll view's geometry/backing;
-            // macOS then nudges the offset up a little, so pin it back to the newest message.
-            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification)) { _ in pinBottom(proxy) }
-            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeBackingPropertiesNotification)) { _ in pinBottom(proxy) }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in pinBottom(proxy) }
+            // macOS then nudges the offset up a little, so pin it back unless you read further up.
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification)) { _ in if !follow.away { pinBottom(proxy) } }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeBackingPropertiesNotification)) { _ in if !follow.away { pinBottom(proxy) } }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in if !follow.away { pinBottom(proxy) } }
             // Resizing reflows the chat: stay pinned to the newest message when following,
             // and leave the position alone when scrolled up.
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification)) { _ in
@@ -685,7 +685,7 @@ struct ItemView: View, Equatable {
         case .assistant(_, let text):
             // A plan is shown as a card, not as the data it came in.
             let text = TaskPlan.visible(text)
-            if !text.isEmpty { VStack(alignment: .leading, spacing: 4) {
+            if !text.isEmpty { VStack(alignment: .leading, spacing: 8) {
                 MarkdownView(text: text)
                 Button {
                     NSPasteboard.general.clearContents()
