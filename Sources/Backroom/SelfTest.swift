@@ -1169,6 +1169,27 @@ enum SelfTest {
         check("half a code block, as while it is written", parse("```py\nx = 1") == [.code(language: "py", "x = 1")])
         let code = "let x = \"a\" // b"
         check("code is coloured", CodeHighlighter.pieces(code, language: "swift").map { (code as NSString).substring(with: $0.range) } == ["let", "\"a\"", "// b"])
+        // A reply that grows piece by piece ends up like one that is drawn at once.
+        func look(_ parts: [MDPart]) -> [String] {
+            parts.map { part in
+                switch part.content {
+                case .text(let s): return "text " + s.string
+                case .table(let s, _): return "table " + s.string
+                case .code(let language, let s): return "code \(language) \(part.indent) " + s.string
+                case .image(let url): return "image " + url.path
+                case .rule: return "rule"
+                }
+            }
+        }
+        let long = Array(repeating: markdownSample, count: 3).joined(separator: "\n\n")
+        var same = true
+        for end in stride(from: 1, through: long.count, by: 7) {
+            let text = String(long.prefix(end))
+            if look(MarkdownText.parts(text, size: 14)) != look(MarkdownText.whole(text, size: 14, base: nil).parts) {
+                print("differs at", end); same = false; break
+            }
+        }
+        check("a growing reply looks the same as a finished one", same)
         if let out {
             let view = MarkdownView(text: markdownSample).padding(24).frame(width: 768).background(Color(nsColor: .windowBackgroundColor))
             snapshot(view, out + "/light.png", dark: false)
@@ -1319,12 +1340,16 @@ enum SelfTest {
         if ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_STEPS"] != nil, out != nil {
             for size in [5_000, 20_000, 60_000] {
                 let long = String(String(repeating: written, count: 80).prefix(size))
-                line("streamed piece at \(size) characters", (0..<20).map { i in
-                    ms {
+                var times: [Double] = []
+                for i in 0...20 {
+                    times.append(ms {
                         session.items[session.items.count - 1] = .assistant(id: "199", text: long + String(written.prefix(i * 15)))
                         update()
-                    }
-                })
+                    })
+                    await Task.yield()
+                }
+                line("first piece at \(size) characters", [times.removeFirst()])
+                line("streamed piece at \(size) characters", times)
             }
         }
         // Resting near the top adds earlier messages without moving what is on screen.

@@ -15,6 +15,8 @@ final class ScrollFollow: ObservableObject {
     /// Scrolling has stopped not far below the top: time to add earlier messages, unnoticed.
     let restingNearTop = PassthroughSubject<Void, Never>()
     private var fromTop: CGFloat = 0
+    /// Counts moves towards older messages, which only the reader makes.
+    private(set) var movesUp = 0
     private var screen: CGFloat = 0
     private var lastMove = 0.0
     private var waiting = false
@@ -34,6 +36,8 @@ final class ScrollFollow: ObservableObject {
     }
 
     func moved(to distance: CGFloat, fromTop: CGFloat, screen: CGFloat) {
+        let sameSize = abs((distance + fromTop + screen) - (distanceFromBottom + self.fromTop + self.screen)) < 0.5
+        if sameSize, screen == self.screen, fromTop < self.fromTop - 0.5 { movesUp += 1 }
         distanceFromBottom = distance
         self.fromTop = fromTop
         self.screen = screen

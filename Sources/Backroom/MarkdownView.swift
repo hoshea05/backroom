@@ -53,11 +53,11 @@ struct CodeBlockView: View {
                     .padding(.leading, 14).padding(.top, 9)
             }
             CodeTextView(text: code)
-                .padding(.top, language.isEmpty ? 10 : 6).padding(.bottom, 12)
+                .padding(.top, language.isEmpty ? 9 : 6).padding(.bottom, 12)
                 .padding(.trailing, language.isEmpty ? 30 : 0)   // room for the copy button
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .topTrailing) { CopyCodeButton(code: code).padding(.top, language.isEmpty ? 8 : 5).padding(.trailing, 7) }
+        .overlay(alignment: .topTrailing) { CopyCodeButton(code: code).padding(.top, language.isEmpty ? 9 : 5).padding(.trailing, 7) }
         .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: MDColor.blockFill)))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(nsColor: MDColor.line)))
     }
@@ -105,30 +105,18 @@ private final class MDLayoutManager: NSLayoutManager {
                     let goesOn = NSMaxRange(next) < storage.length
                         && storage.attribute(.mdQuote, at: NSMaxRange(next), effectiveRange: nil) != nil
                     let first = next.location == 0 || storage.attribute(.mdQuote, at: next.location - 1, effectiveRange: nil) == nil
-                    let top = rect.minY + (first ? 4 : 0), bottom = goesOn ? rect.maxY : used.maxY + 2
+                    // Whole points, so that no seam shows between two lines.
+                    let top = (rect.minY + (first ? 4 : 0)).rounded(), bottom = (goesOn ? rect.maxY : used.maxY + 2).rounded()
                     for x in bars { NSRect(x: origin.x + x, y: origin.y + top, width: 3, height: bottom - top).fill() }
                 }
             }
-            storage.enumerateAttribute(.mdTask, in: chars) { value, range, _ in
-                guard let done = value as? Bool, let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont else { return }
+            storage.enumerateAttribute(.mdMarker, in: chars) { value, range, _ in
+                guard let marker = (value as? Int).flatMap(MDMarker.init), range.length > 0,
+                      let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont else { return }
                 let glyph = glyphIndexForCharacter(at: range.location)
                 let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil), at = location(forGlyphAt: glyph)
-                let side = (font.pointSize * 0.93).rounded()
-                let box = NSRect(x: (origin.x + line.minX + at.x).rounded() + 0.5,
-                                 y: (origin.y + line.minY + at.y - (font.capHeight + side) / 2).rounded() + 0.5, width: side, height: side)
-                let path = NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3)
-                guard done else { MDColor.quiet.setStroke(); path.lineWidth = 1; path.stroke(); return }
-                MDColor.link.setFill()
-                path.fill()
-                let tick = NSBezierPath()
-                tick.move(to: NSPoint(x: box.minX + side * 0.24, y: box.minY + side * 0.52))
-                tick.line(to: NSPoint(x: box.minX + side * 0.43, y: box.minY + side * 0.71))
-                tick.line(to: NSPoint(x: box.minX + side * 0.77, y: box.minY + side * 0.31))
-                tick.lineWidth = 1.6
-                tick.lineCapStyle = .round
-                tick.lineJoinStyle = .round
-                NSColor.white.setStroke()
-                tick.stroke()
+                let baseline = NSPoint(x: origin.x + line.minX + at.x, y: origin.y + line.minY + at.y)
+                draw(marker, baseline, font, storage.attribute(.mdQuote, at: range.location, effectiveRange: nil) == nil ? MDColor.text : MDColor.quiet)
             }
             storage.enumerateAttribute(.mdCode, in: chars) { value, range, _ in
                 guard value != nil, let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont else { return }
@@ -147,6 +135,47 @@ private final class MDLayoutManager: NSLayoutManager {
             }
         }
         super.drawBackground(forGlyphRange: glyphs, at: origin)
+    }
+
+    private func draw(_ marker: MDMarker, _ at: NSPoint, _ font: NSFont, _ color: NSColor) {
+        let size = font.pointSize
+        /// A square area around the middle of the small letters or of the capitals.
+        func area(_ side: CGFloat, _ height: CGFloat, x: CGFloat) -> NSRect {
+            NSRect(x: at.x + x, y: at.y - height / 2 - side / 2, width: side, height: side)
+        }
+        switch marker {
+        case .disc:
+            color.setFill()
+            NSBezierPath(ovalIn: area(size * 0.36, font.xHeight, x: size * 0.2)).fill()
+        case .ring:
+            color.setStroke()
+            let ring = NSBezierPath(ovalIn: area(size * 0.33, font.xHeight, x: size * 0.215))
+            ring.lineWidth = 1.1
+            ring.stroke()
+        case .square:
+            color.setFill()
+            area(size * 0.3, font.xHeight, x: size * 0.23).fill()
+        case .open, .done:
+            let side = (size * 0.93).rounded()
+            var box = area(side, font.capHeight, x: 0)
+            box.origin = NSPoint(x: box.minX.rounded(), y: box.minY.rounded(.down))
+            guard marker == .done else {
+                MDColor.quiet.setStroke()
+                NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3).stroke()
+                return
+            }
+            MDColor.link.setFill()
+            NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3).fill()
+            let tick = NSBezierPath()
+            tick.move(to: NSPoint(x: box.minX + side * 0.24, y: box.minY + side * 0.52))
+            tick.line(to: NSPoint(x: box.minX + side * 0.43, y: box.minY + side * 0.71))
+            tick.line(to: NSPoint(x: box.minX + side * 0.77, y: box.minY + side * 0.31))
+            tick.lineWidth = 1.6
+            tick.lineCapStyle = .round
+            tick.lineJoinStyle = .round
+            MDColor.tick.setStroke()
+            tick.stroke()
+        }
     }
 }
 

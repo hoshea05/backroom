@@ -9,6 +9,7 @@ enum MDColor {
     static let codeFill = dynamic(0xF3F2EF, 0xFFFFFF, darkAlpha: 0.10)
     static let blockFill = dynamic(0xF8F8F6, 0xFFFFFF, darkAlpha: 0.06)
     static let link = dynamic(0x2563C9, 0x8AB4FF)
+    static let tick = dynamic(0xFFFFFF, 0x111A30)
 
     static func of(_ kind: CodeHighlighter.Kind) -> NSColor { syntax[kind] ?? text }
     private static let syntax: [CodeHighlighter.Kind: NSColor] = [
@@ -33,8 +34,14 @@ extension NSAttributedString.Key {
     static let mdCode = NSAttributedString.Key("backroom.code")
     /// Quoted text: x positions of the bars at its left, as [CGFloat].
     static let mdQuote = NSAttributedString.Key("backroom.quote")
-    /// A task's box, true when it is done.
-    static let mdTask = NSAttributedString.Key("backroom.task")
+    /// A list marker that is drawn, as an MDMarker number.
+    static let mdMarker = NSAttributedString.Key("backroom.marker")
+}
+
+/// Markers of lists. Drawn, because the system's glyphs differ in size and height; copied as text.
+enum MDMarker: Int {
+    case disc, ring, square, open, done
+    var text: String { ["•", "◦", "▪", "☐", "☑"][rawValue] }
 }
 
 /// The columns of a table. Their widths depend on how wide the chat is.
@@ -64,7 +71,9 @@ final class MDTable {
             }
             for i in wide { widths[i] = left / CGFloat(wide.count) }
         }
-        for (column, block) in blocks { block.setContentWidth(widths[column].rounded(.down), type: .absoluteValueType) }
+        widths = widths.map { $0.rounded(.down) }
+        if let last = widths.indices.last { widths[last] += (room - widths.reduce(0, +)).rounded(.down) }
+        for (column, block) in blocks { block.setContentWidth(widths[column], type: .absoluteValueType) }
         return true
     }
 }
@@ -83,6 +92,16 @@ struct MDPart {
     var indent: CGFloat = 0
 }
 
+private extension MDBlock {
+    /// Is always a part of its own.
+    var standsAlone: Bool {
+        switch self {
+        case .code, .table, .rule: return true
+        default: return false
+        }
+    }
+}
+
 /// Turns Markdown into attributed text and code blocks.
 struct MarkdownText {
     private final class Box { let parts: [MDPart]; init(_ p: [MDPart]) { parts = p } }
@@ -96,11 +115,56 @@ struct MarkdownText {
     static func parts(_ text: String, size: CGFloat, base: URL? = nil) -> [MDPart] {
         let key = "\(size)|\(base?.path ?? "")|\(text)" as NSString
         if let hit = cache.object(forKey: key) { return hit.parts }
+        let parts = grown(text, size: size, base: base) ?? whole(text, size: size, base: base).parts
+        cache.setObject(Box(parts), forKey: key, cost: key.length)
+        return parts
+    }
+
+    /// Everything at once, without what is remembered from before.
+    static func whole(_ text: String, size: CGFloat, base: URL?) -> (parts: [MDPart], done: (line: Int, parts: Int)?) {
         var m = MarkdownText(size: size, base: base)
-        m.add(MarkdownParser.parse(text), Place())
+        let blocks = MarkdownParser.topLevel(text)
+        var done: (line: Int, parts: Int)?
+        for (i, block) in blocks.enumerated() {
+            if m.run.length > 6000 { m.flush() }
+            // Between two parts, and the block after it is complete too: this cannot change any more.
+            if i > 0, i < blocks.count - 1, m.run.length == 0 || block.block.standsAlone { m.flush(); done = (block.line, m.parts.count) }
+            m.add([block.block], Place())
+        }
         m.flush()
-        cache.setObject(Box(m.parts), forKey: key, cost: key.length)
-        return m.parts
+        return (m.parts, done)
+    }
+
+    // MARK: Replies that grow
+
+    /// The finished beginning of a reply that is being written. Only the rest is parsed again, and
+    /// the views of the beginning see the same objects, so they have nothing to do.
+    private struct Beginning { var size: CGFloat, base: URL?, text: [UInt8], parts: [MDPart] }
+    private static var beginnings: [Beginning] = []
+    private static let lock = NSLock()
+
+    private static func grown(_ text: String, size: CGFloat, base: URL?) -> [MDPart]? {
+        // A link target further down can change what is above it.
+        guard text.utf8.count > 1000, !text.contains("]: "), !text.utf8.contains(0x0D) else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        let bytes = Array(text.utf8)
+        let i = beginnings.lastIndex { $0.size == size && $0.base == base && bytes.starts(with: $0.text) }
+        var known = i.map { beginnings.remove(at: $0) } ?? Beginning(size: size, base: base, text: [], parts: [])
+        let rest = bytes[known.text.count...]
+        let new = whole(String(decoding: rest, as: UTF8.self), size: size, base: base)
+        let all = known.parts + new.parts
+        if let done = new.done {
+            var line = 0, end = rest.startIndex
+            while end < rest.endIndex, line < done.line { if rest[end] == 0x0A { line += 1 }; end += 1 }
+            known.text = Array(bytes[..<end])
+            known.parts += new.parts.prefix(done.parts)
+        }
+        if !known.text.isEmpty {
+            beginnings.append(known)
+            if beginnings.count > 6 { beginnings.removeFirst() }
+        }
+        return all
     }
 
     /// Where a block is: its indent and the quotes around it.
@@ -110,7 +174,7 @@ struct MarkdownText {
         var depth = 0
         /// List marker for the next paragraph, and where its text starts.
         var marker: String?
-        var checked: Bool?
+        var drawn: MDMarker?
         var spacing: CGFloat = 10
     }
 
@@ -171,10 +235,9 @@ struct MarkdownText {
             p.indent += width
             p.depth += 1
             p.spacing = tight ? 4 : 8
-            p.checked = item.checked
-            if let checked = item.checked { p.marker = checked ? "☑" : "☐" }
-            else if let start { p.marker = "\(start + i)." }
-            else { p.marker = ["•", "◦", "▪"][min(place.depth, 2)] }
+            if let checked = item.checked { p.drawn = checked ? .done : .open }
+            else { p.drawn = start == nil ? MDMarker(rawValue: min(place.depth, 2)) : nil }
+            p.marker = p.drawn?.text ?? "\((start ?? 1) + i)."
             p.marker! += "\t"
             // Where the marker goes is the indent of the list itself.
             markerIndent = place.indent
@@ -209,12 +272,9 @@ struct MarkdownText {
             style.firstLineHeadIndent = markerIndent
             style.tabStops = [NSTextTab(textAlignment: .left, location: place.indent)]
             var a: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: look.color]
-            if let checked = place.checked {
-                a[.foregroundColor] = NSColor.clear   // drawn as a box, copied as text
-                a[.mdTask] = checked
-            } else if "•◦".contains(marker.prefix(1)) {
-                a[.font] = NSFont.systemFont(ofSize: size * 1.35)
-                a[.baselineOffset] = -size * 0.1
+            if let drawn = place.drawn {
+                a[.foregroundColor] = NSColor.clear
+                a[.mdMarker] = drawn.rawValue
             }
             line.append(NSAttributedString(string: marker, attributes: a))
         }
@@ -227,7 +287,7 @@ struct MarkdownText {
         if run.length > 0 {
             // The line end belongs to the paragraph before it.
             run.append(NSAttributedString(string: "\n", attributes: run.attributes(at: run.length - 1, effectiveRange: nil)
-                .filter { $0.key != .mdCode && $0.key != .link && $0.key != .mdTask }))
+                .filter { $0.key != .mdCode && $0.key != .link && $0.key != .mdMarker }))
         }
         if line.length == 0 { line.append(NSAttributedString(string: "\u{200B}", attributes: [.font: NSFont.systemFont(ofSize: size)])) }
         let all = NSRange(location: 0, length: line.length)

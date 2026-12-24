@@ -30,7 +30,10 @@ indirect enum MDInline: Equatable {
 }
 
 enum MarkdownParser {
-    static func parse(_ text: String) -> [MDBlock] {
+    static func parse(_ text: String) -> [MDBlock] { topLevel(text).map(\.block) }
+
+    /// The blocks and the lines they start on, counted from 0.
+    static func topLevel(_ text: String) -> [(line: Int, block: MDBlock)] {
         cmark_gfm_core_extensions_ensure_registered()
         guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return [] }
         defer { cmark_parser_free(parser) }
@@ -41,7 +44,7 @@ enum MarkdownParser {
         cmark_parser_feed(parser, text, text.utf8.count)
         guard let document = cmark_parser_finish(parser) else { return [] }
         defer { cmark_node_free(document) }
-        return blocks(in: document)
+        return children(document).compactMap { node in block(node).map { (Int(cmark_node_get_start_line(node)) - 1, $0) } }
     }
 
     private typealias Node = UnsafeMutablePointer<cmark_node>

@@ -557,7 +557,11 @@ struct ChatTranscript: View {
                     return
                 }
                 guard follow.distanceFromBottom < 80 else { return }
-                DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
+                let moves = follow.movesUp
+                DispatchQueue.main.async {
+                    // Scrolled up in the meantime: stay there.
+                    if follow.movesUp == moves { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
             }
             .onChange(of: session.busy) { _, busy in
                 if !busy && follow.distanceFromBottom < 80 {
