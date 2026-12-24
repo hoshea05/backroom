@@ -15,8 +15,8 @@ swift build                        # debug build
 ```
 Headless self-tests live in `Sources/Backroom/SelfTest.swift` (run the debug binary with
 `BACKROOM_SELFTEST_DIR=<empty dir>` plus the variables listed there). Run the ones that cover
-what you changed before committing. `mac.yml` builds and self-tests every push to `mac/**` that
-changes the app; the DMG is attached to the run.
+what you changed before committing. `mac.yml` builds and self-tests pull requests into
+`mac/dev` and pushes to `mac/dev` that change the app; the attached DMG is an Intel build, for testing.
 
 `docs/manual` is the only copy of the user manual: the app and the README on `main` both show it. A
 change the user can see updates its page in the same commit. A new page needs a line in the list in

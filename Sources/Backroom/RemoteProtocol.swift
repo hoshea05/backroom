@@ -240,7 +240,7 @@ enum RemoteProtocol {
         let allProjects = projectList.compactMap { Project.fromJSON($0) }
         let providers = ((json["providers"] as? [Any]) ?? []).compactMap { Provider.fromJSON($0) }
         let prefs = JSONHelp.dict(json["prefs"]) ?? [:]
-        let effortRaw = Effort(rawValue: JSONHelp.str(prefs["effort"]) ?? "")?.rawValue ?? Effort.standard.rawValue
+        let effortRaw = (Effort(wire: JSONHelp.str(prefs["effort"]) ?? "") ?? .natural).rawValue
         let modeRaw = PermissionMode(rawValue: JSONHelp.str(prefs["permMode"]) ?? "")?.rawValue ?? PermissionMode.auto.rawValue
         let activeProviderId = (JSONHelp.str(json["activeProviderId"]) ?? JSONHelp.str(prefs["activeProvider"]) ?? "")
             .flatMap(UUID.init(uuidString:))
@@ -401,7 +401,7 @@ extension ClaudeSession {
             "activeSeconds": activeSeconds,
             "compacting": compacting,
             "mode": mode.rawValue,
-            "effort": effort.rawValue,
+            "effort": effort.wire,
             "stepsPerTurn": stepsPerTurn,
             "draft": draft,
             "queue": queueOut,
@@ -544,7 +544,7 @@ extension ClaudeSession {
         activeSeconds = JSONHelp.num(json["activeSeconds"]) ?? 0
         compacting = JSONHelp.bool(json["compacting"])
         if let raw = JSONHelp.str(json["mode"]), let m = PermissionMode(rawValue: raw) { mode = m }
-        if let raw = JSONHelp.str(json["effort"]), let e = Effort(rawValue: raw) { effort = e }
+        if let raw = JSONHelp.str(json["effort"]), let e = Effort(wire: raw) { effort = e }
         stepsPerTurn = JSONHelp.num(json["stepsPerTurn"]) ?? 15
         draft = JSONHelp.str(json["draft"]) ?? ""
     }
@@ -652,7 +652,7 @@ extension AppStore {
         var paceVal: Any = NSNull()
         if let p = UsageLog.combinedPace() { paceVal = ["perDay": p.perDay, "days": p.days] }
         let prefs: [String: Any] = [
-            "effort": effortRaw,
+            "effort": localEffort.wire,
             "permMode": modeRaw,
             "activeProvider": activeProviderRaw,
             "allowBypass": defaults.bool(forKey: "allowBypass"),
@@ -862,14 +862,14 @@ extension AppStore {
             return NSNull()
         case "setEffort":
             // Toolbar picker: Effort belongs to the active conversation (saved per session).
-            if let raw = payload as? String, let e = Effort(rawValue: raw) {
+            if let raw = payload as? String, let e = Effort(wire: raw) {
                 if let s = localActiveSessionForDispatch() { s.setEffort(e) }
                 objectWillChange.send()
             }
             return NSNull()
         case "setDefaultEffort":
             // Settings: the default for new conversations.
-            if let raw = payload as? String, let e = Effort(rawValue: raw) {
+            if let raw = payload as? String, let e = Effort(wire: raw) {
                 effortRaw = e.rawValue
                 objectWillChange.send()
             }

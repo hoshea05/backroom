@@ -6,7 +6,11 @@
 
 | 选项 | 作用 |
 |---|---|
-| Effort | 新对话默认的[细致程度](effort.md) |
+| Stops | 新对话默认[什么时候停下来等你](effort.md) |
+| One stretch of work takes at most … minutes | 连续做多久就要自查，默认 8 分钟 |
+| and changes at most … lines | 改多少行就要自查，默认 150 行 |
+| and starts at most … sub-agents | 一次最多叫几个帮手，默认 1 个，帮手很花钱 |
+| Wait for me after … minutes on its own | 你不在时最多自己做多久，默认 30 分钟 |
 | Text size | 字的大小，也可以用 ⌘+ 和 ⌘− |
 | Allow bypass permissions | 允许使用“什么都不问”的模式。关掉后，正在用它的对话会回到 Auto |
 | Remote access (Tailscale) | 让你的其他电脑控制这一台，见[远程控制](remote.md) |

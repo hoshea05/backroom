@@ -12,7 +12,7 @@ Backroom 让 Claude Code 用更便宜的模型（默认 DeepSeek）替你干活�
 4. [任务：从交代到合并](tasks.md)
 5. [对话：发消息、附件、旁聊](chat.md)
 6. [权限：什么会先问你](permissions.md)
-7. [Effort：做事的细致程度](effort.md)
+7. [Effort 和 Stops：想多深，什么时候停](effort.md)
 8. [费用和信息栏](usage.md)
 9. [设置](settings.md)
 10. [远程控制另一台电脑](remote.md)

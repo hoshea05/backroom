@@ -7,9 +7,12 @@ enum ClaudeFlags {
     private static var snapshot = false
     private static var agentsFlag = false
     private static var replay = false
+    private static var effortFlag = false
 
     static var promptSnapshot: Bool { lock.lock(); defer { lock.unlock() }; return snapshot }
     static var agents: Bool { lock.lock(); defer { lock.unlock() }; return agentsFlag }
+    /// The thinking depth is an option, which sub-agents can differ from.
+    static var effort: Bool { lock.lock(); defer { lock.unlock() }; return effortFlag }
     /// Claude Code says when it has read a message, so one can be sent while it works.
     static var replayMessages: Bool { lock.lock(); defer { lock.unlock() }; return replay }
 
@@ -29,6 +32,7 @@ enum ClaudeFlags {
         lock.lock()
         snapshot = text.contains("--system-prompt-snapshot")
         replay = text.contains("--replay-user-messages")
+        effortFlag = text.contains("--effort ")
         agentsFlag = text.contains("--agents ")
         lock.unlock()
     }

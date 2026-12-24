@@ -84,6 +84,14 @@ struct ContentView: View {
     }
 }
 
+/// Auto, or one fixed thinking depth.
+struct ThinkingChoices: View {
+    var body: some View {
+        Text("Auto").tag(Thinking?.none)
+        ForEach(Thinking.allCases, id: \.self) { Text($0.label).tag(Thinking?.some($0)) }
+    }
+}
+
 struct ChatView: View {
     @Environment(\.textZoom) private var textZoom
     @EnvironmentObject var store: AppStore
@@ -119,6 +127,9 @@ struct ChatView: View {
                 ChangesView(task: task) { showChanges = false }
             } else {
                 conversation
+            }
+            if let taskID, let task = store.task(taskID), task.plan != nil, session.pending.isEmpty {
+                PlanCard(task: task, session: session, showChanges: $showChanges)
             }
             // Also while looking at the changes: the agent waits for the answer.
             if let req = session.pending.first {
@@ -169,11 +180,22 @@ struct ChatView: View {
         .navigationSubtitle(project.path.replacingOccurrences(of: store.homePath, with: "~"))
         .toolbar {
             ToolbarItemGroup {
-                Picker("Effort", selection: Binding(get: { session.effort }, set: { session.setEffort($0) })) {
-                    ForEach(Effort.allCases) { Text($0.label).tag($0).help($0.help) }
+                Menu {
+                    // Another machine only takes the second choice.
+                    if !store.isRemote, session.role != .triage {
+                        Picker("Effort", selection: Binding(get: { session.fixedThinking }, set: { session.fixThinking($0) })) {
+                            ThinkingChoices()
+                        }
+                        .pickerStyle(.inline)
+                    }
+                    Picker("Stops", selection: Binding(get: { session.effort }, set: { session.setEffort($0) })) {
+                        ForEach(Effort.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Text("Effort: \(session.fixedThinking?.label ?? "Auto")\(session.effort == .steps ? " · stops after every part" : "")")
                 }
-                .pickerStyle(.segmented)
-                .help(session.effort.help + " (this conversation only)")
+                .help("Effort: how deep it thinks; Auto decides for each message and part.\nStops: \(session.effort.help)")
                 TerminalPicker()
                 if store.activeProvider.offPeakHalfPrice { RateBadge() }
                 ManualToolbarButton()
@@ -701,7 +723,9 @@ struct ItemView: View, Equatable {
             .background(RoundedRectangle(cornerRadius: 12).fill(theme.userBubble))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(theme.userBubbleBorder))
         case .assistant(_, let text):
-            VStack(alignment: .leading, spacing: 4) {
+            // A plan is shown as a card, not as the data it came in.
+            let text = TaskPlan.visible(text)
+            if !text.isEmpty { VStack(alignment: .leading, spacing: 4) {
                 MarkdownView(text: text)
                 Button {
                     NSPasteboard.general.clearContents()
@@ -709,7 +733,7 @@ struct ItemView: View, Equatable {
                 } label: { Label("Copy", systemImage: "doc.on.doc").ui(12) }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
-            }
+            } }
         case .tool(_, let name, let summary, let result, let isError):
             VStack(alignment: .leading, spacing: 4) {
                 Button {

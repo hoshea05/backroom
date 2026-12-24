@@ -85,7 +85,49 @@ final class ClaudeSession: ObservableObject {
     @Published var compacting = false
     @Published var mode: PermissionMode = .auto
     /// Effort chosen for this conversation (saved per session; new sessions start from Settings).
-    @Published var effort: Effort = .standard
+    @Published var effort: Effort = .natural
+    /// Thinking depth right now. Automatic unless the owner picked one.
+    private(set) var thinking = Thinking.low
+    /// The owner's choice for this conversation; nil = automatic.
+    @Published private(set) var fixedThinking: Thinking?
+    var onThinkingChange: ((Thinking?) -> Void)?
+    /// Says how hard a message of the owner is. Asked while Claude already works on it.
+    var judgeDepth: ((String) async -> Thinking)?
+    /// Counts the owner's messages, so a late answer about an old one is ignored.
+    private var ownerTurn = 0
+    private var startedThinking: Thinking?
+    /// How long it may work before it has to hand back; nil = no limit.
+    var workLimit: (() -> WorkLimit)?
+    /// Work since the owner last said something: time at work and lines written.
+    @Published private(set) var stretchSeconds = 0.0
+    @Published private(set) var stretchLines = 0
+    /// Work since the owner last took part, over all stretches.
+    private(set) var aloneSeconds = 0.0
+    private var stretchAgents = 0
+    /// Tool calls of sub-agents over the limit; they are stopped as soon as they have an id.
+    private var extraAgents: Set<String> = []
+    /// How often the limit is looked at, and how long Claude has to wrap up (tests use less).
+    var limitTick = 5.0
+    var limitGrace = 60.0
+    private var limitTask: Task<Void, Never>?
+    private var wrapUpAt: Date?
+    /// The request to wrap up, until Claude Code has read it.
+    private var wrapUpID: String?
+    private var limitReason: String?
+
+    enum TurnOutcome: Equatable { case finished, stopped, failed, limit(String)
+        /// Ended by itself, but only because it was asked to.
+        case wrappedUp
+    }
+    private(set) var turnOutcome = TurnOutcome.finished
+    /// What Claude wrote in the current or last turn.
+    private(set) var turnText = ""
+    /// Its last sub-agent ended while no turn was running.
+    var onIdle: (() -> Void)?
+    /// Why Auto has to ask before this file is edited; nil = no reason.
+    var editGate: ((String) -> String?)?
+    /// Files the owner allowed although `editGate` asked.
+    private var allowedEdits: Set<String> = []
     /// Session key of the remote snapshot currently shown by a proxy session (nil until a
     /// full snapshot is applied); used to reject patches built for another conversation.
     var remoteProxyKey: String?
@@ -163,7 +205,7 @@ final class ClaudeSession: ObservableObject {
     private var runID = 0
     /// Auto mode checks still waiting for a verdict (request ids).
     private var judging: Set<String> = []
-    private var lastUsage: [String: [String: Any]] = [:]
+    private var meter = UsageMeter()
     private var startedEffort: Effort?
 
     /// One content block streamed with `--include-partial-messages`. Deltas accumulate in
@@ -292,18 +334,20 @@ final class ClaudeSession: ObservableObject {
         let setup = agentSetup?() ?? AgentSetup()
         startedSetup = setup
         // Triage follows its own steps, not the ones for changing code.
-        let extra = [role == .triage ? nil : effort.protocolText, task?.prompt, setup.prompt].compactMap { $0 }
+        let extra = [role == .triage ? nil : effort.protocolText(inTask: task != nil, limit: workLimit?() ?? WorkLimit()), task?.prompt, setup.prompt].compactMap { $0 }
         if !extra.isEmpty { args += ["--append-system-prompt", extra.joined(separator: "\n\n")] }
         // Claude Code otherwise keeps the prompt of the conversation's first message, so a changed
         // Effort would only change the thinking depth and not the way of working.
         if ClaudeFlags.promptSnapshot { args += ["--system-prompt-snapshot", "off"] }
         if ClaudeFlags.agents, let agents = setup.agents { args += ["--agents", agents] }
         if ClaudeFlags.replayMessages { args.append("--replay-user-messages") }
+        if ClaudeFlags.effort { args += ["--effort", thinking.rawValue] }
         if let resume { args += ["--resume", resume] }
 
         var env = ProcessInfo.processInfo.environment
         env["CLAUDE_CONFIG_DIR"] = Paths.configDir
-        env["CLAUDE_CODE_EFFORT_LEVEL"] = effort.thinking
+        // The variable would also overrule the effort of every sub-agent.
+        env["CLAUDE_CODE_EFFORT_LEVEL"] = ClaudeFlags.effort ? nil : thinking.rawValue
         env["PATH"] = Self.loginPath
         env.removeValue(forKey: "ANTHROPIC_API_KEY")
         env.removeValue(forKey: "ANTHROPIC_AUTH_TOKEN")
@@ -364,10 +408,12 @@ final class ClaudeSession: ObservableObject {
         do {
             try p.run()
             process = p
+            meter.processStarted()
             stdin = inPipe.fileHandleForWriting
             running = true
             reportsTasks = false
             startedEffort = effort
+            startedThinking = thinking
             startedProvider = provider
             self.provider = provider
         } catch {
@@ -418,17 +464,61 @@ final class ClaudeSession: ObservableObject {
     /// Settings changed: restart on the same session so the next turn uses them.
     func ensure(effort: Effort, provider: Provider) {
         if running, effort == startedEffort, provider == startedProvider,
-           (agentSetup?() ?? AgentSetup()) == startedSetup { return }
+           (agentSetup?() ?? AgentSetup()) == startedSetup, applyThinking() { return }
         stop()
         start(effort: effort, provider: provider, resume: sessionID)
     }
 
+    /// Changes the thinking depth without a restart, which would end background commands.
+    private func applyThinking() -> Bool {
+        if thinking == startedThinking { return true }
+        guard ClaudeFlags.effort, write(["type": "control_request", "request_id": UUID().uuidString,
+                                         "request": ["subtype": "apply_flag_settings",
+                                                     "settings": ["effortLevel": thinking.rawValue]] as [String: Any]])
+        else { return false }
+        startedThinking = thinking
+        return true
+    }
+
+    /// The last turn had to stop because it got long. True once, so nobody answers it twice.
+    func takeLimit() -> Bool {
+        switch turnOutcome {
+        case .limit, .wrappedUp: turnOutcome = .finished; return true
+        default: return false
+        }
+    }
+
     // MARK: Send
 
+    /// Who a message comes from, for the limits: the owner, or Backroom itself, which goes on with
+    /// the same stretch of work or starts the next one.
+    enum Stretch { case owner, same, next }
+
+    /// The owner picks the thinking depth, or leaves it to Backroom (nil).
+    func fixThinking(_ t: Thinking?) {
+        guard remoteBridge == nil, t != fixedThinking else { return }
+        fixedThinking = t
+        onThinkingChange?(t)
+        useDepth(t ?? .low)
+    }
+
+    /// For a conversation that is opened again.
+    func restoreThinking(_ t: Thinking?) {
+        fixedThinking = t
+        thinking = t ?? thinking
+    }
+
+    /// Also while Claude works: it counts from the next step on.
+    private func useDepth(_ t: Thinking) {
+        thinking = fixedThinking ?? t
+        if running { _ = applyThinking() }
+    }
+
+    /// `depth`: how hard the work is, when that is known already.
     /// Returns false when the message was not sent, so the caller can keep the text. A remote
     /// terminal answers later: `onFailed` runs if it never got there.
     @discardableResult
-    func send(_ text: String, images: [Attachment] = [], effort: Effort, provider: Provider,
+    func send(_ text: String, images: [Attachment] = [], effort: Effort, provider: Provider, stretch: Stretch = .owner, depth: Thinking? = nil,
               onFailed: (() -> Void)? = nil) -> Bool {
         if let rb = remoteBridge { return rb.send(text: text, attachments: images, onFailed: onFailed) }
         if busy {
@@ -438,12 +528,26 @@ final class ClaudeSession: ObservableObject {
         interrupted = false
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !images.isEmpty else { return false }
+        if stretch == .owner || depth != nil { thinking = fixedThinking ?? depth ?? .low }
         ensure(effort: effort, provider: provider)
         guard running else { return false }
         let (content, pics, files) = Self.content(trimmed, images)
         guard write(["type": "user", "message": ["role": "user", "content": content] as [String: Any]]) else { return false }
         items.append(.user(text: trimmed, images: pics.map(\.data), files: files))
         if trimmed == "/compact" { compacting = true; compactTurn = true }
+        else {
+            if stretch != .same { resetStretch() }
+            if stretch == .owner { aloneSeconds = 0 }
+            ownerTurn += 1
+            if stretch == .owner, depth == nil, fixedThinking == nil, let judgeDepth {
+                let turn = ownerTurn
+                Task { [weak self] in
+                    let depth = await judgeDepth(trimmed)
+                    guard let self, self.ownerTurn == turn, self.busy, depth != .low else { return }
+                    self.useDepth(depth)
+                }
+            }
+        }
         beginTurn()
         return true
     }
@@ -452,7 +556,73 @@ final class ClaudeSession: ObservableObject {
         busy = true
         turnStart = Date()
         stepIDs = []
+        turnText = ""
         onTurnStart?()
+        watchLimit()
+    }
+
+    /// The plan in the last turn's text, handed out once.
+    func takePlan() -> [TaskPlan.Part]? {
+        guard let parts = TaskPlan.parse(turnText) else { return nil }
+        turnText = ""
+        return parts
+    }
+
+    // MARK: Limit
+
+    private func resetStretch() {
+        stretchSeconds = 0
+        stretchLines = 0
+        stretchAgents = 0
+        wrapUpAt = nil
+        limitReason = nil
+    }
+
+    /// Counts while an agent works. Time in which it waits for the owner does not count.
+    private func watchLimit() {
+        guard limitTask == nil, workLimit != nil else { return }
+        limitTask = Task { @MainActor [weak self] in
+            var last = Date()
+            while let tick = self?.limitTick {
+                try? await Task.sleep(nanoseconds: UInt64(tick * 1_000_000_000))
+                guard let self, self.isThinking else { break }
+                let now = Date()
+                // A Mac that was asleep did not work.
+                if self.pending.isEmpty, !self.compactTurn {
+                    let worked = min(now.timeIntervalSince(last), tick * 2)
+                    self.stretchSeconds += worked
+                    self.aloneSeconds += worked
+                }
+                last = now
+                self.checkLimit(now)
+            }
+            self?.limitTask = nil
+        }
+    }
+
+    /// Close to the limit Claude is asked to wrap up; if it is still at work past the limit, it is stopped.
+    private func checkLimit(_ now: Date) {
+        guard let limit = workLimit?(), !compactTurn, pending.isEmpty else { return }
+        let used = limit.used(seconds: stretchSeconds, lines: stretchLines)
+        guard let asked = wrapUpAt else {
+            guard used >= 0.8 else { return }
+            wrapUpAt = now
+            guard busy, ClaudeFlags.replayMessages else { return }
+            let id = UUID().uuidString.lowercased()
+            let text = Self.hintPrefix + "\n" + limit.wrapUp + "\n</backroom-hint>"
+            if write(["type": "user", "uuid": id, "message": ["role": "user", "content": text]]) {
+                wrapUpID = id
+                items.append(.note(text: "Time for a check: Claude was asked to finish its step"))
+            }
+            return
+        }
+        guard used >= 1, now.timeIntervalSince(asked) >= limitGrace else { return }
+        wrapUpAt = now
+        let reason = limit.reason(seconds: stretchSeconds, lines: stretchLines)
+        if limitReason == nil { items.append(.note(text: "Stopped by Backroom: \(reason)")) }
+        limitReason = reason
+        for t in bgTasks where t.role != nil { _ = stopProcess("bg-" + t.id) }
+        if busy { interrupt() }
     }
 
     /// A message the way Claude Code takes it: pictures inline, other files by path.
@@ -542,8 +712,11 @@ final class ClaudeSession: ObservableObject {
 
     /// Claude Code has read a message that was sent while it worked: it is part of the chat now.
     private func delivered(_ id: String) {
+        if id == wrapUpID { wrapUpID = nil; return }
         guard let i = queue.firstIndex(where: { $0.id == id }) else { return }
         let q = queue.remove(at: i)
+        resetStretch()
+        aloneSeconds = 0
         let (_, pics, files) = Self.content(q.text, q.attachments)
         items.append(.user(text: q.text, images: pics.map(\.data), files: files))
     }
@@ -601,7 +774,7 @@ final class ClaudeSession: ObservableObject {
     func setEffort(_ e: Effort) {
         if let rb = remoteBridge {
             effort = e
-            rb.fire("setEffort", e.rawValue)
+            rb.fire("setEffort", e.wire)
             return
         }
         guard e != effort else { return }
@@ -685,6 +858,7 @@ final class ClaudeSession: ObservableObject {
         if allow {
             inner = ["behavior": "allow", "updatedInput": req.input]
             if always, !req.suggestions.isEmpty { inner["updatedPermissions"] = req.suggestions }
+            if let f = Self.editedFile(req.toolName, req.input) { allowedEdits.insert(f) }
         } else {
             inner = ["behavior": "deny", "message": "The owner denied this action in Backroom."]
         }
@@ -699,6 +873,12 @@ final class ClaudeSession: ObservableObject {
         items.append(.note(text: (allow ? "Allowed: " : "Denied: ") + req.toolName))
     }
 
+    /// The file an edit tool is about to change; nil for other tools.
+    private static func editedFile(_ tool: String, _ input: Any) -> String? {
+        guard AutoJudge.editTools.contains(tool), let d = input as? [String: Any] else { return nil }
+        return (d["file_path"] as? String) ?? (d["notebook_path"] as? String)
+    }
+
     /// Answers an AskUserQuestion request: allows the tool with `answers` merged into its input.
     func answerQuestion(_ req: PermissionRequest, answers: [String: String]) {
         if let rb = remoteBridge {
@@ -710,6 +890,7 @@ final class ClaudeSession: ObservableObject {
                "response": ["subtype": "success", "request_id": req.id,
                             "response": ["behavior": "allow", "updatedInput": updated]]])
         pending.removeAll { $0.id == req.id }
+        aloneSeconds = 0
         let summary = answers.map { "\($0.key) → \($0.value)" }.joined(separator: "; ")
         items.append(.note(text: "Answered: " + String(summary.prefix(160))))
     }
@@ -946,6 +1127,7 @@ final class ClaudeSession: ObservableObject {
                 case "text":
                     let t = (block["text"] as? String) ?? ""
                     if t.isEmpty || isSub { continue }
+                    if !replaying { turnText += t + "\n" }
                     if let (idx, sb) = takeStreamBlock(mid: mid, kind: "text") {
                         streamBlocks[idx]?.finalized = true
                         streamBlocks[idx]?.text = t
@@ -971,7 +1153,9 @@ final class ClaudeSession: ObservableObject {
                         outputs.removeAll { $0 == f }
                         outputs.append(f)
                     }
-                    ToolMeta.store["t-" + tid] = ToolMeta.make(raw, input, detail: Self.detail(raw, input))
+                    let meta = ToolMeta.make(raw, input, detail: Self.detail(raw, input))
+                    ToolMeta.store["t-" + tid] = meta
+                    if !replaying, meta.added + meta.removed > 0 { stretchLines += meta.added + meta.removed }
                     items.append(.tool(id: tid, name: name, summary: Self.summary(name, input),
                                        result: nil, isError: false))
                     if !replaying {
@@ -979,6 +1163,11 @@ final class ClaudeSession: ObservableObject {
                         if !isSub { mainTools[tid] = raw }
                         if !isSub, raw == "Agent" || raw == "Task" {
                             runningRoles[tid] = (input["subagent_type"] as? String) ?? "general-purpose"
+                            stretchAgents += 1
+                            if let limit = workLimit?(), stretchAgents > limit.agents {
+                                extraAgents.insert(tid)
+                                items.append(.note(text: "Stopped a sub-agent: at most \(limit.agents) per part"))
+                            }
                         }
                         if raw == "Bash", (input["run_in_background"] as? Bool) == true {
                             backgroundRequested.insert(tid)
@@ -1044,6 +1233,12 @@ final class ClaudeSession: ObservableObject {
                 Self.markDock("!")
                 return
             }
+            if mode == .auto, let f = Self.editedFile(name, input), !allowedEdits.contains(f), let why = editGate?(f) {
+                request.reason = why
+                pending.append(request)
+                Self.markDock("!")
+                return
+            }
             if mode == .auto {
                 let dict = input as? [String: Any] ?? [:]
                 let path = project.path, prov = provider, task = task, file = allowedFile
@@ -1081,9 +1276,17 @@ final class ClaudeSession: ObservableObject {
             finishRunningTools()
             if !wasCompacting, !stepIDs.isEmpty { stepsPerTurn = stepsPerTurn * 0.6 + Double(stepIDs.count) * 0.4 }
             if let t = turnStart { activeSeconds += Date().timeIntervalSince(t); turnStart = nil }
+            // Not read before the turn ended: it would start a turn of its own.
+            if let id = wrapUpID { takeBack(id); wrapUpID = nil }
+            if !wasCompacting {
+                if let limitReason { turnOutcome = .limit(limitReason) }
+                else if wasInterrupted { turnOutcome = .stopped }
+                else if (o["is_error"] as? Bool) == true, !redirected { turnOutcome = .failed }
+                else { turnOutcome = wrapUpAt == nil ? .finished : .wrappedUp }
+            }
             onTurnEnd?()
             if let mu = o["modelUsage"] as? [String: [String: Any]] {
-                addCost(mu)
+                addCost(o)
                 let w = mu.values.compactMap { $0["contextWindow"] as? Int }.max() ?? 0
                 if w > 0 { contextWindow = w }
             }
@@ -1198,6 +1401,15 @@ final class ClaudeSession: ObservableObject {
     private func taskEvent(_ kind: String, _ o: [String: Any]) {
         guard !replaying else { return }
         let id = (o["task_id"] as? String) ?? ""
+        let wasThinking = isThinking
+        defer {
+            // Claude Code usually answers with a turn of its own; without one nobody else would notice.
+            if wasThinking, !isThinking {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                    MainActor.assumeIsolated { if let self, !self.isThinking { self.onIdle?() } }
+                }
+            }
+        }
         switch kind {
         case "background_tasks_changed":
             reportsTasks = true
@@ -1214,6 +1426,7 @@ final class ClaudeSession: ObservableObject {
             // A sub-agent's own commands belong to its row.
             if (o["owned_by_subagent"] as? Bool) == true { return }
             let tool = (o["tool_use_id"] as? String) ?? ""
+            if extraAgents.remove(tool) != nil { _ = stopProcess("bg-" + id) }
             if (o["is_backgrounded"] as? Bool) == false {
                 movable.insert(id)
                 if moveWhenPossible { moveToBackground() }
@@ -1266,17 +1479,14 @@ final class ClaudeSession: ObservableObject {
         return ns.substring(with: r)
     }
 
-    /// modelUsage is cumulative per process; charge only the growth.
-    private func addCost(_ mu: [String: [String: Any]]) {
+    /// Charges what is new in a `result` (see UsageMeter).
+    private func addCost(_ result: [String: Any]) {
         let mult = provider.offPeakHalfPrice ? Pricing.multiplier() : 1.0
         var added = 0.0
-        for (model, u) in mu {
-            var delta: [String: Any] = [:]
-            for key in ["inputTokens", "cacheReadInputTokens", "outputTokens"] {
-                let now = (u[key] as? Double) ?? 0
-                let before = (lastUsage[model]?[key] as? Double) ?? 0
-                delta[key] = now >= before ? now - before : now
-            }
+        let new = meter.charge(result) {
+            UsageMeter.savedTotal(sessionID.flatMap { SessionIndex.transcript($0, workdir: project.path) })
+        }
+        for (model, delta) in new {
             let cost = Pricing.cost(provider.price(for: model), usage: delta) * mult
             costCNY += cost
             added += cost
@@ -1284,7 +1494,6 @@ final class ClaudeSession: ObservableObject {
             tokensCached += (delta["cacheReadInputTokens"] as? Double) ?? 0
             tokensOut += (delta["outputTokens"] as? Double) ?? 0
         }
-        lastUsage = mu
         if provider.baseURL.contains("api.deepseek.com") { UsageLog.add(added) }
     }
 

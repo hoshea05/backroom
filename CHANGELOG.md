@@ -6,14 +6,24 @@ never rewritten.
 
 ## [Unreleased]
 ### Added
+- Claude asks only when it matters, and checks itself: after 8 minutes or 150 changed lines it has to compare its
+  work with your request before it goes on. After 30 minutes without you it waits. At most one sub-agent per
+  stretch. The limits are in Settings → General.
+- In a task, larger work is split into parts. Backroom runs the project's check after each one, lets Claude repair
+  a failure once, and stops when it fails again. **Undo this part** takes back one part.
+- **Stops → After every part** shows a plan first and waits for you before each part.
 - Manual (⌘?, or the question mark in the toolbar): a page for every part of Backroom, with search and
   links between the pages. It is in Chinese, comes with the app and works offline. The same pages are
   on GitHub in `docs/manual`.
 ### Changed
+- **Effort** is now how deep the model thinks: **Auto** (default) rates each message and part, or pick Low, High or
+  Max. It replaces Quick / Standard / Thorough; Thorough asked for "medium", which DeepSeek takes for "high" on every step.
 - The FAQ is now only in the Help menu.
 ### Fixed
 - Long conversations scrolled slowly and the input did not answer. The chat now shows the newest part;
   **Show earlier messages** at the top adds more.
+- Continuing a conversation after Backroom was restarted charged all its earlier turns again, so the
+  cost was too high and the balance seemed to last shorter. Days already recorded are not changed.
 
 ## [0.4.0] - 2026-12-23
 ### Added

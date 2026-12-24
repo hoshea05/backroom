@@ -10,6 +10,7 @@ on:
       - 'Package.*'
       - 'assets/**'
       - 'scripts/**'
+      - 'docs/manual/**'
       - '.github/workflows/mac.yml'
   pull_request:
     branches: [mac/dev]
@@ -36,10 +37,12 @@ jobs:
         timeout-minutes: 5
         run: |
           status=0
-          for t in PROTOCOL STREAM APPLY_STATE SAFETY TASKS TEAM QUEUE MERGE MANUAL; do
+          for t in PROTOCOL STREAM APPLY_STATE SAFETY TASKS TEAM QUEUE MERGE PLAN MANUAL; do
             echo "== $t"
             env BACKROOM_SELFTEST_DIR="$(mktemp -d)" "BACKROOM_SELFTEST_$t=1" .build/debug/Backroom || status=1
           done
+          echo "== COST"
+          env BACKROOM_SELFTEST_DIR="$(mktemp -d)" BACKROOM_SELFTEST_COST=1 .build/debug/Backroom || status=1
           exit $status
       - run: ./scripts/build-app.sh --dmg
       - uses: actions/upload-artifact@v4

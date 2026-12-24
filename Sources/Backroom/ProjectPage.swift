@@ -238,7 +238,8 @@ struct NewWorkPage: View {
     @State private var request = ""
     @State private var base = ""
     @State private var setup = ""
-    @State private var effort = Effort.standard
+    @State private var effort = Effort.natural
+    @State private var thinking: Thinking?
     @State private var repo: GitWorktree.Repo?
     @State private var problem: String?
     @FocusState private var typing: Bool
@@ -263,10 +264,17 @@ struct NewWorkPage: View {
                     }
                     GridRow {
                         Text("Effort")
-                        Picker("Effort", selection: $effort) {
+                        Picker("Effort", selection: $thinking) { ThinkingChoices() }
+                            .labelsHidden().pickerStyle(.segmented).frame(maxWidth: 260, alignment: .leading)
+                            .help("How deep it thinks. Auto decides for each message and part.")
+                    }
+                    GridRow {
+                        Text("Stops")
+                        Picker("Stops", selection: $effort) {
                             ForEach(Effort.allCases) { Text($0.label).tag($0) }
                         }
                         .labelsHidden().pickerStyle(.segmented).frame(maxWidth: 260, alignment: .leading)
+                        .help(effort.help)
                     }
                     GridRow {
                         Text("Start from")
@@ -358,7 +366,7 @@ struct NewWorkPage: View {
         store.saveTaskSettings(project.id, base: base, setup: setup)
         let text = text
         store.composeDrafts[project.id] = nil
-        problem = store.createTask(in: project, repo: repo, request: text, base: base, effort: effort,
+        problem = store.createTask(in: project, repo: repo, request: text, base: base, effort: effort, thinking: thinking,
                                    role: role, taken: Set(repo.branches))
         if problem != nil { store.composeDrafts[project.id] = request }
     }

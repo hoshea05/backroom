@@ -78,90 +78,100 @@ enum ProjectStore {
     }
 }
 
-// MARK: - Effort (how much checking a task gets)
+// MARK: - Effort (how far Claude goes on its own)
 
+/// How deep the model thinks. DeepSeek knows these three; it takes "medium" for "high".
+enum Thinking: String, Codable, CaseIterable {
+    case low, high, max
+    var label: String { rawValue.capitalized }
+    var raised: Thinking { self == .low ? .high : .max }
+}
+
+/// When Claude hands back to the owner. How deep it thinks is a separate choice, automatic by default.
 enum Effort: String, CaseIterable, Identifiable {
-    case quick, standard, thorough
+    case natural, steps
     var id: String { rawValue }
 
-    var label: String {
-        switch self {
-        case .quick: return "Quick"
-        case .standard: return "Standard"
-        case .thorough: return "Thorough"
-        }
-    }
+    var label: String { self == .natural ? "When it matters" : "After every part" }
 
     var help: String {
         switch self {
-        case .quick: return "Just do it, with a one-line progress note after each step. Low thinking. Questions, one-line fixes, running a script."
-        case .standard: return "Asks a direction card when the task is unclear; 2-line plan, build, run tests; re-reads its own diff once instead of calling a reviewer. Low thinking. Everyday changes, small fixes."
-        case .thorough: return "Asks a direction card when the task is unclear; short plan, build; one fast reviewer when the diff is over ~20 lines. Progress notes as it goes. Medium thinking. Everyday changes, small features."
+        case .natural: return "Just works, and asks only about real choices or when it is not sure. After each stretch it checks itself, and stops when something is wrong."
+        case .steps: return "Shows a plan for larger work, and waits for you before every part."
+        }
+    }
+
+    /// Other machines (Windows, older versions) still have three levels.
+    var wire: String { self == .natural ? "standard" : "thorough" }
+    init?(wire: String) {
+        switch wire {
+        case "quick", "standard": self = .natural
+        case "thorough": self = .steps
+        default: return nil
         }
     }
 
     /// Does the work.
     func worker(_ p: Provider) -> String { p.mainModel }
 
-    /// Model thinking effort passed to Claude Code.
-    var thinking: String {
-        switch self {
-        case .quick: return "low"
-        case .standard: return "low"
-        case .thorough: return "medium"
-        }
-    }
-
-    /// Appended to Claude Code's system prompt. Subagents default to the fast model;
-    /// no level uses the pro model by default.
-    var protocolText: String? {
-        // Every level reports as it goes, so the owner can redirect early.
-        let reporting = """
-        WORKING STYLE (set by the owner in the Backroom app):
-        - Keep the owner posted while you work: after each meaningful step write ONE short line of plain text,
-          e.g. "Step 2/4 done: ETA math in UsageLog.swift. Next: info panel." No long prose between steps.
-        - If the plan changes, you take a detour, or something unexpected happens, say so in one line before continuing.
+    /// Appended to Claude Code's system prompt. Subagents default to the fast model.
+    func protocolText(inTask: Bool, limit: WorkLimit) -> String {
+        let asking = self == .natural ? """
+        HOW YOU WORK (set by the owner in the Backroom app). Be like a capable colleague:
+        - Do the obvious thing without asking, and never ask for permission to go on. Small decisions are yours: take the usual
+          choice and mention it in half a line.
+        - Ask when the answer changes the result and you cannot find it yourself: approaches with really different outcomes, an
+          unclear goal, or something very complex or hard to take back. Ask once, with the AskUserQuestion tool: 2-4 concrete
+          options, recommended first, each with its trade-off.
+        - Do not run in the wrong direction for long. After about \(limit.minutes) minutes or \(limit.lines) changed lines Backroom asks you
+          to stop and check yourself. If you notice earlier that something does not fit, stop and say so.
+        """ : """
+        HOW YOU WORK (set by the owner in the Backroom app). The owner wants to see every part before the next one:
+        - Work in small parts of at most \(limit.minutes) minutes and \(limit.lines) changed lines. After a part, stop and hand back.
+        - If the request is unclear, or there is more than one reasonable approach, ask with the AskUserQuestion tool
+          (2-4 concrete options, recommended first, each with its trade-off) before you change anything.
         """
-        let common = reporting + "\n" + """
-        REVIEW MODE (set by the owner in the Backroom app). For any task that changes files:
-        - First read the project's CLAUDE.md, CLAUDE.local.md and the docs they point to. Follow documented scripts step by step.
-        - Run the project's own build/test command after changes and report the real output.
+        let common = asking + "\n" + """
+        - After each meaningful step write ONE short line of plain text about what you did and what is next. If you take a
+          detour or something unexpected happens, say so before you go on.
+        - State only what you checked: name the file and line, or the command and its real output. If you are not sure, say so.
+          Never guess names, versions, options or results.
+        - Before the first change read the project's CLAUDE.md, CLAUDE.local.md and the docs they point to. Follow documented
+          scripts step by step.
         - Before git push, app uploads or any other outward action, stop and ask the owner, unless the owner's
           own global CLAUDE.md allows that exact action without asking.
-        - Reviewer subagents get the plan or diff plus the relevant rules, review independently, and report only concrete problems.
-        - Finish with a short table: each review finding, verdict (fixed / rejected with reason).
-        Run every step of this mode for ANY task that writes or edits files, however small it looks.
-        Skip the steps only for pure questions, or when the owner's message says "quick".
-        Use the Agent/Task tool for subagents. Subagents default to the fast model.
+        - Start at most \(limit.agents) subagent\(limit.agents == 1 ? "" : "s") (Agent/Task tool) per part; Backroom stops any more. Subagents are expensive, so do
+          reading and searching yourself. They default to the fast model. The owner asks you to start one with effort "high" for a
+          single hard question, such as a bug whose cause is unclear. Reviewer subagents get the diff and the relevant rules
+          and report only concrete problems, each with file and line.
         """
-        switch self {
-        case .quick:
-            return reporting
-        case .standard:
-            return common + """
+        guard inTask else {
+            return self == .natural ? common : common + """
 
-            Mode STANDARD:
-            0. Direction: restate the task in 1-2 lines. If the request is unclear, or there is more than one reasonable approach,
-               ask with the AskUserQuestion tool (2-4 concrete options, recommended first, each with its trade-off) and wait.
-               Otherwise start right away.
-            1. Write a short plan (2 lines at most), then implement. Run tests.
-            2. Re-read your own diff once against the request and project rules; fix real issues once.
-               Do not start reviewer subagents on this level.
-            """
-        case .thorough:
-            return common + """
-
-            Mode THOROUGH:
-            0. Direction: restate the task in 1-2 lines. If the request is unclear, or there is more than one reasonable approach,
-               ask with the AskUserQuestion tool (2-4 concrete options, recommended first, each with its trade-off) and wait.
-               Otherwise start right away.
-            1. Write a short plan yourself (3-6 lines), then implement. Run tests.
-            2. Check the size of your change (git diff --stat, or count the lines you wrote).
-               Over ~20 changed lines: one reviewer subagent (default fast model — do NOT pass opus) reviews the diff against the request and project rules.
-               20 lines or fewer: skip the subagent; re-read your own diff once against the request.
-            3. Fix real issues once.
+            - For work that needs more than one part, first list the parts and wait for the owner's go. Then do one part at a time.
+              After each part run the project's build or test command and report the real output.
             """
         }
+        return common + "\n\n" + TaskPlan.rules(wait: self == .steps)
+    }
+}
+
+/// How long one stretch of work may get before Claude has to hand back.
+struct WorkLimit: Equatable {
+    var minutes = 8
+    var lines = 150
+    /// Sub-agents it may start; each one reads the files again and costs accordingly.
+    var agents = 1
+    /// What Claude is told shortly before the limit.
+    var wrapUp = "Time for a stop, set by Backroom. Finish the step you are in, leave the code in a working state, and end your turn with at most 4 lines: what you did, what is left, what you are unsure about. Do not start anything new."
+
+    /// Time or lines used, as a share of what is allowed.
+    func used(seconds: Double, lines changed: Int) -> Double {
+        Swift.max(seconds / Double(minutes * 60), Double(changed) / Double(lines))
+    }
+
+    func reason(seconds: Double, lines changed: Int) -> String {
+        seconds >= Double(minutes * 60) ? "it took longer than \(minutes) minutes" : "it changed more than \(lines) lines"
     }
 }
 

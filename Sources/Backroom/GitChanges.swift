@@ -115,6 +115,11 @@ extension GitWorktree {
     static func changes(_ worktree: String, baseBranch: String, baseCommit: String, path: String) throws -> TaskChanges {
         let start = run(["merge-base", "refs/heads/" + baseBranch, "HEAD"], in: worktree, path: path)
         let from = start.ok ? start.out.trimmingCharacters(in: .whitespacesAndNewlines) : baseCommit
+        return try changes(worktree, from: from, to: snapshot(worktree, path: path), path: path)
+    }
+
+    /// The files as they are now, as a git tree. Touches neither the files nor the staging area.
+    static func snapshot(_ worktree: String, path: String) throws -> String {
         let index = NSTemporaryDirectory() + "backroom-index-" + UUID().uuidString
         defer { try? FileManager.default.removeItem(atPath: index) }
         let own = run(["rev-parse", "--path-format=absolute", "--git-path", "index"], in: worktree, path: path)
@@ -124,7 +129,20 @@ extension GitWorktree {
         guard add.ok else { throw Failure(add.message) }
         let tree = run(["write-tree"], in: worktree, path: path, env: env)
         guard tree.ok else { throw Failure(tree.message) }
-        let range = ["--no-color", "--no-ext-diff", "--no-textconv", "-M", from, tree.out.trimmingCharacters(in: .newlines), "--"]
+        return tree.out.trimmingCharacters(in: .newlines)
+    }
+
+    /// Puts the files back as they were in `tree`. What is there now is committed first, so it can
+    /// always be found again on the task's branch.
+    static func restore(_ worktree: String, to tree: String, name: String, path: String) throws {
+        try commitAll(worktree, message: "Before undoing: \(name)", path: path)
+        let r = run(["read-tree", "-u", "--reset", tree], in: worktree, path: path)
+        guard r.ok else { throw Failure(r.message) }
+        try commitAll(worktree, message: "Undo: \(name)", path: path)
+    }
+
+    static func changes(_ worktree: String, from: String, to tree: String, path: String) throws -> TaskChanges {
+        let range = ["--no-color", "--no-ext-diff", "--no-textconv", "-M", from, tree, "--"]
         let stat = run(["diff", "--numstat", "-z"] + range, in: worktree, path: path)
         guard stat.ok else { throw Failure(stat.message) }
         let patch = run(["diff"] + range, in: worktree, path: path)
