@@ -1,6 +1,6 @@
 'use strict';
-// What fills the window instead of a conversation: a project's own page (how it is set up, what
-// every agent is told, what was done), or what is in the way of a task. Mirrors ProjectPage.swift.
+// What fills the window instead of a conversation: a project's own page (how it is set up and
+// what every agent is told), its board (board.js), or what is in the way of a task. Mirrors ProjectPage.swift.
 
 const SETUP_FIELDS = [
   ['summary', 'About', 'What this project is', false],
@@ -37,7 +37,7 @@ function draftHtml(draft) {
       field('New tasks start from', team.baseBranch) +
       roles
     : `<div class="secondary small pre">${esc(draft.error || '')}</div>`;
-  const buttons = team ? b('acceptDraft', 'Use this setup', true) + b('openChat', 'Change it in the chat') : b('rewriteDraft', 'Have it written again', true);
+  const buttons = team ? b('acceptDraft', 'Use this setup', true) + b('openChat', 'Change it with Triage') : b('rewriteDraft', 'Have it written again', true);
   return `<section class="page-card"><div class="bold">${team ? 'Suggested setup' : 'The suggested setup cannot be read'}</div>${body}<div class="page-buttons">${buttons}${b('dropDraft', 'Dismiss')}</div></section>`;
 }
 
@@ -54,23 +54,9 @@ function setupHtml(setup) {
   return `<section><h2>Setup</h2>${rows.join('')}</section>`;
 }
 
-const NOTES_HTML = `<section><h2>Notes</h2><div class="secondary small">Every agent in this project is told this. You can also say it in the chat.</div>
+const NOTES_HTML = `<section><h2>Notes</h2><div class="secondary small">Every agent in this project is told this. You can also say it to Triage.</div>
   <textarea id="notes-text" class="text-input" rows="4"></textarea>
   <div id="notes-buttons" class="page-buttons hidden"><button type="button" class="primary-btn" data-do="saveNotes">Save</button><button type="button" class="plain-btn bordered" data-do="resetNotes">Cancel</button></div></section>`;
-
-function progressHtml(projectId) {
-  const open = tasksIn(projectId, true);
-  const closed = tasksIn(projectId, false);
-  const shown = ui.showAllClosed.has(projectId) ? closed : closed.slice(0, 10);
-  const day = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
-  const rows = [...open, ...shown].map(
-    (t) => `<div class="progress-row" data-do="openTask" data-menu="task" data-id="${esc(t.id)}">${dot(t.state, true, t.label)}
-      <div class="progress-text"><div class="ellipsis">${esc(t.title)}</div><div class="secondary small progress-words">${esc(taskWords(t))}</div></div>
-      <div class="progress-side"><div>${esc(t.label)}</div><div>${esc(day.format(t.closedAt || t.createdAt))}</div></div></div>`
-  );
-  const more = closed.length > shown.length ? `<button type="button" class="link-btn" data-do="toggleClosed">Show all (${closed.length})</button>` : '';
-  return `<section><h2>Progress</h2>${rows.join('') || '<div class="secondary">Nothing yet. Say in the chat what you want done.</div>'}${more}</section>`;
-}
 
 function rolesHtml(roles) {
   const rows = roles.map(
@@ -78,14 +64,14 @@ function rolesHtml(roles) {
       `<div class="role-row">${roleTag(r.name)}<span class="secondary small">${esc(r.description)}</span><span class="spacer"></span>${r.own ? '' : `<button type="button" class="link-btn" data-do="removeRole" data-name="${esc(r.name)}">Remove</button>`}</div>`
   );
   const open = ui.openRows.has('roles');
-  return `<section><button type="button" class="plain-btn fold-btn" data-do="toggleRoles">${icon(open ? 'chevronDown' : 'chevronRight', 11)}<span>Specialists the chat can call in (${roles.length})</span></button>${open ? rows.join('') : ''}</section>`;
+  return `<section><button type="button" class="plain-btn fold-btn" data-do="toggleRoles">${icon(open ? 'chevronDown' : 'chevronRight', 11)}<span>Who Triage can give work to, besides the coder (${roles.length})</span></button>${open ? rows.join('') : ''}</section>`;
 }
 
 function projectEntries(p) {
   const { draft, setup, roles } = S.team;
   const entries = [{ key: 'title', html: `<h1>${esc(p.name)}</h1>` }];
   if (draft) entries.push({ key: 'draft', html: draftHtml(draft) });
-  entries.push({ key: 'setup', html: setupHtml(setup) }, { key: 'notes', html: NOTES_HTML }, { key: 'progress', html: progressHtml(p.id) });
+  entries.push({ key: 'setup', html: setupHtml(setup) }, { key: 'notes', html: NOTES_HTML });
   if (roles.length) entries.push({ key: 'roles', html: rolesHtml(roles) });
   return entries;
 }
@@ -117,6 +103,7 @@ function renderPage() {
   if (!sel) entries = [{ key: 'none', html: messageHtml({ title: 'Start a task', detail: 'Pick a project or General on the left.' }) }];
   else if (t && taskMessage(t)) entries = [{ key: 'message-' + t.id, html: messageHtml(taskMessage(t)) }];
   else if (sel.kind === 'home' && S.team) entries = projectEntries(p);
+  else if (sel.kind === 'board') entries = boardEntries(p.id);
   if (!entries || sel.kind !== 'home' || editing.projectId !== p.id) editing = { projectId: p.id };
   page.classList.toggle('hidden', !entries);
   if (ui.pageKey !== S.selectionKey) {

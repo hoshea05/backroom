@@ -86,6 +86,11 @@ const flow = `
   await waitFor(() => document.querySelector('.prov-editor'), 'provider editor');
   out.providerName = document.querySelector('[data-prov-field="name"]').value;
   document.querySelector('[data-modal="close"]').click();
+  DO.openBoard({});
+  await waitFor(() => $('board-new'), 'board');
+  await act('addToBoard', { projectId: activeProject().id, title: 'Icons' });
+  await waitFor(() => document.querySelector('[data-menu="boardRow"]'), 'board item');
+  out.board = document.querySelector('[data-menu="boardRow"] .ellipsis').textContent;
   out.title = document.title;
   return out;
 })();

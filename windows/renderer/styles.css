@@ -2594,6 +2594,157 @@ textarea:focus-visible {
   font-size: calc(12px * var(--z));
   text-align: right;
 }
+
+/* ---------- The board ---------- */
+
+.board-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.board-title .small {
+  margin-top: 3px;
+}
+.board-count {
+  margin-left: 6px;
+  color: var(--secondary);
+  font-size: calc(12px * var(--z));
+  font-weight: 400;
+}
+.progress-row.still {
+  cursor: default;
+}
+.progress-row > .state-dot {
+  align-self: baseline;
+  position: relative;
+  top: -1px;
+}
+.board-mark {
+  flex: 0 0 7px;
+  display: inline-flex;
+  justify-content: center;
+  color: var(--secondary);
+}
+.board-date {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--secondary);
+  font: inherit;
+  font-size: calc(12px * var(--z));
+  cursor: pointer;
+}
+.board-date:hover {
+  color: var(--text);
+}
+.board-date.late {
+  color: var(--red);
+}
+.board-date.none {
+  opacity: 0;
+}
+.progress-row:hover .board-date.none,
+.board-date.none:focus-visible {
+  opacity: 1;
+}
+.board-add {
+  margin-top: -30px;
+  border-top: 1px solid var(--border-faint);
+}
+.board-add input {
+  width: 100%;
+  padding: 10px 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+}
+.board-add input::placeholder {
+  color: var(--placeholder);
+}
+.timeline-head {
+  display: flex;
+  align-items: center;
+}
+.timeline {
+  --names: 190px;
+}
+.time-rows {
+  position: relative;
+  padding-top: 20px;
+}
+.time-over {
+  position: absolute;
+  inset: 0 0 0 var(--names);
+  pointer-events: none;
+}
+.time-scale span {
+  position: absolute;
+  color: var(--secondary);
+  font-size: calc(10px * var(--z));
+  white-space: nowrap;
+}
+.time-today {
+  position: absolute;
+  top: 17px;
+  bottom: 0;
+  width: 1px;
+  background: var(--accent);
+  opacity: 0.7;
+}
+.time-row {
+  display: flex;
+  align-items: center;
+  height: calc(26px * var(--z));
+  cursor: pointer;
+}
+.time-row:hover {
+  background: var(--sidebar-hover);
+}
+.time-name {
+  flex: 0 0 var(--names);
+  padding-right: 12px;
+  overflow: hidden;
+  font-size: calc(12px * var(--z));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.time-track {
+  position: relative;
+  flex: 1;
+  height: 12px;
+}
+.time-bar {
+  position: absolute;
+  top: 0;
+  min-width: 6px;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+  opacity: 0.75;
+}
+.time-bar.quiet {
+  background: var(--secondary);
+}
+.time-bar.late {
+  background: var(--red);
+}
+.time-bar.green {
+  background: #34c759;
+}
+.date-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.date-line .text-input {
+  width: 160px;
+  margin-left: auto;
+}
+
 .fold-btn {
   display: flex;
   align-items: center;

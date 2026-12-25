@@ -158,6 +158,8 @@ class ClaudeSession extends EventEmitter {
     this.compactTurn = false;
     this.postCompact = 0;
     this.lastEvent = Date.now();
+    // What the owner has answered to questions, besides their messages.
+    this.answersGiven = [];
 
     this.provider = null;
     this.startedProvider = null;
@@ -1020,8 +1022,7 @@ class ClaudeSession extends EventEmitter {
       this.setMode(models.PERMISSION_MODES.auto.raw);
       if (this.onModeChange) this.onModeChange(models.PERMISSION_MODES.auto.raw);
     }
-    this.pending = this.pending.filter((p) => p.id !== req.id);
-    this.aloneSeconds = 0;
+    this.answered(req);
     this.items.push({
       type: 'note',
       id: uuid(),
@@ -1040,13 +1041,20 @@ class ClaudeSession extends EventEmitter {
         response: { behavior: 'allow', updatedInput: updated },
       },
     });
-    this.pending = this.pending.filter((p) => p.id !== req.id);
-    this.aloneSeconds = 0;
+    this.answered(req);
+    this.answersGiven.push(...Object.values(answers || {}).map(String));
     const summary = Object.keys(answers || {})
       .map((k) => `${k} → ${answers[k]}`)
       .join('; ');
     this.items.push({ type: 'note', id: uuid(), text: 'Answered: ' + prefixChars(summary, 160) });
     this.emitChange();
+  }
+
+  // The owner has decided. From here on Claude is the one to be waited for.
+  answered(req) {
+    this.pending = this.pending.filter((p) => p.id !== req.id);
+    this.aloneSeconds = 0;
+    this.lastEvent = Date.now();
   }
 
   skipQuestion(req) {
@@ -1058,8 +1066,7 @@ class ClaudeSession extends EventEmitter {
         response: { behavior: 'deny', message: 'The owner skipped the question.' },
       },
     });
-    this.pending = this.pending.filter((p) => p.id !== req.id);
-    this.aloneSeconds = 0;
+    this.answered(req);
     this.items.push({ type: 'note', id: uuid(), text: 'Skipped: AskUserQuestion' });
     this.emitChange();
   }

@@ -23,7 +23,7 @@ function taskMessage(t) {
   }
   if (t.phase === 'discarded') {
     return {
-      title: 'This task is closed',
+      title: t.answered ? 'Done, no files changed' : 'This task is closed',
       detail: `Its work is on the branch ${t.branch}. Reopen it to continue the conversation.`,
       buttons: button('reopenTask', t.id, 'Reopen', { primary: true }) + forget,
     };

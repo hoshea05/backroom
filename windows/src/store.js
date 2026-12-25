@@ -18,6 +18,7 @@ const { TaskStore, isOpen } = require('./taskstore');
 const { TeamStore } = require('./team');
 const { languageName } = require('./coordinator');
 const { isRepository } = require('./worktree');
+const { FOLLOW_PACE, followActions } = require('./storefollow');
 
 const GENERAL_ID = '00000000-0000-0000-0000-000000000001';
 
@@ -38,6 +39,7 @@ function selKey(sel) {
   if (sel.kind === 'claude') return `c:${sel.projectId}:${sel.file}`;
   if (sel.kind === 'task') return `t:${sel.projectId}:${sel.id}`;
   if (sel.kind === 'home') return `h:${sel.projectId}:`;
+  if (sel.kind === 'board') return `b:${sel.projectId}:`;
   // Always in General, and never saved.
   if (sel.kind === 'incognito') return `i:${GENERAL_ID}:${sel.token}`;
   return null;
@@ -117,8 +119,14 @@ class AppStore extends EventEmitter {
     this.ownAgents = {};
     this.chatTokens = new Map(); // chats without a message yet -> their project
     this.ownerSeen = new Map(); // when the owner last did something in a project
-    this.reports = new Map(); // ended tasks the chat has not been told about
-    this.reportTurns = new Set(); // the chats that are answering such a report
+    this.reports = new Map(); // what Triage has not been told yet about tasks
+    this.reportTurns = new Set(); // the projects where it is answering that
+    this.startedAlone = new Map(); // tasks it has started without the owner since they last wrote
+    this.followed = new Map(); // what it last told about each task at work (see storefollow.js)
+    this.followPace = { ...FOLLOW_PACE };
+    this.triageUnread = new Set(); // projects where it said something by itself that the owner has not seen
+    this.boards = new Map(); // see storeboard.js
+    this.boardRefused = new Map(); // dates it gave without the owner's words, until it has been told
     // How long a task has to be at rest before it counts as ended (tests use less).
     this.reportDelay = 2000;
 
@@ -144,6 +152,12 @@ class AppStore extends EventEmitter {
     removeAll();
     for (const t of this.tasks) if (t.phase === 'active') this.loadChanges(t.id);
     this.idleTimer = setInterval(() => this.stopIdle(Date.now() - IDLE_MS), 60000);
+    this.watchTasks();
+    // What was cut off when Backroom was last closed.
+    if (this.page !== GENERAL_ID) {
+      this.ownerIsHere(this.page);
+      this.catchUp(this.page);
+    }
   }
 
   // Every conversation that was used has a Claude Code process, which takes a few hundred
@@ -262,6 +276,7 @@ class AppStore extends EventEmitter {
         autoCompact: this.prefs.get('autoCompact') || 'auto',
         textZoom: Number(this.prefs.get('textZoom')) || 1,
         showDetails: !!this.prefs.get('showDetails'),
+        timelineSpan: this.prefs.get('timelineSpan'),
         ...Object.fromEntries(Object.keys(LIMITS).map((k) => [k, this.prefs.get(k)])),
         slashCommands: this.prefs.get('slashCommands') || ['compact', 'clear', 'context', 'init'],
       },
@@ -281,6 +296,8 @@ class AppStore extends EventEmitter {
       })),
       chatState: this.page === GENERAL_ID ? null : this.chatState(this.chatSelection(this.page)),
       team: this.page === GENERAL_ID ? null : this.teamView(this.page),
+      triageUnread: this.triageUnread.has(this.page),
+      board: this.board(this.page),
       titling: [...this.titling],
       balances: this.balances,
       balanceLoading: this.balanceLoading,
@@ -378,7 +395,7 @@ class AppStore extends EventEmitter {
   }
 
   sessionFor(sel) {
-    if (!sel || sel.kind === 'home') return null;
+    if (!sel || sel.kind === 'home' || sel.kind === 'board') return null;
     if (sel.kind === 'task') return this.taskSession(sel.id);
     if (sel.kind === 'incognito') return this.incognitoSession(sel.token);
     const key = selKey(sel);
@@ -528,6 +545,7 @@ class AppStore extends EventEmitter {
     const live = this.sessions.get(selKey(this.selection));
     if (live) live.lastUsed = Date.now();
     this.prefs.set('lastProject', this.selection.projectId);
+    if (this.isTriage(this.selection)) this.triageUnread.delete(this.selection.projectId);
     if (sel.kind === 'task' && this.task(sel.id)) {
       this.updateTask(sel.id, { unread: false });
       this.loadChanges(sel.id);
@@ -814,7 +832,7 @@ class AppStore extends EventEmitter {
     }
     this.projects = this.projects.filter((p) => p.id !== id);
     for (const map of [this.sessionLists, this.claudeLists, this.teams, this.teamDrafts, this.ownAgents]) delete map[id];
-    for (const map of [this.ownerSeen, this.reports]) map.delete(id);
+    for (const map of [this.ownerSeen, this.reports, this.startedAlone, this.boards, this.boardRefused, this.triageUnread]) map.delete(id);
     for (const [token, p] of [...this.chatTokens]) if (p === id) this.chatTokens.delete(token);
     this.saveProjects();
     if (this.selection && this.selection.projectId === id) this.newTask(GENERAL_ID);
@@ -960,7 +978,7 @@ class AppStore extends EventEmitter {
       this.emitState();
       return;
     }
-    if (!['allowBypass', 'autoCompact', 'textZoom', 'showDetails'].includes(key)) return;
+    if (!['allowBypass', 'autoCompact', 'textZoom', 'showDetails', 'timelineSpan'].includes(key)) return;
     this.prefs.set(key, value);
     if (key === 'allowBypass' && !value) {
       const auto = models.PERMISSION_MODES.auto.raw;
@@ -1101,10 +1119,11 @@ class AppStore extends EventEmitter {
   destroy() {
     this.destroyed = true;
     clearInterval(this.idleTimer);
+    clearInterval(this.followTimer);
     this.stopAll();
   }
 }
 
-Object.assign(AppStore.prototype, require('./storetasks'), require('./storechat'));
+Object.assign(AppStore.prototype, require('./storetasks'), require('./storechat'), require('./storeboard'), followActions);
 
 module.exports = { AppStore, GENERAL_ID, selKey, projectIdOfKey };

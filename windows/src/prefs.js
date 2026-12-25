@@ -11,6 +11,7 @@ const DEFAULTS = {
   autoCompact: 'auto',
   textZoom: 1.0,
   showDetails: false,
+  timelineSpan: 'fit', // how much of a board's timeline is shown (see board.js)
   // How far Claude goes before it checks itself, and how long without the owner.
   partMinutes: 8,
   partLines: 150,

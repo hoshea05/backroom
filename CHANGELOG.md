@@ -5,7 +5,16 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Added
+- The project's chat is now **Triage**, the only one you talk to. It also decides who does each task: the coder, a
+  researcher, a reviewer or a tester. One that only answers and changed no file is closed by itself, as **Done**.
+- Triage speaks up by itself: when a task makes progress, waits for you, shows no sign of life, is cut off or has ended. A dot
+  in the sidebar shows that there is something new. Without you it starts at most three tasks.
+- Every project has a **Board**: what needs you, is under way, comes next, was left for later, and is done. Triage keeps
+  it from the work and your conversation; you can add to it and change it. It has a timeline only when there are dates, and
+  Triage can only set a date with your own words for it.
 ### Changed
+- The board replaces the progress on the project page. **New Separate Chat** is in the menu of the project's name.
 - Updated to Electron 45 (from 33) and the current versions of the other parts. Saved keys are kept.
 
 ## [0.5.0] - 2026-12-25

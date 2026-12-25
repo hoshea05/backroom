@@ -203,7 +203,7 @@ test('blocks: plans and handed out work are read and hidden', () => {
   assert.equal(blocks.visibleText('```backroom-plan\nnot json\n```'), '```backroom-plan\nnot json\n```');
   const work = 'On it.\n```backroom-work\n{"tasks":[{"request":"Fix ```x``` now\\nplease","after":"B"},{"title":"no request"}],"messages":[{"task":"ab12cd","text":"hi"}],"notes":[" n "]}\n```';
   const w = blocks.parseWork(work);
-  assert.deepEqual(w.tasks, [{ title: 'Fix ```x``` now', request: 'Fix ```x``` now\nplease', role: null, after: ['B'] }]);
+  assert.deepEqual(w.tasks, [{ title: 'Fix ```x``` now', request: 'Fix ```x``` now\nplease', role: null, about: null, after: ['B'] }]);
   assert.deepEqual([w.messages, w.notes], [[{ task: 'ab12cd', text: 'hi' }], ['n']]);
   assert.equal(blocks.visibleText(work), 'On it.');
   assert.equal(blocks.parseWork('nothing here'), null);
@@ -270,7 +270,7 @@ test('team: a proposed setup is cleaned, and reviewers think harder', () => {
   fs.writeFileSync(path.join(home, '.claude', 'agents', 'x.md'), '---\r\nname: looker\r\ndescription: "Looks"\r\n---\r\nBody');
   assert.deepEqual(team.ownAgents(home), [{ name: 'looker', description: 'Looks', prompt: '', tools: null }]);
   const base = { project: '/p', team: t, roles: t.roles, draft: '/d', current: null, language: 'Chinese' };
-  assert.match(coordinatorPrompt({ ...base, isRepo: true }), /backroom-work[\s\S]*Specialists/);
+  assert.match(coordinatorPrompt({ ...base, isRepo: true }), /backroom-work[\s\S]*\n- rules-checker: d\n[\s\S]*THE BOARD/);
   assert.doesNotMatch(coordinatorPrompt({ ...base, isRepo: false }), /"tasks"/);
 });
 

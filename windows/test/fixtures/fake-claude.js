@@ -23,8 +23,9 @@ function record(obj) {
   if (process.env.FAKE_ARGS_FILE) fs.appendFileSync(process.env.FAKE_ARGS_FILE, JSON.stringify(obj) + '\n');
 }
 
-// FAKE_REPLIES names a JSON file with [{ match, write: { file: text }, say, wait, events }]: the
-// first rule whose `match` is in the message answers it.
+// FAKE_REPLIES names a JSON file with [{ match, write: { file: text }, say, wait, events, then }]:
+// the first rule whose `match` is in the message answers it. `then` goes on after `ms`, or once the
+// file `until` exists: { ms, until, say, write, then }.
 function rule(text) {
   if (!process.env.FAKE_REPLIES) return null;
   return JSON.parse(fs.readFileSync(process.env.FAKE_REPLIES, 'utf8')).find((r) => text.includes(r.match)) || null;
@@ -79,16 +80,7 @@ function handleUser(content) {
 
   const r = rule(text);
   if (r) {
-    for (const [file, body] of Object.entries(r.write || {})) {
-      fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
-      fs.writeFileSync(file, body);
-      out({ type: 'assistant', message: { id: mid + '_w', content: [{ type: 'tool_use', id: 'toolu_' + file, name: 'Write', input: { file_path: path.resolve(file), content: body } }] } });
-      out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_' + file, content: 'ok' }] } });
-    }
-    for (const e of r.events || []) out(e);
-    if (r.say) out({ type: 'assistant', message: { id: mid + '_s', content: [{ type: 'text', text: r.say }] } });
-    if (r.wait) turnOpen = true;
-    else finish(msgUsage());
+    answer(r, mid);
     return;
   }
 
@@ -208,6 +200,24 @@ function handleUser(content) {
   }
 
   finish(msgUsage(), text.slice(0, 30));
+}
+
+function answer(r, mid) {
+  for (const [file, body] of Object.entries(r.write || {})) {
+    fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
+    fs.writeFileSync(file, body);
+    out({ type: 'assistant', message: { id: mid + '_w', content: [{ type: 'tool_use', id: 'toolu_' + file, name: 'Write', input: { file_path: path.resolve(file), content: body } }] } });
+    out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_' + file, content: 'ok' }] } });
+  }
+  for (const e of r.events || []) out(e);
+  if (r.say) out({ type: 'assistant', message: { id: mid + '_s', content: [{ type: 'text', text: r.say }] } });
+  if (r.then) goOn(r.then, mid + 'n');
+  else if (r.wait) turnOpen = true;
+  else finish(msgUsage());
+}
+
+function goOn(next, mid) {
+  setTimeout(() => (next.until && !fs.existsSync(next.until) ? goOn({ ...next, ms: 50 }, mid) : answer(next, mid)), next.ms || 0);
 }
 
 function msgUsage() {
