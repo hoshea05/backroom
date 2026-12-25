@@ -1,15 +1,15 @@
 'use strict';
-// The part of AppStore behind a project's page: its chat, which hands out work and hears how it
-// ended, its setup, and what is going on in it. Mirrors DispatchActions.swift and
+// The part of AppStore behind a project: Triage, the project's chat, which hands out work and hears
+// how it ended, the project's setup, and what is going on in it. Mirrors DispatchActions.swift and
 // TeamActions.swift. The chat is called "triage" in saved files, as in earlier versions.
 
 const fs = require('fs');
 const crypto = require('crypto');
 const git = require('./worktree');
-const { visibleText } = require('./blocks');
 const { STATE_LABELS, isOpen, shortId, slugName } = require('./taskstore');
 const { waitsFor } = require('./taskplan');
-const { emptyTeam, isIntroduced, agentsJSON, teamPrompt, ownAgents } = require('./team');
+const { lastWords } = require('./storefollow');
+const { BUILT_IN, ANSWERING, emptyTeam, isIntroduced, agentsJSON, teamPrompt, ownAgents } = require('./team');
 const { coordinatorPrompt, reportMessage } = require('./coordinator');
 
 // Tasks from the chat that work at the same time in one project; the next ones wait.
@@ -18,6 +18,10 @@ const AT_ONCE = 2;
 const MAX_SENT_BACK = 2;
 // New tasks from one answer; a longer list is a model that lost its way.
 const MAX_NEW = 8;
+// How many tasks it may start by itself (a review, a missing step) before the owner has said something.
+const MAX_ALONE = 3;
+// States in which a task does not go on by itself.
+const RESTING = ['ready', 'interrupted', 'setupFailed'];
 const URGENT = ['needsYou', 'interrupted', 'setupFailed', 'working', 'settingUp', 'waiting'];
 
 // The tasks in an order in which each comes after the ones it waits for. The model may name a task
@@ -59,6 +63,7 @@ module.exports = {
     const sel = this.chatSelection(projectId);
     this.select(sel);
     this.ownerIsHere(projectId);
+    this.catchUp(projectId);
     if (!message) return;
     const noKey = this.missingKey();
     const s = this.sessionFor(sel);
@@ -69,6 +74,7 @@ module.exports = {
   // The owner did something in this project: waiting tasks may start.
   ownerIsHere(projectId) {
     this.ownerSeen.set(projectId, Date.now());
+    this.startedAlone.delete(projectId);
     this.startWaiting(projectId);
   },
 
@@ -92,6 +98,7 @@ module.exports = {
       'Open tasks now:' + (open.length ? '' : ' none'),
       ...open,
       ...(closed.length ? ['Closed last:', ...closed] : []),
+      ...this.boardContext(projectId),
       ...(this.teamDrafts[projectId] ? ['The setup you proposed waits for the owner.'] : []),
     ].join('\n');
   },
@@ -101,15 +108,33 @@ module.exports = {
   // The chat has ended a turn: start what it handed out.
   takeWork(projectId, s) {
     const alone = this.reportTurns.delete(projectId);
+    if (alone) this.spokeUp(projectId, s.turnText);
     // Stopped or failed: the owner did not want it to go on.
     if (!['finished', 'wrappedUp'].includes(s.turnOutcome.kind)) return;
+    // Asked once to fill it; an empty board is an answer too.
+    if (!this.boards.get(projectId)) this.changeBoard(projectId, () => {});
     const work = s.takeWork();
     if (!work) return;
     for (const note of work.notes) this.addNote(projectId, note);
     for (const m of work.messages) this.passOn(m, projectId, alone, s);
-    if (work.tasks.length) {
-      this.createTasks(work.tasks, projectId, s).catch((err) => s.appendNote('The work could not be started: ' + err.message));
+    const tasks = alone ? this.allowedAlone(work.tasks, projectId, s) : work.tasks;
+    (tasks.length ? this.createTasks(tasks, projectId, s) : Promise.resolve())
+      .catch((err) => s.appendNote('The work could not be started: ' + err.message))
+      // Afterwards: it may set the date of a task that is new.
+      .then(() => work.board.length && !this.destroyed && this.takeBoard(work.board, projectId, s));
+  },
+
+  // Without the owner it starts only a few, so that it cannot go on for ever.
+  allowedAlone(tasks, projectId, s) {
+    const before = this.startedAlone.get(projectId) || 0;
+    const room = Math.max(0, MAX_ALONE - before);
+    if (tasks.length > room) {
+      const left = tasks.slice(room).map((t) => `“${t.title}”`);
+      s.appendNote(`Not started without you: ${left.join(', ')}. Say “go on” if you want that.`);
     }
+    const now = tasks.slice(0, room);
+    if (now.length) this.startedAlone.set(projectId, before + now.length);
+    return now;
   },
 
   async createTasks(items, projectId, s) {
@@ -121,15 +146,30 @@ module.exports = {
       s.appendNote(`Only the first ${MAX_NEW} of ${items.length} tasks were started. Ask for the others when these are done.`);
     }
     for (const item of inOrder(items.slice(0, MAX_NEW))) {
-      const role = this.roles(projectId).find((r) => r.name === slugName(item.role));
+      const role = this.helpers(projectId).find((r) => r.name === slugName(item.role));
       // Only what comes before it can hold it up, so two tasks cannot wait for each other.
       const after = item.after.map((name) => this.openTask(name, projectId)).filter(Boolean).map((t) => t.id);
       const { effort, fixedThinking: thinking } = s;
-      const task = { ...item, role: role ? role.name : 'coder', effort, thinking, base, after, taken: repo.branches };
+      const request = item.request + this.aboutTask(item.about, projectId);
+      const task = { ...item, request, role: role ? role.name : 'coder', effort, thinking, base, after, taken: repo.branches };
       const error = this.createTask(project, repo, task);
       if (error) throw new Error(error);
+      this.linkBoard(this.tasks[this.tasks.length - 1]);
     }
     this.startWaiting(projectId);
+  },
+
+  // Where to find the work of the open task `name`, for the one that looks at it.
+  aboutTask(name, projectId) {
+    const t = name && this.openTask(name, projectId);
+    if (!t || t.phase !== 'active') return '';
+    const at = `git -C "${t.worktree}"`;
+    return `
+
+The work to look at is “${t.title}”, not merged yet. It is in another folder, where you change nothing: ${t.worktree}
+See it with: ${at} diff ${t.baseCommit}
+Files that are new and not committed: ${at} status --short
+It was asked: ${t.request}`;
   },
 
   // An open task by its short id or its title; the newest when two have the same.
@@ -196,8 +236,7 @@ module.exports = {
     if (!t) return;
     // Later: this can run in the middle of a change to the list of tasks.
     this.later(() => this.startWaiting(t.projectID));
-    if (!['ready', 'setupFailed'].includes(this.stateOf(t))) return;
-    if (!t.fromChat) return;
+    if (!t.fromChat || !RESTING.includes(this.stateOf(t))) return;
     // It may go on by itself, with the next part or a check.
     this.later(() => this.report(id), this.reportDelay);
   },
@@ -208,7 +247,7 @@ module.exports = {
     if (!t || this.partJobs.has(id) || this.taskBusy.has(id)) return null;
     const state = this.stateOf(t);
     const turn = state === 'setupFailed' ? -1 : t.turns || 0;
-    return ['ready', 'setupFailed'].includes(state) && t.reported !== turn ? { t, state, turn } : null;
+    return RESTING.includes(state) && t.reported !== turn ? { t, state, turn } : null;
   },
 
   async report(id) {
@@ -223,14 +262,21 @@ module.exports = {
       this.updateTask(id, { reported: turn });
       return;
     }
-    const said = live ? live.items.filter((i) => i.type === 'assistant').map((i) => visibleText(i.text)).filter(Boolean) : [];
-    const words = said[said.length - 1] || '';
+    const words = (live && lastWords(live)) || t.lastWords || '';
     this.updateTask(id, { reported: turn, ...(words ? { lastWords: words.slice(0, 1500) } : {}) });
     // The owner is looking at the task itself.
     if (this.isShown({ kind: 'task', projectId: t.projectID, id })) return;
     const changes = this.taskChanges.get(id);
     const changed = !!changes && changes.files.length > 0;
+    const answers = ANSWERING.has(t.role);
+    const failed = state === 'ready' && live && live.turnOutcome.kind === 'failed';
     const text = [`Task [${shortId(t)}] “${t.title}” has ended: ${STATE_LABELS[state]}.`, 'It was asked: ' + t.request];
+    if (t.role) text.push('Who did it: ' + t.role);
+    if (state === 'interrupted') text.push('It was stopped in the middle of its work. The owner can let it go on with Continue on its card.');
+    if (failed) {
+      const why = live.items.filter((i) => i.type === 'note').pop();
+      text.push(`Its last turn failed, so the work is probably not finished. ${why ? why.text : ''}`);
+    }
     const waits = t.plan && waitsFor(t.plan);
     if (waits) text.push(`It is not finished. ${waits} The owner decides that on the task's own page; do not send it on.`);
     if (t.setupError) text.push('Its copy of the code could not be prepared: ' + t.setupError);
@@ -243,9 +289,16 @@ module.exports = {
     } else if (state === 'ready') text.push('It changed no files.');
     const result = t.plan && t.plan.result;
     if (result && result.check) text.push(`Backroom ran ${result.check.command}: ${result.check.ok ? 'passed' : 'failed'}`);
-    if (words) text.push('Its last words:\n' + words.slice(-1500));
-    this.reports.set(t.projectID, [...(this.reports.get(t.projectID) || []), { id, text: text.join('\n'), changed }]);
-    this.sendReports(t.projectID);
+    if (words) text.push('Its last words:\n' + words.slice(answers ? -6000 : -1500));
+    const others = this.tasksIn(t.projectID, true).filter((x) => x.id !== id && x.fromChat);
+    if (!others.some((x) => ['working', 'settingUp', 'needsYou', 'waiting'].includes(this.stateOf(x)))) {
+      text.push('No other task is at work or waiting to start.');
+    }
+    this.addReport(t.projectID, { id, kind: 'ended', text: text.join('\n'), changed });
+    // Its answer is all there is, and Triage passes that on.
+    if (answers && changes && !changed && state === 'ready' && !waits && live && live.turnOutcome.kind === 'finished') {
+      await this.discardTask(id, { answered: true, byOwner: false });
+    }
   },
 
   // Tells the chat what has ended, as soon as it is free. Called again when it ends a turn.
@@ -259,9 +312,12 @@ module.exports = {
       return;
     }
     this.reports.delete(projectId);
+    // News about a task at work is stale once its state has changed.
+    const news = list.filter((r) => !r.state || (this.task(r.id) && r.state === this.stateOf(this.task(r.id))));
+    if (!news.length) return;
     this.reportTurns.add(projectId);
-    const depth = list.some((r) => r.changed) ? 'high' : 'low';
-    if (!s.send(reportMessage(list), [], s.effort, this.activeProvider, { stretch: 'next', depth })) this.reportTurns.delete(projectId);
+    const depth = news.some((r) => r.changed) ? 'high' : 'low';
+    if (!s.send(reportMessage(news), [], s.effort, this.activeProvider, { stretch: 'next', depth })) this.reportTurns.delete(projectId);
   },
 
   // MARK: Setup and notes
@@ -270,6 +326,7 @@ module.exports = {
   loadTeam(projectId) {
     const p = this.projects.find((x) => x.id === projectId);
     if (!p) return;
+    this.loadBoard(projectId);
     this.teams[projectId] = (this.teamStore.read(this.teamStore.file(projectId)) || {}).team || null;
     // { team } or { error: why it cannot be used }
     this.teamDrafts[projectId] = this.teamStore.read(this.teamStore.draftFile(projectId));
@@ -331,6 +388,12 @@ module.exports = {
     return [...mine, ...(this.ownAgents[projectId] || []).filter((a) => !mine.some((r) => r.name === a.name))];
   },
 
+  // Everyone Triage can give a task to, besides the coder.
+  helpers(projectId) {
+    const own = this.roles(projectId);
+    return [...own, ...BUILT_IN.filter((b) => !own.some((r) => r.name === b.name))];
+  },
+
   // What a conversation in this project is started with, read again before every start.
   agentSetup(projectId, role) {
     const p = this.projects.find((x) => x.id === projectId);
@@ -340,14 +403,19 @@ module.exports = {
         project: p.path,
         isRepo: git.isRepository(p.path),
         team,
-        roles: this.roles(projectId),
+        roles: this.helpers(projectId),
         draft: this.teamStore.draftFile(projectId),
         current: team ? this.teamStore.file(projectId) : null,
         language: this.language,
       });
       return { prompt, agents: null };
     }
-    return p && team ? { prompt: teamPrompt(team, role), agents: agentsJSON(team) } : { prompt: null, agents: null };
+    // One of Backroom's own, for a project without such a role.
+    const mine = !this.roles(projectId).some((r) => r.name === role) && BUILT_IN.find((r) => r.name === role);
+    if (!p || !(team || mine)) return { prompt: null, agents: null };
+    const known = team || emptyTeam();
+    const prompt = teamPrompt(mine ? { ...known, roles: [...known.roles, mine] } : known, role);
+    return { prompt, agents: team ? agentsJSON(team) : null };
   },
 
   // What the window shows of the setup.
@@ -357,7 +425,8 @@ module.exports = {
       setup: this.setup(projectId),
       introduced: isIntroduced(this.teams[projectId]),
       draft: draft || null,
-      roles: this.roles(projectId).map((r) => ({ ...r, own: !((this.teams[projectId] || {}).roles || []).some((x) => x.name === r.name) })),
+      // Only those from the setup can be taken out here.
+      roles: this.helpers(projectId).map((r) => ({ ...r, own: !((this.teams[projectId] || {}).roles || []).some((x) => x.name === r.name) })),
       isRepo: git.isRepository(this.project(projectId).path),
     };
   },
@@ -389,7 +458,7 @@ module.exports = {
     }
     const state = URGENT.find((x) => states.includes(x));
     if (state) return { state, unread: false };
-    return tasks.some((t) => t.unread) ? { state: 'ready', unread: true } : null;
+    return this.triageUnread.has(projectId) || tasks.some((t) => t.unread) ? { state: 'ready', unread: true } : null;
   },
 
   // Who is at work in a task right now: a sub-agent while one runs, else the task's own role.

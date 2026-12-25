@@ -1,6 +1,6 @@
 'use strict';
-// The data blocks agents write at the end of a turn: a task's plan in parts, and the work the
-// project's chat hands out. Reading them, and showing a message without them. Also used by the
+// The data blocks agents write at the end of a turn: a task's plan in parts, and the work
+// Triage, the project's chat, hands out. Reading them, and showing a message without them. Also used by the
 // window. Mirrors TaskPlan.swift (parse/visible) and Dispatch.swift.
 
 (() => {
@@ -8,6 +8,8 @@
   const WORK_FENCE = '```backroom-work';
   // A line break inside JSON text is written as \n, so this only matches the real end.
   const WORK_END = '\n```';
+  // Triage's answer to a report when there is nothing worth telling. Not shown either.
+  const NOTHING_NEW = 'NOTHING-NEW';
 
   const trimmed = (v) => (typeof v === 'string' ? v.trim() : '');
   const list = (v) => (Array.isArray(v) ? v : []);
@@ -86,25 +88,36 @@
           request: trimmed(t.request),
           role: trimmed(t.role) || null,
           // Titles or ids of tasks that have to be closed first.
+          // The task whose work it looks at, for a review or a test.
+          about: trimmed(t.about) || null,
           after: (typeof t.after === 'string' ? [t.after] : list(t.after)).filter((a) => typeof a === 'string' && a),
         })),
       messages: list(o.messages)
         .filter((m) => m && trimmed(m.task) && trimmed(m.text))
         .map((m) => ({ task: trimmed(m.task), text: trimmed(m.text) })),
       notes: list(o.notes).map(trimmed).filter(Boolean),
+      // Changes to the board (see applyChange in board.js).
+      board: list(o.board)
+        .filter((b) => b && (trimmed(b.item) || trimmed(b.title)))
+        .map((b) => ({
+          ...Object.fromEntries(['item', 'title', 'start', 'due', 'said'].map((k) => [k, trimmed(b[k]) || null])),
+          note: typeof b.note === 'string' ? b.note.trim() : null,
+          done: typeof b.done === 'boolean' ? b.done : null,
+          remove: b.remove === true,
+        })),
     };
   }
 
   // All blocks in `text` together; null without one that can be read.
   function parseWork(text) {
-    const out = { tasks: [], messages: [], notes: [] };
+    const out = { tasks: [], messages: [], notes: [], board: [] };
     for (const piece of text.split(WORK_FENCE).slice(1)) {
       const stop = piece.indexOf(WORK_END);
       const w = readWork(stop < 0 ? piece : piece.slice(0, stop));
       if (!w) continue;
       for (const k of Object.keys(out)) out[k].push(...w[k]);
     }
-    return out.tasks.length || out.messages.length || out.notes.length ? out : null;
+    return Object.values(out).some((l) => l.length) ? out : null;
   }
 
   // MARK: What the owner sees
@@ -124,11 +137,13 @@
   }
 
   function visibleText(text) {
-    const plain = without(String(text || ''), PLAN_FENCE, '```', (body) => parsePlan(PLAN_FENCE + body) !== null);
+    const said = String(text || '');
+    if (said.length < 40 && said.includes(NOTHING_NEW)) return '';
+    const plain = without(said, PLAN_FENCE, '```', (body) => parsePlan(PLAN_FENCE + body) !== null);
     return without(plain, WORK_FENCE, WORK_END, (body) => readWork(body) !== null);
   }
 
-  const api = { PLAN_FENCE, WORK_FENCE, titleFrom, planRules, parsePlan, parseWork, visibleText };
+  const api = { PLAN_FENCE, WORK_FENCE, NOTHING_NEW, titleFrom, planRules, parsePlan, parseWork, visibleText };
   if (typeof window !== 'undefined') window.BackroomBlocks = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

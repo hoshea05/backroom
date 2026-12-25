@@ -12,7 +12,8 @@
 //   set after a quit: interrupted), unread, createdAt, closedAt, plan (see taskplan.js),
 //   and for tasks the project's chat handed out: fromChat, queued (not started yet), after (ids
 //   that have to be closed first), turns, reported (the turn the chat was last told about),
-//   sentBack (by the chat, without the owner), lastWords.
+//   sentBack (by the chat, without the owner), lastWords, answered (closed with an answer instead
+//   of changes: nothing was thrown away).
 
 const fs = require('fs');
 const path = require('path');
@@ -28,6 +29,7 @@ const STATE_LABELS = {
   interrupted: 'Interrupted',
   ready: 'Ready for you',
   discarded: 'Discarded',
+  done: 'Done',
   merged: 'Merged',
 };
 
@@ -49,7 +51,8 @@ function roleLabel(role) {
 
 // What the sidebar and the task header show. Derived from the record and the live conversation.
 function taskState(t, { working, waiting }) {
-  if (t.phase === 'discarded' || t.phase === 'merged') return t.phase;
+  if (t.phase === 'discarded') return t.answered ? 'done' : 'discarded';
+  if (t.phase === 'merged') return 'merged';
   if (t.phase === 'setup') return t.queued ? 'waiting' : t.setupError ? 'setupFailed' : 'settingUp';
   if (waiting) return 'needsYou';
   if (working) return 'working';
