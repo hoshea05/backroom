@@ -104,7 +104,7 @@ struct QuestionView: View {
                 Button("Skip") { session.skipQuestion(request) }
                 Spacer()
                 Button { submit() } label: {
-                    Text("Send answer").foregroundStyle(theme.sendIcon)
+                    Text("Send answer").foregroundStyle(answeredAll ? theme.sendIcon : theme.secondary)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(theme.accent)

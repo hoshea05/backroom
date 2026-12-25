@@ -38,8 +38,14 @@ enum GitWorktree {
 
     // MARK: Running git
 
+    /// Git reads the entry of every worktree, and fails on one that another command is just writing.
+    private static let worktrees = NSLock()
+
     /// Blocks until git exits; call it off the main thread.
     static func run(_ args: [String], in dir: String, path: String, env extra: [String: String] = [:]) -> Output {
+        let alone = args.first == "worktree"
+        if alone { worktrees.lock() }
+        defer { if alone { worktrees.unlock() } }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         p.arguments = ["git"] + args
@@ -55,11 +61,16 @@ enum GitWorktree {
         p.standardError = err
         do { try p.run() } catch { return Output(status: -1, out: "", err: error.localizedDescription) }
         // Both pipes are read at once: git blocks when one fills up while the other is waited for.
+        // On a thread of its own: a dispatch queue gets none while as many calls as the Mac has
+        // cores wait here, and then all of them would wait for ever.
         nonisolated(unsafe) var errData = Data()
-        let group = DispatchGroup()
-        DispatchQueue.global().async(group: group) { errData = err.fileHandleForReading.readDataToEndOfFile() }
+        let read = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            errData = err.fileHandleForReading.readDataToEndOfFile()
+            read.signal()
+        }
         let outData = out.fileHandleForReading.readDataToEndOfFile()
-        group.wait()
+        read.wait()
         p.waitUntilExit()
         return Output(status: p.terminationStatus, out: String(decoding: outData, as: UTF8.self),
                       err: String(decoding: errData, as: UTF8.self))

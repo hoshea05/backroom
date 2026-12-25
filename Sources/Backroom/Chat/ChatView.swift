@@ -116,7 +116,8 @@ struct ChatView: View {
                 if showSide, showInspector { showSide = false } else { showInspector.toggle() }
             }
             .help("What runs, what it costs, and how full the conversation is")
-            if session.incognito == nil {
+            // Triage is the one to talk to; the project's menu still has this.
+            if session.incognito == nil, !isMain {
                 Button("New Separate Chat") { store.newTask(in: project.id) }
                     .help("A conversation of its own that works in the project folder itself")
             }
@@ -203,7 +204,7 @@ struct ChatView: View {
                                   onComposing: { composing = $0 })
                         .frame(height: inputHeight)
                     if draft.isEmpty && !composing {
-                        Text(isMain ? "Say what you want done" : "Message…   ⇧↩ new line · / commands")
+                        Text(isMain ? "Tell Triage what you want done" : "Message…   ⇧↩ new line · / commands")
                             .foregroundStyle(theme.placeholder)
                             .padding(.leading, 9).padding(.top, 6)
                             .allowsHitTesting(false)
@@ -397,6 +398,8 @@ struct CommonMenu: View {
     @Environment(\.openWindow) private var openWindow
     var body: some View {
         Divider()
+        Button("Weekly Report") { openWindow(id: "week") }
+        Button("Costs and Bill") { openWindow(id: "costs") }
         Button("Manual  ⌘?") { openWindow(id: "manual") }
     }
 }

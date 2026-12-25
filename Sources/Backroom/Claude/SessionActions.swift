@@ -14,7 +14,7 @@ extension AppStore {
         switch sel {
         case .task(_, let id): return taskSession(id)
         case .incognito(let token): return incognitoSession(token)
-        case .home: return nil
+        case .home, .board: return nil
         case .newTask: s = ClaudeSession(project: project)
         case .session(_, let id): s = ClaudeSession(project: project, resume: saved(id, in: project))
         case .claude(_, let file):
@@ -135,7 +135,7 @@ extension AppStore {
         switch sel {
         case .session(let p, let id): return sessionLists[p]?.first { $0.id == id }
         case .claude(let p, let file): return claudeLists[p]?.first { $0.file == file }
-        case .newTask, .task, .home, .incognito: return nil
+        case .newTask, .task, .home, .board, .incognito: return nil
         }
     }
 

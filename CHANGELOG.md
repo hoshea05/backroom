@@ -8,12 +8,21 @@ never rewritten.
 
 ## [0.5.0] - 2026-12-25
 ### Added
-- Every project has one **Chat** that hands out the work: say what you want, and it splits it into tasks, starts
-  them, looks at each result and tells you. Tasks show as cards under the chat with **Merge** and **See changes**,
-  and their questions appear above its input. At most two work at once; when you have been away for 30 minutes
-  no new one starts, and it sends a task back at most twice by itself.
-- The project page shows the setup, notes and progress, and you can edit the first two there. Saying "remember …" in
-  the chat adds a note.
+- Every project has a **Triage**, the only one you talk to: say what you want, and it splits it into tasks, decides who does
+  each (coder, researcher, reviewer or tester), starts them, looks at each result and tells you. Tasks show as cards
+  under the chat with **Merge** and **See changes**, and their questions appear above its input. At most two work at
+  once; when you have been away for 30 minutes no new one starts, and it sends a task back at most twice by itself.
+- Triage speaks up by itself: when a task makes progress, waits for you, shows no sign of life, is cut off or has ended. A dot
+  in the sidebar shows that there is something new.
+- Every project has a **Board**: what needs you, is under way, comes next, was left for later, and is done. Triage keeps
+  it from the work and your conversation; you can add to it and change it. It has a timeline only when there are dates, and
+  Triage can only set a date with your own words for it.
+- **Costs and Bill** (click the balance, or in the **…** menu): every turn with its tokens and cost, and Backroom's own
+  small calls. Import the month's export from DeepSeek to compare them: hours that agree confirm the turns in them,
+  and the others say why they may differ. The bill counts by the hour, not by the turn.
+- **Weekly Report** (**…** menu): a draft of a project's week on one page, from its tasks and git: what was merged with files,
+  lines and cost, what is still open, and commits outside tasks. Edit, copy or save it. No model writes it.
+- The project page shows the setup and notes, and you can edit them there. Saying "remember …" to Triage adds a note.
 - The balance is at the bottom of the sidebar.
 - Claude asks only when it matters, and checks itself: after 8 minutes or 150 changed lines it has to compare its
   work with your request before it goes on. After 30 minutes without you it waits. At most one sub-agent per
@@ -29,7 +38,7 @@ never rewritten.
   stay changed, and its cost counts towards the balance estimate. Needs a Claude Code
   with `--no-session-persistence`.
 ### Changed
-- The sidebar shows the chat, the project page, and tasks as Needs you, Working and Next. Finished tasks and old
+- The sidebar shows Triage, the board, the project page, and tasks as Needs you, Working and Next. Finished tasks and old
   conversations are folded at the end.
 - Effort, Stops, permissions, side chat and the manual are in one **…** menu. The panel with the
   numbers is closed until you choose **Show Details** there.
@@ -65,6 +74,9 @@ never rewritten.
   a waiting task counted as "Setup failed" after a restart.
 - A task whose plan waits for you said "No files changed" and offered to close it, and one with parts to go offered
   **Merge**. The card now says what it waits for. A turn that fails before it starts says why instead of "unknown".
+- Several git commands at once could wait for each other for ever, and then no task started, showed its changes or merged
+  until Backroom was restarted. Macs with few cores were hit first.
+- Two tasks that started at the same moment could fail with "failed to read … commondir".
 - **Stop** and quitting left a check or setup command running when it did not listen.
 - Lists: a new conversation had two entries; deleting or moving a conversation at work could bring it back or cut it off; an older look
   through the Claude Code conversations could replace a newer one; a project could not be dragged to the last place.

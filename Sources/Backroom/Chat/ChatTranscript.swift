@@ -12,7 +12,7 @@ struct ChatTranscript: View {
 
     private var introduction: String {
         if session.role == .triage {
-            return "Say what you want done in \(project.name). I split it up, get it done, and come back when it is finished or when I need you."
+            return "I am Triage. Tell me what you want done in \(project.name). I split it up, decide who does it, and tell you by myself how it goes, when I need you, and when it is finished."
         }
         if session.incognito != nil {
             return "New incognito session. Runs on \(providerName) in your home folder. The conversation is not saved, and Claude's memory is off."

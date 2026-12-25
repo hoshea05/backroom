@@ -259,7 +259,8 @@ extension ClaudeSession {
         compactTurn = false
         finishRunningTools()
         if !wasCompacting, !stepIDs.isEmpty { stepsPerTurn = stepsPerTurn * 0.6 + Double(stepIDs.count) * 0.4 }
-        if let t = turnStart { activeSeconds += Date().timeIntervalSince(t); turnStart = nil }
+        let began = turnStart
+        if let began { activeSeconds += Date().timeIntervalSince(began); turnStart = nil }
         // Not read before the turn ended: it would start a turn of its own.
         if let id = wrapUpID { takeBack(id); wrapUpID = nil }
         if !wasCompacting {
@@ -270,7 +271,7 @@ extension ClaudeSession {
         }
         onTurnEnd?()
         if let mu = o["modelUsage"] as? [String: [String: Any]] {
-            addCost(o)
+            addCost(o, began: began)
             let w = mu.values.compactMap { $0["contextWindow"] as? Int }.max() ?? 0
             if w > 0 { contextWindow = w }
         }

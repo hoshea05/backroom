@@ -72,12 +72,16 @@ struct FAQView: View {
         provider, and its cost counts as usual.
 
         ## Where do I start?
-        In the project's **Chat**: say what you want done. It splits the work into tasks, starts them, checks
-        the result and tells you. A question of a task shows above the input. You only click **Merge**.
+        With **Triage**, the only one you talk to: say what you want done. It splits the work into tasks, decides who
+        does each, checks the result, and tells you by itself how it goes. A question of a task shows above the input. You only click **Merge**.
 
         ## What is a task?
         A piece of work in its own copy of the code on its own branch. Your project folder stays as it is
-        until you merge. **New Separate Chat** in the … menu works in the project folder itself instead.
+        until you merge. **New Separate Chat** (right-click the project's name) works in the project folder itself instead.
+
+        ## What is the Board?
+        The project's list of tasks and of what is still to do. Triage keeps it; you can add to it. It has a
+        timeline only when you have named dates, to Triage or on the board. Nobody makes them up.
 
         ## How does a task's work get into my project?
         **Changes** shows it file by file; click a line to comment, then **Send to agent**.

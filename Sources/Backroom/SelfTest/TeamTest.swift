@@ -70,7 +70,7 @@ extension SelfTest {
             await wait("the chat proposes a setup") { store.teamDrafts[id]?.team != nil }
             let draft = store.teamDrafts[id]?.team
             check("names are cleaned, own roles left out", draft?.roles.map(\.name) == ["rules-checker"], "\(String(describing: draft))")
-            check("the chat has its own rules", args().contains("ROLE: COORDINATOR") && args().contains("is not a git repository") && !args().contains("HOW YOU WORK"))
+            check("the chat has its own rules", args().contains("ROLE: TRIAGE") && args().contains("is not a git repository") && !args().contains("HOW YOU WORK"))
             check("nothing is used before it is accepted", store.teams[id] == nil && store.projects[0].setupCommand == nil
                   && store.agentSetup(id, role: .coder) == AgentSetup())
             check("the conversation is kept", store.projects[0].triageSession != nil && store.triageSelection(id) != nil)

@@ -50,6 +50,17 @@ extension SelfTest {
         check("repository", repo.current == "trunk" && repo.branches == ["trunk"] && repo.subdir.isEmpty && repo.changed == 2, "\(repo)")
         let before = git("status", "--porcelain") + git("rev-parse", "HEAD")
 
+        // More git at once than the Mac has cores, as when several tasks change together.
+        let many = DispatchGroup()
+        for _ in 0..<ProcessInfo.processInfo.activeProcessorCount * 4 {
+            many.enter()
+            Task.detached {
+                for _ in 0..<5 { _ = GitWorktree.run(["status", "--porcelain"], in: main, path: path) }
+                many.leave()
+            }
+        }
+        check("many git commands at once end", many.wait(timeout: .now() + 60) == .success)
+
         // Answers --help, says what it was started with, writes one file and ends the turn.
         let script = root + "/fake-claude-task.sh"
         write(#"""
@@ -94,6 +105,7 @@ extension SelfTest {
                     && store.task($0)?.phase == .active }
             }
             guard let a = store.task(one), let b = store.task(two) else { finish() }
+            check("both were set up", a.setupError == nil && b.setupError == nil, "\(a.setupError ?? "") \(b.setupError ?? "")")
             let nameA = (a.worktree as NSString).lastPathComponent, nameB = (b.worktree as NSString).lastPathComponent
             check("each task has its own file", read(a.worktree + "/a.txt") == "from \(nameA)\n" && read(b.worktree + "/a.txt") == "from \(nameB)\n")
             check("project folder untouched", git("status", "--porcelain") + git("rev-parse", "HEAD") == before

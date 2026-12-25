@@ -1,0 +1,236 @@
+import SwiftUI
+import AppKit
+
+extension SelfTest {
+    /// Triage gives work to the right one, speaks up by itself, and keeps the board; dates only count
+    /// when the owner has said them. With BACKROOM_SELFTEST_OUT=<folder> the window is drawn.
+    static func runTriageTest(_ dir: String) {
+        let path = ClaudeSession.loginPath
+        let fm = FileManager.default
+        var failed: [String] = []
+        func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
+            print(ok ? "ok  " : "FAIL", name, ok ? "" : detail())
+            if !ok { failed.append(name) }
+        }
+
+        // MARK: The board by itself
+
+        let heard = ["登录页下周五前要做完，别的不急。", "Ship the export by March 3rd, please"]
+        check("a quote of the owner counts", Board.isSaid("下周五前", in: heard) && Board.isSaid("“by March 3rd”", in: heard))
+        check("a made-up one does not", !Board.isSaid("这周日前", in: heard) && !Board.isSaid(nil, in: heard) && !Board.isSaid("", in: heard))
+        check("nor words that are not about time", !Board.isSaid("别的不急", in: heard) && !Board.isSaid("ship the export", in: heard))
+        check("days are checked", Day.date("2026-02-30") == nil && Day.date("soon") == nil && Day.date("2026-02-28") != nil
+              && Day.between("2026-12-30", "2027-01-02") == 3 && Day.adding(2, to: "2026-12-30") == "2027-01-01")
+        var b = Board()
+        check("a date the owner said", b.apply(.init(title: "登录页", due: "2027-01-01", said: "下周五前"), task: nil, heard: heard) && b.items.first?.due == "2027-01-01")
+        check("without their words the item comes, the date does not",
+              !b.apply(.init(title: "导出", start: "2027-01-03", due: "2027-01-08", said: "两周内"), task: nil, heard: heard)
+              && b.items.count == 2 && b.items[1].due == nil && b.items[1].start == nil)
+        _ = b.apply(.init(title: "导出", note: "CSV"), task: nil, heard: heard)
+        check("the same title is the same thing", b.items.count == 2 && b.items[1].note == "CSV")
+        b.items[0].setDates(start: "2027-01-02", due: "2027-01-05", said: nil, byHand: true)
+        _ = b.apply(.init(item: "[\(b.items[0].shortID)]", due: "2027-01-01", said: "下周五前"), task: nil, heard: heard)
+        check("the owner's own change stays", b.items[0].due == "2027-01-05" && b.items[0].start == "2027-01-02")
+        _ = b.apply(.init(item: "登录页", due: "2027-03-03", said: "by March 3rd"), task: nil, heard: heard)
+        check("until they say something new", b.items[0].due == "2027-03-03" && b.items[0].byHand == nil)
+        b.items[0].setDates(start: "2027-04-01", due: "2027-03-03", said: nil, byHand: true)
+        check("a start after the end is dropped", b.items[0].start == nil && b.items[0].due == "2027-03-03")
+        _ = b.apply(.init(item: "导出", done: true), task: nil, heard: heard)
+        check("done", b.items[1].doneAt != nil)
+        _ = b.apply(.init(item: "导出", remove: true), task: nil, heard: heard)
+        check("removed", b.items.count == 1)
+        _ = b.apply(.init(item: "x1", done: true), task: nil, heard: heard)
+        check("an unknown id adds nothing", b.items.count == 1)
+        let fit = TimeSpan.fit.range(b.items, today: "2027-02-01")
+        check("the timeline holds today and every date", fit.first < "2027-02-01" && fit.last > "2027-03-03", "\(fit)")
+        check("no dates, no timeline", !Board(items: [.init(title: "x")]).hasDates && b.hasDates)
+
+        let said = "好。\n\n" + Dispatch.fence + """
+
+        {"tasks": [{"title": "Check it", "request": "Look.", "role": "reviewer", "about": "abc123"}],
+         "board": [{"title": "Later", "note": "One day."}, {"item": "x1", "done": true}, {"note": "nothing"}]}
+        ```
+        """
+        let read = Dispatch.parse(said)
+        check("board and review are read", read?.tasks.first?.about == "abc123" && read?.board.count == 2 && read?.board.last?.done == true, "\(String(describing: read))")
+        check("nothing new is not shown", Dispatch.visible(TaskReport.nothing).isEmpty && Dispatch.visible(TaskReport.nothing + ".").isEmpty
+              && !Dispatch.visible("There is nothing new here.").isEmpty)
+
+        // MARK: Triage at work
+
+        let root = URL(fileURLWithPath: dir).resolvingSymlinksInPath().path
+        let main = root + "/proj", log = root + "/chat.log"
+        func git(_ args: String...) { _ = GitWorktree.run(["-c", "user.name=t", "-c", "user.email=t@t"] + args, in: main, path: path) }
+        func file(_ p: String) -> String { (try? String(contentsOfFile: p, encoding: .utf8)) ?? "" }
+        func write(_ text: String, _ p: String) { try? text.write(toFile: p, atomically: true, encoding: .utf8) }
+        func answer(_ text: String, _ name: String) {
+            let o: [String: Any] = ["type": "assistant", "message": ["id": "m-" + name, "usage": ["input_tokens": 1], "content": [["type": "text", "text": text]]] as [String: Any]]
+            if let d = try? JSONSerialization.data(withJSONObject: o) { write(String(decoding: d, as: UTF8.self) + "\n", root + "/" + name + ".json") }
+        }
+        try? fm.createDirectory(atPath: main, withIntermediateDirectories: true)
+        git("init", "-q", "-b", "trunk")
+        write("one\n", main + "/a.txt")
+        git("add", "-A"); git("commit", "-q", "-m", "first")
+        answer("分成三件事，我来安排。做完或者要你决定时我会说。\n\n" + Dispatch.fence + """
+
+        {"tasks": [{"title": "登录页", "request": "SLOW build the login page"},
+                   {"title": "查登录方式", "request": "LOOKUP which sign-in", "role": "researcher"},
+                   {"title": "导出 CSV", "request": "ASK build the export"}],
+         "board": [{"title": "登录页", "due": "2027-01-01", "said": "下周五前"},
+                   {"title": "深色模式", "note": "以后再做。", "due": "2027-02-01", "said": "二月一号前"},
+                   {"title": "帮助页", "note": "写给新用户看。"}]}
+        ```
+        """, "hand-out")
+        answer("登录页的表单已经能用，接下来做出错提示。", "progress")
+        answer("登录页那边十分钟没有动静了，可能卡在编译上。建议先等等，不行我让它重来。", "stuck")
+        answer("导出那件事在等你选分隔符，建议用逗号。", "question")
+        answer("都做完了，满意就点 Merge。", "ended")
+        answer("The form works.", "one")
+        answer("The form works. Now the messages.", "two")
+        answer("Use the system sign-in, see a.txt:1.", "found")
+        let script = root + "/fake-claude-triage.sh"
+        write(#"""
+        #!/bin/sh
+        here=$(basename "$PWD")
+        echo '{"type":"system","subtype":"init","session_id":"S-'$here'","slash_commands":[]}'
+        while read -r line; do
+          if [ "$here" = proj ]; then
+            printf '%s\n' "$line" >> ../chat.log
+            n=$((n+1))
+            case "$line" in
+            *"has ended"*) f=ended;;
+            *"made progress"*) f=progress;;
+            *"waits for an answer"*) f=question;;
+            *"no sign of life"*) f=stuck;;
+            *) f=hand-out;;
+            esac
+            sed "s/m-$f/m-$f-$n/" ../$f.json
+          else
+            case "$line" in
+            *SLOW*) cat "$FAKE_ROOT/one.json"; sleep 1.2; cat "$FAKE_ROOT/two.json"; while [ ! -f "$FAKE_ROOT/go" ]; do sleep 0.1; done; echo x > login.txt;;
+            *LOOKUP*) cat "$FAKE_ROOT/found.json";;
+            *ASK*) echo '{"type":"control_request","request_id":"Q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which separator?","header":"CSV","options":[{"label":"Comma","description":"Most programs"},{"label":"Tab"}]}]}}}'
+                   read -r reply; echo "$reply" > export.txt;;
+            esac
+          fi
+          echo '{"type":"result","subtype":"success","is_error":false,"modelUsage":{}}'
+        done
+        """#, script)
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script)
+        setenv("BACKROOM_CLAUDE_PATH", script, 1)
+        setenv("FAKE_ROOT", root, 1)
+
+        let store = AppStore()
+        store.providers = [Provider(name: "Fake", baseURL: "http://127.0.0.1:1", keychainService: "", mainModel: "fake", proModel: "", fastModel: "")]
+        let project = Project(name: "Backroom", path: main)
+        store.projects = [project]
+        store.reportDelay = 0.3
+        // The loop of the app is too slow for a test; this one has its own.
+        store.followPace = FollowPace(tick: 1000, progress: 0.8, part: 0.5, question: 0.5, quiet: 3)
+        let id = project.id
+        func wait(_ what: String, _ until: () -> Bool) async {
+            let start = Date()
+            while !until(), Date().timeIntervalSince(start) < 20 {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                for t in store.allTasks where t.phase == .active { store.follow(t) }
+            }
+            check(what, until(), file(log).suffix(1500).description)
+        }
+        func named(_ title: String) -> WorkTask? { store.allTasks.first { $0.title == title } }
+        func told(_ words: String) -> Int { file(log).components(separatedBy: words).count - 1 }
+        func draw(_ name: String, width: CGFloat = 1240) {
+            guard let out = ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_OUT"] else { return }
+            for dark in [true, false] {
+                let window = HStack(spacing: 0) {
+                    SidebarView(alert: .constant(nil), renaming: .constant(nil), renameText: .constant("")).frame(width: 250)
+                    if case .board = store.selection {
+                        BoardView(project: project)
+                    } else if case .home = store.selection {
+                        ProjectPage(project: project)
+                    } else if let sel = store.selection, let s = store.session(for: sel) {
+                        ChatView(session: s, project: project)
+                    }
+                }
+                .environmentObject(store).ui(13).frame(width: width, height: 780)
+                snapshot(window, out + "/\(name)-\(dark ? "dark" : "light").png", dark: dark)
+            }
+        }
+
+        Task { @MainActor in
+            check("everyone can get work without a setup", store.helpers(in: id).map(\.name) == ["researcher", "reviewer", "tester"])
+            let researcher = WorkTask.Role(rawValue: "researcher")
+            check("and knows what to do", store.agentSetup(id, role: researcher).prompt?.contains("change no files") == true
+                  && store.agentSetup(id, role: .coder) == AgentSetup())
+            check("Triage knows them", store.agentSetup(id, role: .triage).prompt?.contains("- reviewer: ") == true)
+            store.selection = .board(project: id)
+            draw("board-empty")
+
+            store.openChat(id, message: "做登录页，下周五前要做完。先查一下用哪种登录方式，再加个 CSV 导出。深色模式以后再说。")
+            await wait("three tasks") { store.allTasks.count == 3 }
+            await wait("the board is kept") { store.board(id).items.count == 3 }
+            check("the empty board was mentioned once", told("The board is still empty") == 1 && told("Today is \(Day.today)") >= 1)
+            let board = store.board(id)
+            check("the date the owner said is on the task", named("登录页").flatMap { board.item(for: $0.id)?.due } == "2027-01-01", "\(board)")
+            check("the made-up one is left out", board.items.first { $0.title == "深色模式" }.map { $0.due == nil && $0.said == nil } == true)
+            check("the right one does it", named("查登录方式")?.role == researcher)
+
+            await wait("an answer needs no click") { named("查登录方式").map { store.taskState($0) } == .done }
+            check("and reaches Triage", told("Use the system sign-in") == 1)
+            await wait("the next one starts") { named("导出 CSV")?.queued == nil }
+            await wait("progress is told without being asked") { told("made progress") >= 1 }
+            let chat = store.session(for: store.chatSelection(id))
+            await wait("in Triage's words") { chat?.items.contains { if case .assistant(_, let t) = $0 { return t.contains("接下来做出错提示") }; return false } == true }
+            check("the date without words is explained once", told("Left out last time") == 1 && store.boardRefused[id] == nil)
+            await wait("a question that waits is told") { told("waits for an answer") == 1 && told("Which separator?") == 1 }
+            draw("chat")
+            store.selection = .board(project: id)
+            await wait("silence is told") { told("no sign of life") == 1 }
+            await wait("the owner sees that there is something new") { store.triageUnread.contains(id) }
+            draw("board")
+            draw("board-narrow", width: 820)
+            check("the board has every task and what is for later", {
+                let rows = store.boardRows(id)
+                func column(_ t: String) -> BoardRow.Column? { rows.first { $0.title == t }?.column }
+                return rows.count == 5 && column("登录页") == .working && column("导出 CSV") == .needsYou && column("深色模式") == .later && column("查登录方式") == .done
+            }(), "\(store.boardRows(id).map { ($0.title, $0.column) })")
+            for t in store.allTasks where t.phase == .active { store.follow(t) }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            check("nothing is told twice", told("no sign of life") == 1 && told("waits for an answer") == 1)
+
+            if let t = named("导出 CSV"), let s = store.liveTaskSession(t) {
+                // An answer after a long wait is a fresh start, not silence.
+                s.lastEvent = Date(timeIntervalSinceNow: -1000)
+            }
+            store.openChat(id)
+            check("looking at it is enough", !store.triageUnread.contains(id))
+            if let t = named("导出 CSV"), let s = store.liveTaskSession(t), let ask = s.pending.first { s.answerQuestion(ask, answers: ["Which separator?": "Comma"]); check("an answer counts as a sign of life", s.lastEvent.timeIntervalSinceNow > -5) }
+            write("", root + "/go")
+            await wait("both ends are told") { told("“登录页” has ended") == 1 && told("“导出 CSV” has ended") == 1 }
+            check("and that it was all", told("No other task is at work") >= 1)
+            await wait("then it is quiet") { chat?.busy == false && store.reports[id] == nil }
+
+            // By itself it starts only a few.
+            store.startedAlone[id] = AppStore.maxAlone
+            store.reportTurns.insert(id)
+            chat?.turnText = said
+            if let chat { store.takeWork(id, from: chat) }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            check("without the owner it does not go on for ever", store.allTasks.count == 3)
+
+            // The owner's own changes.
+            let row = store.boardRows(id).first { $0.title == "帮助页" }
+            if let row { store.setDates(row, start: nil, due: "2027-01-20", in: id) }
+            store.addToBoard("  图标 ", in: id)
+            let saved = BoardStore.load(id)
+            check("the owner can set dates and add things", saved?.items.first { $0.title == "帮助页" }?.byHand == true && saved?.items.contains { $0.title == "图标" } == true)
+            store.selection = .board(project: id)
+            draw("board-timeline")
+            store.selection = .home(project: id)
+            draw("project")
+
+            for s in store.sessions.values { await s.stopAndWait() }
+            print("TRIAGE:", failed.isEmpty ? "PASS" : "FAIL " + failed.joined(separator: "; "))
+            exit(failed.isEmpty ? 0 : 1)
+        }
+    }
+}

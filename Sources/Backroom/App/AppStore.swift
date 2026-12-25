@@ -2,19 +2,20 @@ import SwiftUI
 import Combine
 
 /// What the window shows: a fresh session, a saved Backroom conversation, a Claude Code one, a task,
-/// or a project's own page.
+/// a project's board, or its own page.
 enum Selection: Hashable {
     case newTask(project: UUID, token: UUID)
     case session(project: UUID, id: String)
     case claude(project: UUID, file: String)
     case task(project: UUID, id: UUID)
     case home(project: UUID)
+    case board(project: UUID)
     /// Always in General, and never saved.
     case incognito(token: UUID)
 
     var projectID: UUID {
         switch self {
-        case .newTask(let p, _), .session(let p, _), .claude(let p, _), .task(let p, _), .home(let p): return p
+        case .newTask(let p, _), .session(let p, _), .claude(let p, _), .task(let p, _), .home(let p), .board(let p): return p
         case .incognito: return Project.generalID
         }
     }
@@ -36,7 +37,10 @@ final class AppStore: ObservableObject {
         didSet {
             if let p = selection?.projectID, lastProject != p.uuidString { lastProject = p.uuidString }
             if case .task(_, let id) = selection { markTaskRead(id) }
-            if let s = selection.flatMap({ sessions[$0] }) { s.lastUsed = Date() }
+            if let s = selection.flatMap({ sessions[$0] }) {
+                s.lastUsed = Date()
+                if s.role == .triage { triageUnread.remove(s.project.id) }
+            }
         }
     }
     /// One message for the owner, shown as an alert.
@@ -92,11 +96,23 @@ final class AppStore: ObservableObject {
     var triageTokens: [UUID: UUID] = [:]
     /// When the owner last did something in a project.
     var ownerSeen: [UUID: Date] = [:]
-    /// Ended tasks the chat has not been told about, and the chats that are answering such a report.
+    /// What Triage has not been told yet about tasks, and the projects where it is answering that.
     var reports: [UUID: [TaskReport]] = [:]
     var reportTurns: Set<UUID> = []
     /// How long a task has to be at rest before it counts as ended (tests use less).
     var reportDelay = 2.0
+    /// Projects where Triage said something by itself that the owner has not seen.
+    @Published var triageUnread: Set<UUID> = []
+    /// Tasks Triage has started without the owner since they last wrote.
+    var startedAlone: [UUID: Int] = [:]
+    /// What Triage last told about each task at work (see FollowUp.swift).
+    var followed: [UUID: Followed] = [:]
+    var followPace = FollowPace()
+
+    // The boards, read when first needed (see BoardActions.swift).
+    @Published var boards: [UUID: Board] = [:]
+    /// Dates Triage gave without the owner's words, until it has been told.
+    var boardRefused: [UUID: [String]] = [:]
 
     // Settings.
     @AppStorage("effort") private var effortRaw = Effort.natural.rawValue
@@ -123,6 +139,9 @@ final class AppStore: ObservableObject {
         for p in ([start].compactMap { $0 } + allProjects.filter { $0.id != start?.id }) { refresh(p.id) }
         reloadClaude()
         watchIdle()
+        watchTasks()
+        // What was cut off when Backroom was last closed.
+        if let start { Task { @MainActor [weak self] in self?.ownerIsHere(start.id); self?.catchUp(start.id) } }
     }
 
     // MARK: Looking things up

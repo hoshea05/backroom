@@ -34,6 +34,30 @@ struct TeamRole: Codable, Equatable, Identifiable {
         if description.isEmpty { description = prompt.split(whereSeparator: \.isNewline).first.map { String($0.prefix(120)) } ?? "" }
     }
 
+    /// Every project has these besides the coder, unless its setup or repository brings its own.
+    static let builtIn = [
+        TeamRole(name: "researcher", description: "finds something out, in the code or on the web, and reports it. Changes no files.",
+                 prompt: """
+                 Find out what the request asks and change no files. Read the code and the documents yourself; use the web when the answer \
+                 is not in the project. Your last message is the result: the answer first, then what it rests on (file and line, command \
+                 and output, or link), then what you could not find out. The reader has not seen your work.
+                 """),
+        TeamRole(name: "reviewer", description: "looks for mistakes in the changes of a task before they are merged. Changes no files.",
+                 prompt: """
+                 Look for real mistakes in the changes you are pointed to, and change no files. Read the whole diff and the code around it, \
+                 and compare it with what was asked. For every finding give the file and line, what goes wrong and when. Try to prove it; \
+                 leave out taste and guesses. Your last message is the result: is it fine to merge, then the findings, worst first.
+                 """),
+        TeamRole(name: "tester", description: "writes tests that are missing, or tries out a change and reports what it saw.",
+                 prompt: """
+                 Test what the request names, the way this project tests. Run what you write and quote the real result. If a test shows a \
+                 mistake in the code, report it with the steps to see it; do not change the test to make it pass, and do not fix the code \
+                 unless the request says so.
+                 """),
+    ]
+    /// These only answer: without a changed file there is nothing left for the owner to do.
+    static let answering: Set<String> = ["researcher", "reviewer", "tester"]
+
     /// Lowercase letters, digits and dashes: the only names Claude Code takes.
     static func slug(_ s: String) -> String {
         String(s.lowercased().map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })

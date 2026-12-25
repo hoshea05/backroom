@@ -12,7 +12,7 @@ struct TaskDot: View {
         case .needsYou, .interrupted, .ready: return theme.dark ? Color(hex: 0x7FB4FF) : Color(hex: 0x2F6FD0)
         case .setupFailed: return .red
         case .waiting, .discarded: return .clear
-        case .merged: return .green
+        case .merged, .done: return .green
         }
     }
 
@@ -55,7 +55,7 @@ struct TaskPane: View {
                 Button("Remove from list") { store.forgetTask(task.id) }
             }
         } else if task.phase == .discarded {
-            message("This task is closed",
+            message(task.answered == true ? "Done, no files changed" : "This task is closed",
                     detail: "Its work is on the branch \(task.branch). Reopen it to continue the conversation.") {
                 Button("Reopen") { Task { await store.reopenTask(task.id) } }.buttonStyle(.borderedProminent)
                 Button("Remove from list") { store.forgetTask(task.id) }
