@@ -2,14 +2,16 @@
 # Build Backroom.app (release) into dist/.
 # Optional: --dmg packages dist/Backroom-<VERSION>-mac.dmg; --install copies it to /Applications
 # and keeps the version that was there in ~/Backroom-backups.
+# ARCH=arm64 builds for Apple silicon on an Intel Mac, as the release does.
 set -euo pipefail
 cd "${0:A:h}/.."
 VERSION="${VERSION:-0.5.0}"
-swift build -c release
+build=(swift build -c release ${ARCH:+--arch} ${ARCH:-})
+$build
 APP=dist/Backroom.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp .build/release/Backroom "$APP/Contents/MacOS/Backroom"
+cp "$($build --show-bin-path)/Backroom" "$APP/Contents/MacOS/Backroom"
 cp assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp -R docs/manual "$APP/Contents/Resources/Manual"
 cat > "$APP/Contents/Info.plist" <<PLIST
