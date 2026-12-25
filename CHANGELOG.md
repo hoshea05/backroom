@@ -42,6 +42,7 @@ The Windows app now does what the Mac app does. The window was rebuilt for it.
 - A conversation that rests for 20 minutes gives its Claude Code process back. The next message picks it up.
 - The cost of titles and Auto's checks counts towards the daily pace of the balance.
 ### Fixed
+- Two tasks that started at the same moment could fail with "failed to read … commondir".
 - The cost of a conversation was counted twice after it was resumed.
 - Messages that start with `<` were missing from reopened conversations.
 - When Claude Code was killed in the middle of a turn, nothing was said. Error texts with Chinese characters could get lost.

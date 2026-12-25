@@ -19,6 +19,14 @@ const COPY_FILES = ['.env', '.env.local', 'CLAUDE.local.md'];
 
 // Resolves with { status, out, err, ok, message }; never rejects.
 function run(args, dir, extraEnv = {}) {
+  if (args[0] !== 'worktree') return start(args, dir, extraEnv);
+  // Git reads the entry of every worktree, and fails on one that another command is just writing.
+  worktrees = worktrees.then(() => start(args, dir, extraEnv));
+  return worktrees;
+}
+let worktrees = Promise.resolve();
+
+function start(args, dir, extraEnv) {
   return new Promise((resolve) => {
     const env = {};
     for (const [k, v] of Object.entries(process.env)) if (!k.toUpperCase().startsWith('GIT_')) env[k] = v;
