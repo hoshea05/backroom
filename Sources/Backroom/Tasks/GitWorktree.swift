@@ -38,8 +38,14 @@ enum GitWorktree {
 
     // MARK: Running git
 
+    /// Git reads the entry of every worktree, and fails on one that another command is just writing.
+    private static let worktrees = NSLock()
+
     /// Blocks until git exits; call it off the main thread.
     static func run(_ args: [String], in dir: String, path: String, env extra: [String: String] = [:]) -> Output {
+        let alone = args.first == "worktree"
+        if alone { worktrees.lock() }
+        defer { if alone { worktrees.unlock() } }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         p.arguments = ["git"] + args

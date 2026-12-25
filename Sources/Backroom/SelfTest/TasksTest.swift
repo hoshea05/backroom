@@ -105,6 +105,7 @@ extension SelfTest {
                     && store.task($0)?.phase == .active }
             }
             guard let a = store.task(one), let b = store.task(two) else { finish() }
+            check("both were set up", a.setupError == nil && b.setupError == nil, "\(a.setupError ?? "") \(b.setupError ?? "")")
             let nameA = (a.worktree as NSString).lastPathComponent, nameB = (b.worktree as NSString).lastPathComponent
             check("each task has its own file", read(a.worktree + "/a.txt") == "from \(nameA)\n" && read(b.worktree + "/a.txt") == "from \(nameB)\n")
             check("project folder untouched", git("status", "--porcelain") + git("rev-parse", "HEAD") == before

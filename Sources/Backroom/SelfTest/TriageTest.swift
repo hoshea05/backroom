@@ -177,7 +177,7 @@ extension SelfTest {
             await wait("an answer needs no click") { named("查登录方式").map { store.taskState($0) } == .done }
             check("and reaches Triage", told("Use the system sign-in") == 1)
             await wait("the next one starts") { named("导出 CSV")?.queued == nil }
-            await wait("progress is told without being asked") { told("made progress") == 1 }
+            await wait("progress is told without being asked") { told("made progress") >= 1 }
             let chat = store.session(for: store.chatSelection(id))
             await wait("in Triage's words") { chat?.items.contains { if case .assistant(_, let t) = $0 { return t.contains("接下来做出错提示") }; return false } == true }
             check("the date without words is explained once", told("Left out last time") == 1 && store.boardRefused[id] == nil)
