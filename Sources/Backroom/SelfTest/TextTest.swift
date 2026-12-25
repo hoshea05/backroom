@@ -51,7 +51,7 @@ extension SelfTest {
         var p = fakeProvider
         p.mainPrice = .init(cacheHit: 1, input: 10, output: 100)
         let used = ProviderCall.usage(["input_tokens": 500_000, "cache_creation_input_tokens": 500_000, "cache_read_input_tokens": 1_000_000, "output_tokens": 100_000])
-        check("helper calls have a price", abs(p.charge(["x": used]) - 21) < 0.001, "\(p.charge(["x": used]))")
+        check("helper calls have a price", abs(p.charge(["x": used], for: ChargeSource(kind: .title)) - 21) < 0.001, "\(p.charge(["x": used], for: ChargeSource(kind: .title)))")
         for (name, cost, active, pace, want) in [("today", 0.4, 180, (2.0, 1), "~6d 6h"), ("this session", 0.4, 180, nil, "~1h 33m active"),
                                                  ("nothing known", 0, 0, nil, nil)] as [(String, Double, Double, (perDay: Double, days: Int)?, String?)] {
             let eta = UsageLog.eta(balance: 12.5, sessionCost: cost, activeSeconds: active, pace: pace)?.text

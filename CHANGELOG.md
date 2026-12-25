@@ -5,6 +5,12 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Added
+- **Costs and Bill** (click the balance, or in the **…** menu): every turn with its tokens and cost, and Backroom's own
+  small calls. Import the month's export from DeepSeek to compare them: hours that agree confirm the turns in them,
+  and the others say why they may differ. The bill counts by the hour, not by the turn.
+- **Weekly Report** (**…** menu): a draft of a project's week on one page, from its tasks and git: what was merged with files,
+  lines and cost, what is still open, and commits outside tasks. Edit, copy or save it. No model writes it.
 
 ## [0.5.0] - 2026-12-25
 ### Added

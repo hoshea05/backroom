@@ -14,10 +14,12 @@ Backroom 让 Claude Code 用更便宜的模型（默认 DeepSeek）替你干活�
 6. [权限：什么会先问你](permissions.md)
 7. [Effort 和 Stops：想多深，什么时候停](effort.md)
 8. [费用和信息栏](usage.md)
-9. [设置](settings.md)
-10. [快捷键](shortcuts.md)
-11. [遇到问题](troubleshooting.md)
-12. [名词解释](glossary.md)
+9. [账单对账](bill.md)
+10. [周报草稿](week.md)
+11. [设置](settings.md)
+12. [快捷键](shortcuts.md)
+13. [遇到问题](troubleshooting.md)
+14. [名词解释](glossary.md)
 
 ## 五分钟上手
 

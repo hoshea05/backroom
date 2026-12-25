@@ -3,7 +3,7 @@ import Foundation
 /// One short, non-streaming request to the provider's Anthropic-compatible endpoint.
 /// Used for small helper jobs (Auto mode checks, titles). Returns nil on any failure.
 enum ProviderCall {
-    static func complete(_ provider: Provider, system: String, user: String,
+    static func complete(_ provider: Provider, for job: TurnRecord.Kind, system: String, user: String,
                          maxTokens: Int = 120, timeout: TimeInterval = 15) async -> String? {
         guard let url = URL(string: provider.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/v1/messages")
         else { return nil }
@@ -23,10 +23,11 @@ enum ProviderCall {
         req.setValue(key, forHTTPHeaderField: "x-api-key")
         req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        let start = Date()
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        if let u = o["usage"] as? [String: Any] { _ = provider.charge([model: usage(u)]) }
+        if let u = o["usage"] as? [String: Any] { _ = provider.charge([model: usage(u)], for: ChargeSource(kind: job, start: start)) }
         guard let content = o["content"] as? [[String: Any]] else { return nil }
         let text = content.compactMap { $0["text"] as? String }.joined()
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -50,7 +51,7 @@ enum DepthJudge {
         high = hard to get right: a bug with an unclear cause, a design with real trade-offs, concurrency, security, data
         migration, or a change across many files. low = everything else: questions, small or ordinary changes, running something.
         """
-        let answer = await ProviderCall.complete(provider, system: system, user: String(text.prefix(4000)), maxTokens: 5, timeout: 8)
+        let answer = await ProviderCall.complete(provider, for: .depth, system: system, user: String(text.prefix(4000)), maxTokens: 5, timeout: 8)
         return answer?.lowercased().hasPrefix("high") == true ? .high : .low
     }
 }
@@ -67,7 +68,7 @@ enum HandOff {
         goal; decisions and owner preferences; what is done (with file names); what is next or still open.
         No greetings, no commentary.
         """
-        return await ProviderCall.complete(provider, system: system,
+        return await ProviderCall.complete(provider, for: .handOff, system: system,
                                            user: "Start of the conversation:\n\(first)\n\nLatest part:\n\(last)",
                                            maxTokens: 700, timeout: 60)
     }
@@ -83,7 +84,7 @@ enum TitleMaker {
         Chinese: at most 12 characters. Other languages: at most 6 words. Name the topic or task,
         not the people. No quotes, no trailing punctuation, no emoji. Reply with the title only.
         """
-        guard var t = await ProviderCall.complete(provider, system: system, user: excerpt, maxTokens: 40)
+        guard var t = await ProviderCall.complete(provider, for: .title, system: system, user: excerpt, maxTokens: 40)
         else { return nil }
         t = t.components(separatedBy: .newlines).first ?? t
         t = t.trimmingCharacters(in: CharacterSet(charactersIn: " \"'“”‘’「」《》。.:：#*"))

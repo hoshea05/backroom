@@ -1,0 +1,38 @@
+name: Probe
+on:
+  push:
+    branches: [claude/project-thread-g4gxg8]
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe
+        run: |
+          set +e
+          sw_vers
+          swift build > build.log 2>&1; code=$?
+          grep -E "error:|warning: (var|unused|imm)" build.log | sort -u | head -60; tail -3 build.log | cut -c1-300
+          echo "BUILD exit $code"
+          [ $code = 0 ] || { echo "NO TESTS: the build failed"; exit 0; }
+          mkdir -p out
+          for t in BILL WEEK TEXT MANUAL; do
+            env BACKROOM_SELFTEST_DIR="$(mktemp -d)" "BACKROOM_SELFTEST_$t=1" perl -e 'alarm 240; exec @ARGV or exit 127' .build/debug/Backroom > $t.log 2>&1
+            echo "RUN $t exit $?"; grep -E "^FAIL" $t.log
+          done
+          cat BILL.log WEEK.log
+          for t in BILL WEEK; do env BACKROOM_SELFTEST_OUT=$PWD/out BACKROOM_SELFTEST_DIR="$(mktemp -d)" BACKROOM_SELFTEST_$t=1 perl -e 'alarm 240; exec @ARGV or exit 127' .build/debug/Backroom > pic.log 2>&1
+          echo "RUN PICTURES $t exit $?"; tail -3 pic.log; done
+          if [ -n "$(ls out)" ]; then
+            for f in out/*.png; do
+              sips -s format jpeg -s formatOptions 75 "$f" --out "${f%.png}.jpg" > /dev/null 2>&1
+              echo "IMG $(basename "${f%.png}") $(base64 -i "${f%.png}.jpg" | tr -d '\n')"
+            done
+          fi
+          true

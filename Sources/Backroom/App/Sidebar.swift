@@ -488,14 +488,19 @@ struct ProjectList<Menu: View>: View {
 /// What is left on the account, at the bottom of the sidebar.
 private struct BalanceLine: View {
     @EnvironmentObject var store: AppStore
+    @Environment(\.openWindow) private var openWindow
     @State private var balance: BalanceInfo?
 
     var body: some View {
         let provider = store.activeProvider
-        Text(balance.map { "Balance \($0.text)" } ?? provider.name)
-            .ui(12).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .help("More numbers: … menu → Show Details")
+        Button { openWindow(id: "costs") } label: {
+            Text(balance.map { "Balance \($0.text)" } ?? provider.name)
+                .ui(12).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+            .buttonStyle(.plain)
+            .help("What every turn cost, and the comparison with the bill")
             .task(id: provider.id) {
                 balance = nil
                 while !Task.isCancelled {

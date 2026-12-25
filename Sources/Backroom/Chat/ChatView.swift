@@ -397,6 +397,8 @@ struct CommonMenu: View {
     @Environment(\.openWindow) private var openWindow
     var body: some View {
         Divider()
+        Button("Weekly Report") { openWindow(id: "week") }
+        Button("Costs and Bill") { openWindow(id: "costs") }
         Button("Manual  ⌘?") { openWindow(id: "manual") }
     }
 }
