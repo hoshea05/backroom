@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 
-const { GENERAL_ID, selKey } = require('../src/store');
+const { AppStore, GENERAL_ID, selKey } = require('../src/store');
 const { open, waitFor, sh, work, plan, PROJECT } = require('./fixtures/workspace');
 
 test('the chat hands out a task, hears how it ended, and Merge takes it over', async (t) => {
@@ -309,4 +309,14 @@ test('a Claude Code that is killed in mid-turn is reported, and the chat is free
   c.store.sendActive('again', []);
   await waitFor(() => s.running && !s.busy, 'the next turn');
   assert.equal(s.turnOutcome.kind, 'finished');
+});
+
+test('saved tasks are there after a restart', (t) => {
+  const c = open(t);
+  const { store } = c;
+  const task = { id: 'T1', projectID: PROJECT, title: 'Add b', request: 'x', phase: 'active', branch: 'b', baseBranch: 'main', repo: c.dir, subdir: '', worktree: path.join(c.home, 'none'), conversations: [], createdAt: 1, wasRunning: true };
+  fs.writeFileSync(store.taskStore.file, JSON.stringify([task]));
+  const again = new AppStore({ paths: store.paths, prefs: store.prefs, keyStore: store.keyStore });
+  t.after(() => again.destroy());
+  assert.equal(again.serializeState().tasks[0].state, 'interrupted');
 });

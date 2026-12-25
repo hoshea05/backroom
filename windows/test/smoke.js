@@ -91,6 +91,9 @@ const flow = `
   await act('addToBoard', { projectId: activeProject().id, title: 'Icons' });
   await waitFor(() => document.querySelector('[data-menu="boardRow"]'), 'board item');
   out.board = document.querySelector('[data-menu="boardRow"] .ellipsis').textContent;
+  out.costs = (await act('costs')).records.length;
+  await act('openCosts');
+  await act('openWeek');
   out.title = document.title;
   return out;
 })();
@@ -132,6 +135,7 @@ child.on('exit', (code) => {
       if (result.questionText !== 'Which direction?') ok = false;
       if (result.faqRows !== 3) ok = false;
       if (result.providerName !== 'TestProvider') ok = false;
+      if (!(result.costs > 0)) ok = false;
       if (result.title !== 'Demo — Backroom') ok = false;
     } catch {
       ok = false;

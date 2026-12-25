@@ -69,11 +69,28 @@ function needsKey(provider) {
 }
 
 // What `usage` (tokens per model, as Claude Code reports them) costs right now. Also goes into the
-// log behind "how long the balance lasts", which is only about DeepSeek's.
-function charge(provider, usage, log) {
-  const rate = provider.offPeakHalfPrice ? pricingMultiplier() : 1;
-  const cost = Object.entries(usage).reduce((sum, [model, use]) => sum + pricingCost(priceFor(provider, model), use), 0) * rate;
-  if (log && String(provider.baseURL || '').includes('api.deepseek.com')) log.add(cost);
+// log behind "how long the balance lasts", which is only about DeepSeek's, and into the record of
+// every turn. `source` says who it belongs to: { kind, start, project, session }, see turnlog.js.
+function charge(provider, usage, source, { usageLog, turnLog } = {}) {
+  const now = Date.now();
+  const rate = provider.offPeakHalfPrice ? pricingMultiplier(now) : 1;
+  const use = Object.keys(usage)
+    .sort()
+    .map((model) => {
+      const count = (k) => Number(usage[model][k]) || 0;
+      return {
+        model: model.replaceAll('[1m]', ''),
+        miss: count('inputTokens'),
+        hit: count('cacheReadInputTokens'),
+        out: count('outputTokens'),
+        cost: pricingCost(priceFor(provider, model), usage[model]) * rate,
+      };
+    })
+    .filter((u) => u.miss + u.hit + u.out > 0);
+  const cost = use.reduce((sum, u) => sum + u.cost, 0);
+  const deepSeek = String(provider.baseURL || '').includes('api.deepseek.com');
+  if (usageLog && deepSeek) usageLog.add(cost);
+  if (turnLog) turnLog.add({ ...source, start: Math.min(source.start, now), end: now, provider: provider.name, deepSeek, use });
   return cost;
 }
 
@@ -228,8 +245,9 @@ async function fetchBalance(provider, deps = {}) {
   }
 }
 
-// One short, non-streaming request to the provider's Anthropic-compatible endpoint.
-async function providerCall(provider, keyStore, { system, user, maxTokens = 120, timeout = 15 }, deps = {}) {
+// One short, non-streaming request to the provider's Anthropic-compatible endpoint. `job` is what it is
+// for in the record of costs (see turnlog.js).
+async function providerCall(provider, keyStore, { job, system, user, maxTokens = 120, timeout = 15 }, deps = {}) {
   const fetchImpl = deps.fetchImpl || globalThis.fetch;
   try {
     const base = String(provider.baseURL || '').replace(/\/+$/, '');
@@ -242,6 +260,7 @@ async function providerCall(provider, keyStore, { system, user, maxTokens = 120,
       system,
       messages: [{ role: 'user', content: user }],
     };
+    const start = Date.now();
     const res = await fetchWithTimeout(
       fetchImpl,
       url,
@@ -266,7 +285,7 @@ async function providerCall(provider, keyStore, { system, user, maxTokens = 120,
         cacheReadInputTokens: count('cache_read_input_tokens'),
         outputTokens: count('output_tokens'),
       };
-      charge(provider, { [body.model]: use }, deps.usageLog);
+      charge(provider, { [body.model]: use }, { kind: job, start }, deps);
     }
     const content = Array.isArray(o && o.content) ? o.content : null;
     if (!content) return null;
@@ -291,7 +310,7 @@ No greetings, no commentary.`;
   return providerCall(
     provider,
     keyStore,
-    { system, user: `Start of the conversation:\n${first}\n\nLatest part:\n${last}`, maxTokens: 700, timeout: 60 },
+    { job: 'handOff', system, user: `Start of the conversation:\n${first}\n\nLatest part:\n${last}`, maxTokens: 700, timeout: 60 },
     deps
   );
 }
@@ -302,7 +321,7 @@ async function makeTitle(file, provider, keyStore, deps = {}) {
   const system = `Write a short title for this conversation, in the same language as the user's messages.
 Chinese: at most 12 characters. Other languages: at most 6 words. Name the topic or task,
 not the people. No quotes, no trailing punctuation, no emoji. Reply with the title only.`;
-  let t = await providerCall(provider, keyStore, { system, user: excerpt, maxTokens: 40 }, deps);
+  let t = await providerCall(provider, keyStore, { job: 'title', system, user: excerpt, maxTokens: 40 }, deps);
   if (!t) return null;
   t = t.split(/\r?\n/)[0] || t;
   const trimChars = ' "\'“”‘’「」《》。.:：#*';
@@ -383,7 +402,7 @@ async function judgeDepth(text, provider, keyStore, deps = {}) {
   const system = `You rate one message an owner sends to a coding agent. Reply with one word only.
 high = hard to get right: a bug with an unclear cause, a design with real trade-offs, concurrency, security, data
 migration, or a change across many files. low = everything else: questions, small or ordinary changes, running something.`;
-  const answer = await providerCall(provider, keyStore, { system, user: text.slice(0, 4000), maxTokens: 5, timeout: 8 }, deps);
+  const answer = await providerCall(provider, keyStore, { job: 'depth', system, user: text.slice(0, 4000), maxTokens: 5, timeout: 8 }, deps);
   return answer && answer.toLowerCase().startsWith('high') ? 'high' : 'low';
 }
 
@@ -418,7 +437,7 @@ Reply with JSON only: {"decision":"allow"|"ask","reason":"<max 12 words>"}`;
   const text = await providerCall(
     provider,
     keyStore,
-    { system, user: `Tool: ${tool}\nInput: ${action}` },
+    { job: 'check', system, user: `Tool: ${tool}\nInput: ${action}` },
     deps
   );
   if (!text) return fail;

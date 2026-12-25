@@ -62,13 +62,14 @@ function messageContent(text, attachments) {
 }
 
 class ClaudeSession extends EventEmitter {
-  constructor({ project, resume = null, background = false, paths, prefs, keyStore, sessionIndex, usageLog, deps = {} }) {
+  constructor({ project, resume = null, background = false, paths, prefs, keyStore, sessionIndex, usageLog, turnLog, deps = {} }) {
     super();
     this.paths = paths;
     this.prefs = prefs;
     this.keyStore = keyStore;
     this.sessionIndex = sessionIndex;
     this.usageLog = usageLog;
+    this.turnLog = turnLog;
     this.fetchImpl = deps.fetchImpl || globalThis.fetch;
     this.spawnImpl = deps.spawnImpl || crossSpawn;
     this.flags = deps.flags || new ClaudeFlags();
@@ -153,6 +154,8 @@ class ClaudeSession extends EventEmitter {
     this.reportsTasks = false;
 
     this.turnStart = null;
+    // Since when tokens may have been used that no result has reported yet.
+    this.openSince = null;
     this.stepIDs = new Set();
     this.stepsPerTurn = 15.0;
     this.compactTurn = false;
@@ -553,6 +556,8 @@ class ClaudeSession extends EventEmitter {
     this.compacting = false;
     this.compactTurn = false;
     this.redirecting = false;
+    // What a stopped turn used comes with the next result.
+    this.openSince ??= this.turnStart;
     this.turnStart = null;
     this.streamMid = null;
     this.streamBlocks.clear();
@@ -823,6 +828,7 @@ class ClaudeSession extends EventEmitter {
     this.side = [...this.side, { id, question, answer: null, error: null }];
     // A new process would know nothing of an incognito session.
     if (!this.running && !this.incognito) this.start(this.effort, provider, this.sessionID);
+    this.openSince ??= Date.now(); // counted in the next result
     const sent =
       this.running && this.write({ type: 'control_request', request_id: id, request: { subtype: 'side_question', question, history } });
     if (!sent) this.answerSide(id, null, 'Claude Code could not be started.');
@@ -1387,7 +1393,7 @@ class ClaudeSession extends EventEmitter {
                   task: this.task,
                   allowedFile: this.allowedFile,
                 },
-                { fetchImpl: this.fetchImpl, usageLog: this.usageLog }
+                { fetchImpl: this.fetchImpl, usageLog: this.usageLog, turnLog: this.turnLog }
               )
               .catch(() => ({ allow: false, reason: 'safety check unavailable' }))
               .then((v) => {
@@ -1441,6 +1447,7 @@ class ClaudeSession extends EventEmitter {
           if (!wasCompacting && this.stepIDs.size > 0) {
             this.stepsPerTurn = this.stepsPerTurn * 0.6 + this.stepIDs.size * 0.4;
           }
+          const began = this.turnStart;
           if (this.turnStart != null) {
             this.activeSeconds += (now - this.turnStart) / 1000;
             this.turnStart = null;
@@ -1460,7 +1467,7 @@ class ClaudeSession extends EventEmitter {
           if (this.onTurnEnd) this.onTurnEnd();
           this.attention('done');
           if (o.modelUsage && typeof o.modelUsage === 'object') {
-            this.addCost(o);
+            this.addCost(o, began);
             let w = 0;
             for (const u of Object.values(o.modelUsage)) {
               const cw = Number(u && u.contextWindow) || 0;
@@ -1520,7 +1527,8 @@ class ClaudeSession extends EventEmitter {
   }
 
   // Charges what is new in a `result` (see usagemeter.js).
-  addCost(result) {
+  // `began`: when its turn started.
+  addCost(result, began) {
     const provider = this.provider;
     if (!provider) return;
     const fresh = this.meter.charge(result, () =>
@@ -1531,7 +1539,12 @@ class ClaudeSession extends EventEmitter {
       this.tokensCached += Number(use.cacheReadInputTokens) || 0;
       this.tokensOut += Number(use.outputTokens) || 0;
     }
-    this.costCNY += providers.charge(provider, fresh, this.usageLog);
+    const start = Math.min(this.openSince ?? Infinity, began ?? Infinity, Date.now());
+    // A sub-agent that goes on in the background is counted in the next result.
+    this.openSince = this.bgTasks.some((t) => t.role) ? Date.now() : null;
+    const source = { kind: this.incognito ? 'incognito' : 'turn', start, project: this.project.id };
+    if (!this.incognito) source.session = this.sessionID;
+    this.costCNY += providers.charge(provider, fresh, source, { usageLog: this.usageLog, turnLog: this.turnLog });
   }
 
   // MARK: Processes

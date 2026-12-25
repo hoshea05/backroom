@@ -18,6 +18,7 @@ const { TaskStore, isOpen } = require('./taskstore');
 const { TeamStore } = require('./team');
 const { languageName } = require('./coordinator');
 const { isRepository } = require('./worktree');
+const { TurnLog } = require('./turnlog');
 const { FOLLOW_PACE, followActions } = require('./storefollow');
 
 const GENERAL_ID = '00000000-0000-0000-0000-000000000001';
@@ -71,6 +72,7 @@ class AppStore extends EventEmitter {
     this.trashItem = deps.trashItem || null;
     this.sessionIndex = createSessionIndex(paths);
     this.usageLog = new UsageLog(paths.configDir);
+    this.turnLog = new TurnLog(paths.configDir);
     this.claudeImport = createClaudeImport(paths, this.sessionIndex);
     this.providerStore = new providers.ProviderStore(paths.configDir);
     this.flags = deps.flags || new ClaudeFlags();
@@ -104,13 +106,13 @@ class AppStore extends EventEmitter {
     // Tasks (see storetasks.js).
     this.taskStore = new TaskStore(paths);
     this.tasks = this.taskStore.load();
-    this.taskStates = new Map(this.tasks.map((t) => [t.id, this.stateOf(t)]));
     this.taskSetups = new Map();
     this.taskSetupLog = new Map(); // latest output of a running or failed setup command
     this.taskBusy = new Set(); // being closed, merged or reopened right now
     this.taskChanges = new Map(); // what each open task changed so far
     this.taskComments = new Map(); // remarks on the changes that were not sent yet
     this.partJobs = new Map(); // parts Backroom is busy with itself: running the check, or git
+    this.taskStates = new Map(this.tasks.map((t) => [t.id, this.stateOf(t)]));
 
     // Projects and their chats (see storechat.js).
     this.teamStore = new TeamStore(paths);
@@ -347,6 +349,11 @@ class AppStore extends EventEmitter {
     });
   }
 
+  // What the small calls of Backroom's own need.
+  get callDeps() {
+    return { fetchImpl: this.fetchImpl, usageLog: this.usageLog, turnLog: this.turnLog };
+  }
+
   sessionOptions(project) {
     return {
       project,
@@ -355,6 +362,7 @@ class AppStore extends EventEmitter {
       keyStore: this.keyStore,
       sessionIndex: this.sessionIndex,
       usageLog: this.usageLog,
+      turnLog: this.turnLog,
       deps: this.sessionDeps,
     };
   }
@@ -376,7 +384,7 @@ class AppStore extends EventEmitter {
     // Thinking depth: the owner's choice if there is one, else judged for each message.
     s.judgeDepth = (text) => {
       const provider = (s.incognito && s.startedProvider) || this.activeProvider;
-      return providers.judgeDepth(text, provider, this.keyStore, { fetchImpl: this.fetchImpl, usageLog: this.usageLog });
+      return providers.judgeDepth(text, provider, this.keyStore, this.callDeps);
     };
   }
 
@@ -599,7 +607,7 @@ class AppStore extends EventEmitter {
       'the previous session';
     let note = null;
     try {
-      note = await providers.makeHandOff(file, this.activeProvider, this.keyStore, { fetchImpl: this.fetchImpl, usageLog: this.usageLog });
+      note = await providers.makeHandOff(file, this.activeProvider, this.keyStore, this.callDeps);
     } catch {}
     if (!note) return false;
     if (s.role === 'triage') this.startChatOver(project.id);
@@ -666,8 +674,7 @@ class AppStore extends EventEmitter {
     if (this.titling.has(s.id)) return false;
     this.titling.add(s.id);
     this.emitState();
-    const deps = { fetchImpl: this.fetchImpl, usageLog: this.usageLog };
-    const title = await providers.makeTitle(s.file, this.activeProvider, this.keyStore, deps).catch(() => null);
+    const title = await providers.makeTitle(s.file, this.activeProvider, this.keyStore, this.callDeps).catch(() => null);
     this.titling.delete(s.id);
     // The owner may have named it in the meantime.
     const wanted = title && !this.destroyed && (replacing || this.sessionIndex.names()[s.id] === undefined);
@@ -1124,6 +1131,6 @@ class AppStore extends EventEmitter {
   }
 }
 
-Object.assign(AppStore.prototype, require('./storetasks'), require('./storechat'), require('./storeboard'), followActions);
+Object.assign(AppStore.prototype, require('./storetasks'), require('./storechat'), require('./storeboard'), require('./storereports'), followActions);
 
 module.exports = { AppStore, GENERAL_ID, selKey, projectIdOfKey };

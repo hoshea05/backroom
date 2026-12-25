@@ -50,6 +50,8 @@ contextBridge.exposeInMainWorld('backroom', {
     autoCompactAutoLimit: (window, stepsPerTurn, price) => models.autoCompactAutoLimit(window, stepsPerTurn, price),
     autoCompactLimit: (setting, window, stepsPerTurn, price) => models.autoCompactLimit(setting, window, stepsPerTurn, price),
     usageEta: (balance, sessionCost, activeSeconds, pace) => usage.eta(balance, sessionCost, activeSeconds, pace),
+    money: (v) => usage.money(v),
+    countText: (n) => usage.countText(n),
     formatETA: (days) => usage.formatETA(days),
     parseAskQuestions: (input) => models.parseAskQuestions(input),
     slashSuggestions: (known, draft) => models.slashSuggestions(known, draft),
