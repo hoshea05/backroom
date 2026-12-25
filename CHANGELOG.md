@@ -9,9 +9,21 @@ never rewritten.
 ## [0.5.0] - 2026-12-25
 The Windows app now does what the Mac app does. The window was rebuilt for it.
 ### Added
-- **One chat per project that hands out the work.** Say what you want done; it splits it into tasks, runs up to two at a
-  time, checks what they did and comes back when something is ready or needs you. A project page holds the setup,
-  the notes and the progress.
+- **One Triage per project that hands out the work.** Say what you want done; it splits it into tasks, runs up to two at a
+  time, checks what they did and comes back when something is ready or needs you. A project page holds the setup
+  and the notes.
+- Triage is the only one you talk to. It also decides who does each task: the coder, a
+  researcher, a reviewer or a tester. One that only answers and changed no file is closed by itself, as **Done**.
+- Triage speaks up by itself: when a task makes progress, waits for you, shows no sign of life, is cut off or has ended. A dot
+  in the sidebar shows that there is something new. Without you it starts at most three tasks.
+- Every project has a **Board**: what needs you, is under way, comes next, was left for later, and is done. Triage keeps
+  it from the work and your conversation; you can add to it and change it. It has a timeline only when there are dates, and
+  Triage can only set a date with your own words for it.
+- **Costs and Bill** (click the balance, or in the **…** menu): every turn with its tokens and cost, and Backroom's own
+  small calls. Import the month's export from DeepSeek to compare them: hours that agree confirm the turns in them,
+  and the others say why they may differ. The bill counts by the hour, not by the turn.
+- **Weekly Report** (**…** menu, or on the board): a draft of a project's week on one page, from its tasks and git: what was
+  merged with files, lines and cost, what is still open, and commits outside tasks. Edit, copy or save it. No model writes it.
 - **Tasks** work in their own copy of the code (a git worktree under `~/.backroom`). **Changes** shows every file line by
   line, a click on a line comments on it, and **Merge** or **Discard** ends the task. Needs git 2.38 or newer.
 - Larger tasks go part by part, with the project's check command after each one. A part can be undone.
@@ -23,6 +35,7 @@ The Windows app now does what the Mac app does. The window was rebuilt for it.
 - Background commands show their output and can be stopped one by one.
 - The manual is in the app (F1), code in replies is coloured, and there is a dark theme that follows Windows.
 ### Changed
+- Updated to Electron 45 (from 33) and the current versions of the other parts. Saved keys are kept.
 - The window shows one project at a time. Switch at the top left or with Ctrl+Shift+P, or with Ctrl+1 to Ctrl+9.
 - Quitting while an agent works asks first.
 - `/clear` in a project's chat starts that chat over; open tasks go on.

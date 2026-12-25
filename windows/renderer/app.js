@@ -119,9 +119,13 @@ const THINKING = [[null, 'Auto'], ['low', 'Low'], ['high', 'High'], ['max', 'Max
 
 // Everything that is not needed every day.
 function moreItems() {
-  const manual = { label: 'Manual', key: 'F1', onClick: () => act('openManual') };
+  const always = [
+    { label: 'Weekly Report', help: "A draft of the project's week on one page", onClick: () => act('openWeek') },
+    { label: 'Costs and Bill', help: 'What every turn cost, and the comparison with the bill', onClick: () => act('openCosts') },
+    { label: 'Manual', key: 'F1', onClick: () => act('openManual') },
+  ];
   const s = shownSession();
-  if (!s || S.selection.kind === 'claude' || $('chat-col').classList.contains('hidden')) return [manual];
+  if (!s || S.selection.kind === 'claude' || $('chat-col').classList.contains('hidden')) return always;
   const stops = EFFORTS.find((e) => e.raw === s.effort) || EFFORTS[0];
   const modes = PERM_MODES.filter((m) => m.raw !== 'bypassPermissions' || S.prefs.allowBypass);
   const details = S.prefs.showDetails && !ui.side;
@@ -149,10 +153,11 @@ function moreItems() {
     { label: 'Side Chat', key: 'Ctrl+;', help: 'Ask something on the side, without adding to this conversation', onClick: () => openSide(!ui.side) },
     { label: details ? 'Hide Details' : 'Show Details', help: 'What runs, what it costs, and how full the conversation is', onClick: () => toggleDetails(!details) },
   ];
-  if (S.selection.kind !== 'incognito') {
+  // Triage is the one to talk to; the project's menu still has this.
+  if (S.selection.kind !== 'incognito' && !S.isTriage) {
     items.push({ label: 'New Separate Chat', help: 'A conversation of its own that works in the project folder itself', onClick: () => act('newTask', activeProject().id) });
   }
-  return [...items, { separator: true }, manual];
+  return [...items, { separator: true }, ...always];
 }
 
 function toggleDetails(show) {
@@ -243,6 +248,7 @@ wireChanges();
 wireCards();
 wireComposer();
 wirePage();
+wireBoard();
 wireInspector();
 wireModals();
 wireGlobal();

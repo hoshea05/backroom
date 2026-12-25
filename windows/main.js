@@ -45,28 +45,17 @@ function safeSend(channel, payload) {
   }
 }
 
-function keyCipher() {
-  try {
-    if (safeStorage && safeStorage.isEncryptionAvailable()) {
-      return {
-        encrypt: (s) => 'enc:' + safeStorage.encryptString(s).toString('base64'),
-        decrypt: (s) => {
-          if (typeof s === 'string' && s.startsWith('enc:')) {
-            return safeStorage.decryptString(Buffer.from(s.slice(4), 'base64'));
-          }
-          return null;
-        },
-      };
-    }
-  } catch {}
-  // Never write API keys in plain text: if OS encryption is unavailable, saving fails.
-  return {
-    encrypt: () => {
-      throw new Error('OS encryption is unavailable');
-    },
-    decrypt: () => null,
-  };
-}
+// Never write API keys in plain text: if OS encryption is unavailable, saving fails.
+const keyCipher = {
+  encrypt: async (s) => {
+    if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error('OS encryption is unavailable');
+    return 'enc:' + (await safeStorage.encryptStringAsync(s)).toString('base64');
+  },
+  decrypt: async (s) => {
+    if (typeof s !== 'string' || !s.startsWith('enc:')) return null;
+    return (await safeStorage.decryptStringAsync(Buffer.from(s.slice(4), 'base64'))).result;
+  },
+};
 
 const IMAGE_TYPES = {
   '.png': 'image/png',
@@ -194,6 +183,7 @@ function buildHandlers() {
     continueTask: (id) => store.continueTask(id),
     renameTask: ({ id, title }) => store.renameTask(id, title),
     discardTask: (id) => store.discardTask(id),
+    closeTask: (id) => store.discardTask(id, { answered: true }),
     reopenTask: (id) => store.reopenTask(id),
     forgetTask: (id) => store.forgetTask(id),
     loadChanges: (id) => store.loadChanges(id),
@@ -208,10 +198,37 @@ function buildHandlers() {
     editSetup: ({ projectId, change }) => store.editSetup(projectId, change),
     acceptDraft: (projectId) => store.acceptDraft(projectId),
     dropDraft: (projectId) => store.dropDraft(projectId),
+    refreshBoard: (projectId) => store.refreshBoard(projectId),
+    addToBoard: ({ projectId, title }) => store.addToBoard(projectId, title),
+    setBoardDates: ({ projectId, id, start, due }) => store.setBoardDates(projectId, id, { start, due }),
+    setBoardDone: ({ projectId, id, done }) => store.setBoardDone(projectId, id, done),
+    removeFromBoard: ({ projectId, id }) => store.removeFromBoard(projectId, id),
+    startItem: ({ projectId, id }) => store.startItem(projectId, id),
     removeRole: ({ projectId, name }) => store.removeRole(projectId, name),
     inspectRepo: (projectId) => inspect(store.project(projectId).path).catch((err) => ({ error: err.message })),
     openManual,
-    manual: () => ({ zoom: Number(prefs.get('textZoom')) || 1, pages: (readManual(path.join(__dirname, 'manual')) || { pages: [] }).pages }),
+    openCosts,
+    openWeek,
+    costs: (which) => ({ zoom: zoom(), ...store.costs(which) }),
+    importBill: (files) => store.importBill(files),
+    pickBill: async () => {
+      const r = await dialog.showOpenDialog(pages.get('costs'), {
+        title: 'Import Bill',
+        filters: [{ name: 'Usage export', extensions: ['zip', 'csv'] }],
+        properties: ['openFile', 'multiSelections'],
+        defaultPath: app.getPath('downloads'),
+      });
+      return r.canceled ? [] : r.filePaths;
+    },
+    week: async (which) => ({ zoom: zoom(), ...(await store.week(which)) }),
+    keepWeek: (draft) => store.keepWeek(draft),
+    dropWeek: (which) => store.dropWeek(which),
+    saveWeek: async ({ name, text }) => {
+      const safe = String(name).replace(/[<>:"/\\|?*]/g, '-');
+      const r = await dialog.showSaveDialog(pages.get('week'), { defaultPath: path.join(app.getPath('documents'), safe), filters: [{ name: 'Markdown', extensions: ['md'] }] });
+      if (!r.canceled && r.filePath) fs.writeFileSync(r.filePath, String(text));
+    },
+    manual: () => ({ zoom: zoom(), pages: (readManual(path.join(__dirname, 'manual')) || { pages: [] }).pages }),
     removeQueued: ({ id }) => store.removeQueuedActive(id),
     resumeQueue: () => store.resumeQueueActive(),
     clearQueue: () => store.clearQueueActive(),
@@ -278,8 +295,8 @@ function buildHandlers() {
       } catch {}
       shell.openPath(store.paths.blockedFile);
     },
-    copyText: (text) => {
-      clipboard.writeText(String(text || ''));
+    copyText: async (text) => {
+      await clipboard.writeText(String(text || ''));
       return true;
     },
   };
@@ -371,29 +388,37 @@ function keepOnOwnPages(w) {
   });
 }
 
-let manualWindow = null;
+// The windows beside the main one, by the name of their page in renderer/.
+const pages = new Map();
+const zoom = () => Number(prefs.get('textZoom')) || 1;
 
-function openManual() {
-  if (manualWindow) {
-    if (manualWindow.isMinimized()) manualWindow.restore();
-    manualWindow.focus();
+function openPage(name, title, size) {
+  const known = pages.get(name);
+  if (known) {
+    if (known.isMinimized()) known.restore();
+    known.focus();
     return;
   }
-  manualWindow = new BrowserWindow({
-    width: 1000,
-    height: 760,
-    minWidth: 720,
-    minHeight: 480,
-    title: 'Backroom Manual',
-    backgroundColor: background(),
-    webPreferences: WEB,
-  });
-  manualWindow.setMenu(null);
-  keepOnOwnPages(manualWindow);
-  manualWindow.on('closed', () => {
-    manualWindow = null;
-  });
-  manualWindow.loadFile(path.join(__dirname, 'renderer', 'manual.html'));
+  const w = new BrowserWindow({ ...size, title, backgroundColor: background(), webPreferences: WEB });
+  pages.set(name, w);
+  w.setMenu(null);
+  keepOnOwnPages(w);
+  w.on('closed', () => pages.delete(name));
+  w.loadFile(path.join(__dirname, 'renderer', name + '.html'));
+}
+
+function tellPage(name, command) {
+  const w = pages.get(name);
+  if (w) w.webContents.send('command', command);
+}
+
+const openManual = () => openPage('manual', 'Backroom Manual', { width: 980, height: 760, minWidth: 720, minHeight: 480 });
+const openCosts = () => openPage('costs', 'Costs and Bill', { width: 880, height: 760, minWidth: 720, minHeight: 440 });
+
+// Starts with the project the main window shows, also when it is already open.
+function openWeek() {
+  openPage('week', 'Weekly Report', { width: 780, height: 840, minWidth: 660, minHeight: 440 });
+  tellPage('week', { name: 'project', id: store.page });
 }
 
 function createWindow() {
@@ -418,7 +443,7 @@ function createWindow() {
   win.on('unresponsive', () => crashLog('window unresponsive'));
   win.webContents.on('did-fail-load', (_e, code, desc) => crashLog('did-fail-load: ' + code + ' ' + desc));
   if (process.env.BACKROOM_CAPTURE) {
-    win.webContents.on('console-message', (_e, level, message) => {
+    win.webContents.on('console-message', ({ level, message }) => {
       console.log('[renderer]', level, message);
     });
   }
@@ -485,13 +510,16 @@ function buildMenu() {
         { label: 'Side Chat', accelerator: 'CmdOrCtrl+;', click: () => sendCommand('side-chat') },
         { label: 'Changes', accelerator: 'CmdOrCtrl+Shift+D', click: () => sendCommand('changes') },
         { label: 'Details', click: () => sendCommand('details') },
+        { type: 'separator' },
+        { label: 'Weekly Report', click: () => openWeek() },
+        { label: 'Costs and Bill', click: () => openCosts() },
         ...(process.env.BACKROOM_CAPTURE ? [{ role: 'toggleDevTools' }] : []),
       ],
     },
     {
       label: 'Help',
       submenu: [
-        { label: 'Backroom Manual', accelerator: 'F1', click: openManual },
+        { label: 'Backroom Manual', accelerator: 'F1', click: () => openManual() },
         { label: 'Backroom FAQ', click: () => sendCommand('open-faq') },
       ],
     },
@@ -523,10 +551,10 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    showWindow();
+    if (store) showWindow();
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     crashLog('start ' + require('./package.json').version + ' electron ' + process.versions.electron + ' pid ' + process.pid);
     // Light or dark follows Windows; tests can fix one.
     if (process.env.BACKROOM_THEME) nativeTheme.themeSource = process.env.BACKROOM_THEME;
@@ -536,7 +564,8 @@ if (!gotLock) {
     const paths = createPaths({ home, configDir });
     const prefsFile = path.join(app.getPath('userData'), 'prefs.json');
     prefs = new Prefs(prefsFile, process.env.BACKROOM_PREFS ? JSON.parse(process.env.BACKROOM_PREFS) : {});
-    const keyStore = new providers.KeyStore(paths.configDir, keyCipher());
+    const keyStore = new providers.KeyStore(paths.configDir, keyCipher);
+    await keyStore.open((service, err) => crashLog(`key ${service} cannot be read: ${err.message}`));
 
     const deps = {
       trashItem: async (file) => {
@@ -553,6 +582,7 @@ if (!gotLock) {
     store.on('session', (x) => view.push(x));
     store.on('notice', (text) => safeSend('command', { name: 'notice', text }));
     store.on('attention', showAttention);
+    store.turnLog.onChange = () => tellPage('costs', 'turns');
     ipcMain.on('session-resend', () => view.resend());
     ipcMain.on('renderer-error', (_e, msg) => crashLog('renderer-error: ' + String(msg || '')));
     ipcMain.handle('action', async (_e, name, payload) => {

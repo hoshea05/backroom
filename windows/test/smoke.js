@@ -1,7 +1,8 @@
 'use strict';
 // End-to-end UI smoke test: starts the real Electron window against the fake claude and
 // drives send -> approval -> tool card -> question card -> settings/FAQ, then screenshots.
-// Run with: npm run smoke  (needs a desktop session; optional env SMOKE_OUT=file.png)
+// Run with: npm run smoke  (needs a desktop session; optional env SMOKE_OUT=file.png, SMOKE_APP=the built
+// Backroom.exe to test instead of the source)
 
 const fs = require('fs');
 const os = require('os');
@@ -85,6 +86,14 @@ const flow = `
   await waitFor(() => document.querySelector('.prov-editor'), 'provider editor');
   out.providerName = document.querySelector('[data-prov-field="name"]').value;
   document.querySelector('[data-modal="close"]').click();
+  DO.openBoard({});
+  await waitFor(() => $('board-new'), 'board');
+  await act('addToBoard', { projectId: activeProject().id, title: 'Icons' });
+  await waitFor(() => document.querySelector('[data-menu="boardRow"]'), 'board item');
+  out.board = document.querySelector('[data-menu="boardRow"] .ellipsis').textContent;
+  out.costs = (await act('costs')).records.length;
+  await act('openCosts');
+  await act('openWeek');
   out.title = document.title;
   return out;
 })();
@@ -104,7 +113,7 @@ const env = {
 };
 
 // Own user-data dir: the single-instance lock and prefs do not collide with a running Backroom.
-const child = spawn(electron, ['.', ...(process.getuid && process.getuid() === 0 ? ['--no-sandbox'] : []), `--user-data-dir=${path.join(home, 'user-data')}`], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+const child = spawn(process.env.SMOKE_APP || electron, [...(process.env.SMOKE_APP ? [] : ['.']), ...(process.getuid && process.getuid() === 0 ? ['--no-sandbox'] : []), `--user-data-dir=${path.join(home, 'user-data')}`], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
 let log = '';
 child.stdout.on('data', (d) => (log += d));
 child.stderr.on('data', (d) => (log += d));
@@ -126,6 +135,7 @@ child.on('exit', (code) => {
       if (result.questionText !== 'Which direction?') ok = false;
       if (result.faqRows !== 3) ok = false;
       if (result.providerName !== 'TestProvider') ok = false;
+      if (!(result.costs > 0)) ok = false;
       if (result.title !== 'Demo — Backroom') ok = false;
     } catch {
       ok = false;

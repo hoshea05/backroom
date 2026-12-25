@@ -1,7 +1,7 @@
 'use strict';
 // Safe bridge between the window and the main process.
 
-const { contextBridge, ipcRenderer, webUtils, clipboard } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const models = require('./src/models');
 const usage = require('./src/usage');
 
@@ -35,11 +35,7 @@ contextBridge.exposeInMainWorld('backroom', {
       return '';
     }
   },
-  copyText: (text) => {
-    try {
-      clipboard.writeText(String(text || ''));
-    } catch {}
-  },
+  copyText: (text) => ipcRenderer.invoke('action', 'copyText', String(text || '')).catch(() => {}),
   config: {
     efforts: models.EFFORT_ORDER.map((k) => ({ raw: k, ...models.EFFORTS[k] })),
     permModes: models.PERMISSION_ORDER.map((k) => ({ ...models.PERMISSION_MODES[k] })),
@@ -54,6 +50,8 @@ contextBridge.exposeInMainWorld('backroom', {
     autoCompactAutoLimit: (window, stepsPerTurn, price) => models.autoCompactAutoLimit(window, stepsPerTurn, price),
     autoCompactLimit: (setting, window, stepsPerTurn, price) => models.autoCompactLimit(setting, window, stepsPerTurn, price),
     usageEta: (balance, sessionCost, activeSeconds, pace) => usage.eta(balance, sessionCost, activeSeconds, pace),
+    money: (v) => usage.money(v),
+    countText: (n) => usage.countText(n),
     formatETA: (days) => usage.formatETA(days),
     parseAskQuestions: (input) => models.parseAskQuestions(input),
     slashSuggestions: (known, draft) => models.slashSuggestions(known, draft),

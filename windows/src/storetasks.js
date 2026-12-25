@@ -77,6 +77,7 @@ module.exports = {
       state,
       label: STATE_LABELS[state],
       fromChat: !!t.fromChat,
+      answered: !!t.answered,
       waitsFor: this.blockers(t).map((b) => b.title),
       planWaits: plan ? plans.waitsFor(plan) : null,
       role: this.activeRole(t),
@@ -272,8 +273,9 @@ module.exports = {
     if (this.isShown(taskSel(t))) this.emitActiveSession();
   },
 
-  // Stops the task, commits what is left to its branch and removes the worktree.
-  async discardTask(id) {
+  // Stops the task, commits what is left to its branch and removes the worktree. `answered`: it had
+  // nothing to change, so it counts as done.
+  async discardTask(id, { answered = false, byOwner = true } = {}) {
     const t = this.task(id);
     if (!t || !isOpen(t) || this.taskBusy.has(id)) return;
     await this.whileBusy(id, async () => {
@@ -289,11 +291,12 @@ module.exports = {
       try {
         const branch = await git.close(t.worktree, { branch: t.branch, message: 'Unfinished work: ' + t.title, repo: t.repo });
         this.forgetWork(t);
-        this.updateTask(id, { phase: 'discarded', branch, closedAt: Date.now(), wasRunning: false, unread: false, queued: false });
-        this.ownerIsHere(t.projectID);
+        this.updateTask(id, { phase: 'discarded', answered, branch, closedAt: Date.now(), wasRunning: false, unread: false, queued: false });
+        if (byOwner) this.ownerIsHere(t.projectID);
+        else this.startWaiting(t.projectID);
       } catch (err) {
         if (t.phase === 'setup') this.updateTask(id, (x) => ({ setupError: x.setupError || 'Setting up was stopped.' }));
-        this.notice(`The task was stopped but not discarded, and its folder is still there.\n\n${err.message}`);
+        if (byOwner) this.notice(`The task was stopped but not discarded, and its folder is still there.\n\n${err.message}`);
       }
     });
   },
@@ -309,7 +312,7 @@ module.exports = {
         const commit = await git.add(t.worktree, { branch: t.branch, base: t.baseBranch, repo: t.repo });
         await git.copyLocalFiles(files, t.projectPath, workdir(t));
         // Discarded before it was set up: there is no commit yet that it started from.
-        this.updateTask(id, { phase: 'active', closedAt: null, baseCommit: t.baseCommit || commit });
+        this.updateTask(id, { phase: 'active', closedAt: null, answered: false, baseCommit: t.baseCommit || commit });
         this.emitActiveSession();
         this.loadChanges(id);
       } catch (err) {

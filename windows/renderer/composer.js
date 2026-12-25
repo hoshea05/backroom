@@ -89,7 +89,7 @@ function renderComposerState() {
   const busy = !!(s && s.busy);
   const placeholder = $('placeholder');
   placeholder.classList.toggle('hidden', ui.composing || $('composer').value !== '');
-  setHtml(placeholder, S.isTriage ? 'Say what you want done' : 'Message…   Shift+Enter new line · / commands');
+  setHtml(placeholder, S.isTriage ? 'Tell Triage what you want done' : 'Message…   Shift+Enter new line · / commands');
   const mode = modeInfo(currentMode());
   const note = $('mode-note');
   note.classList.toggle('hidden', mode.raw !== 'plan');

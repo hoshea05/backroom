@@ -69,12 +69,24 @@ when you end it or quit Backroom. Files it changes stay changed, its messages st
 provider, and its cost counts as usual.
 
 ## Where do I start?
-In the project's **Chat**: say what you want done. It splits the work into tasks, starts them, checks
-the result and tells you. A question of a task shows above the input. You only click **Merge**.
+With **Triage**, the only one you talk to: say what you want done. It splits the work into tasks, decides who
+does each, checks the result, and tells you by itself how it goes. A question of a task shows above the input. You only click **Merge**.
 
 ## What is a task?
 A piece of work in its own copy of the code on its own branch. Your project folder stays as it is
-until you merge. **New Separate Chat** in the … menu works in the project folder itself instead.
+until you merge. **New Separate Chat** (right-click the project's name) works in the project folder itself instead.
+
+## What is the Board?
+The project's list of tasks and of what is still to do. Triage keeps it; you can add to it. It has a
+timeline only when you have named dates, to Triage or on the board. Nobody makes them up.
+
+## What did it cost?
+Click the balance at the bottom left: every turn with its tokens and cost. Import the month's export from
+DeepSeek there to compare it with the bill, which counts by the hour, not by the turn.
+
+## Can I get a summary of the week?
+**…** → **Weekly Report**, or the button on the board: what was merged, what is still open and what it cost, on
+one page to edit, copy or save. It is put together from the tasks and git; no model writes it.
 
 ## How does a task's work get into my project?
 **Changes** shows it file by file; click a line to comment, then **Send to agent**.

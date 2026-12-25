@@ -4,73 +4,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
 
-const { createPaths } = require('../src/paths');
-const { Prefs } = require('../src/prefs');
 const { AppStore, GENERAL_ID, selKey } = require('../src/store');
-const { ClaudeFlags } = require('../src/proc');
-const { WORK_FENCE, PLAN_FENCE } = require('../src/blocks');
-
-const FAKE = path.join(__dirname, 'fixtures', 'fake-claude.js');
-const PROJECT = 'AAAAAAAA-0000-0000-0000-000000000001';
-const sh = (dir, ...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
-const work = (o) => `I will hand it out.\n${WORK_FENCE}\n${JSON.stringify(o)}\n\`\`\``;
-const plan = (parts) => `This is larger.\n${PLAN_FENCE}\n${JSON.stringify({ parts })}\n\`\`\``;
-
-async function waitFor(cond, label, timeout = 10000) {
-  const start = Date.now();
-  while (!cond()) {
-    if (Date.now() - start > timeout) throw new Error('timeout waiting for ' + label);
-    await new Promise((r) => setTimeout(r, 15));
-  }
-}
-
-function open(t, { replies = [], prefs = {}, project = {}, git = true } = {}) {
-  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'backroom-work-')));
-  const configDir = path.join(home, '.claude-ds');
-  const dir = path.join(home, 'my project');
-  fs.mkdirSync(configDir, { recursive: true });
-  fs.mkdirSync(dir);
-  if (git) {
-    sh(dir, 'init', '-q', '-b', 'main');
-    for (const [k, v] of [['user.email', 't@example.com'], ['user.name', 'T'], ['core.autocrlf', 'false']]) sh(dir, 'config', k, v);
-    fs.writeFileSync(path.join(dir, 'a.txt'), 'one\n');
-    fs.writeFileSync(path.join(dir, '.gitignore'), '.env\n');
-    sh(dir, 'add', '-A');
-    sh(dir, 'commit', '-qm', 'first');
-    fs.writeFileSync(path.join(dir, '.env'), 'LOCAL=1\n');
-  }
-  const save = (name, value) => fs.writeFileSync(path.join(configDir, name), JSON.stringify(value));
-  save('backroom-projects.json', [{ id: PROJECT, name: 'mine', path: dir, ...project }]);
-  save('backroom-providers.json', [{ id: 'P', name: 'P', baseURL: 'http://127.0.0.1:9', keychainService: '', mainModel: 'm', proModel: 'm', fastModel: 'm' }]);
-  const rules = path.join(home, 'replies.json');
-  const args = path.join(home, 'args.jsonl');
-  fs.writeFileSync(rules, JSON.stringify(replies));
-  Object.assign(process.env, { FAKE_REPLIES: rules, FAKE_SESSION_ID: 'random', FAKE_ARGS_FILE: args });
-  const flags = new ClaudeFlags();
-  flags.probeNow(FAKE);
-  const store = new AppStore({
-    paths: createPaths({ home, configDir }),
-    prefs: new Prefs(path.join(home, 'prefs.json'), { activeProvider: 'P', ...prefs }),
-    keyStore: { hasKey: () => true, readKey: () => 'k' },
-    deps: { claudePath: FAKE, flags, fetchImpl: async () => ({ status: 200, json: async () => ({ content: [{ text: 'low' }] }) }) },
-  });
-  store.reportDelay = 30;
-  const notices = [];
-  store.on('notice', (n) => notices.push(n));
-  t.after(() => {
-    store.stopAll();
-    store.destroy();
-    for (const k of ['FAKE_REPLIES', 'FAKE_SESSION_ID', 'FAKE_ARGS_FILE']) delete process.env[k];
-  });
-  const sent = () => (fs.existsSync(args) ? fs.readFileSync(args, 'utf8').trim().split('\n').map(JSON.parse).filter((x) => x.text) : []);
-  const byTitle = (title) => store.tasks.find((x) => x.title === title);
-  const state = (title) => byTitle(title) && store.stateOf(byTitle(title));
-  return { home, dir, store, notices, sent, byTitle, state };
-}
+const { open, waitFor, sh, work, plan, PROJECT } = require('./fixtures/workspace');
 
 test('the chat hands out a task, hears how it ended, and Merge takes it over', async (t) => {
   const c = open(t, {
@@ -264,7 +201,7 @@ test('the setup: a draft is offered, accepted, and given to the agents', async (
   assert.equal(store.teamView(PROJECT).introduced, true);
   assert.match(store.agentSetup(PROJECT, 'coder').prompt, /A web shop/);
   assert.match(store.agentSetup(PROJECT, 'coder').agents, /reviewer/);
-  assert.match(store.agentSetup(PROJECT, 'triage').prompt, /COORDINATOR/);
+  assert.match(store.agentSetup(PROJECT, 'triage').prompt, /ROLE: TRIAGE/);
   store.removeRole(PROJECT, 'reviewer');
   assert.deepEqual(store.roles(PROJECT), []);
 });
@@ -372,4 +309,14 @@ test('a Claude Code that is killed in mid-turn is reported, and the chat is free
   c.store.sendActive('again', []);
   await waitFor(() => s.running && !s.busy, 'the next turn');
   assert.equal(s.turnOutcome.kind, 'finished');
+});
+
+test('saved tasks are there after a restart', (t) => {
+  const c = open(t);
+  const { store } = c;
+  const task = { id: 'T1', projectID: PROJECT, title: 'Add b', request: 'x', phase: 'active', branch: 'b', baseBranch: 'main', repo: c.dir, subdir: '', worktree: path.join(c.home, 'none'), conversations: [], createdAt: 1, wasRunning: true };
+  fs.writeFileSync(store.taskStore.file, JSON.stringify([task]));
+  const again = new AppStore({ paths: store.paths, prefs: store.prefs, keyStore: store.keyStore });
+  t.after(() => again.destroy());
+  assert.equal(again.serializeState().tasks[0].state, 'interrupted');
 });
