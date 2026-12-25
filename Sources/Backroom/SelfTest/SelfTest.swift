@@ -10,16 +10,19 @@ enum SelfTest {
     static var timer: Timer?
 
     private static let tests: [String: (String) -> Void] = [
-        "COST": runCostTest, "DISPATCH": runDispatchTest, "INCOGNITO": runIncognitoTest,
+        "BILL": runBillTest, "COST": runCostTest, "DISPATCH": runDispatchTest, "TRIAGE": runTriageTest, "INCOGNITO": runIncognitoTest,
         "MANUAL": { _ in runManualTest() }, "MARKDOWN": { _ in runMarkdownTest() }, "MERGE": runMergeTest,
         "PERF": runPerfTest, "PLAN": runPlanTest, "PROJECTS": runProjectsTest, "QUEUE": runQueueTest,
         "SAFETY": runSafetyTest, "SCROLL": { dir in Task { await runScrollTest(dir) } }, "SESSION": runSessionTest,
         "STREAM": runStreamTest, "TASKS": runTasksTest, "TEAM": runTeamTest, "TEXT": runTextTest,
+        "WEEK": runWeekTest,
     ]
 
     static func option(_ name: String) -> String? { ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_" + name] }
 
     static func run(dir: String) {
+        // Line by line, also into a file: a test that hangs still shows how far it came.
+        setvbuf(stdout, nil, _IOLBF, 0)
         if let test = tests.first(where: { option($0.key) != nil }) { test.value(dir); return }
         if let file = option("CHAT"), let out = option("OUT") {
             Task { await drawChat(file, out) }

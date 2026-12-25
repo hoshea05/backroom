@@ -62,6 +62,16 @@ struct BackroomApp: App {
             FAQView()
                 .environmentObject(store)
         }
+        Window(CostsView.windowTitle, id: "costs") {
+            CostsView()
+                .environmentObject(store)
+        }
+        .defaultSize(width: 860, height: 720)
+        Window(WeekReportView.windowTitle, id: "week") {
+            WeekReportView()
+                .environmentObject(store)
+        }
+        .defaultSize(width: 760, height: 820)
         MenuBarExtra("Backroom", systemImage: "square.stack.3d.up.fill") {
             MenuBarMenu()
         }
@@ -78,7 +88,8 @@ struct MenuBarMenu: View {
         Button("Show Backroom") {
             if let win = NSApp.windows.first(where: {
                 $0.styleMask.contains(.titled) && $0.canBecomeMain
-                    && $0.title != "Backroom FAQ" && $0.title != Manual.windowTitle && !$0.title.contains("Settings")
+                    && !["Backroom FAQ", Manual.windowTitle, CostsView.windowTitle, WeekReportView.windowTitle].contains($0.title)
+                    && !$0.title.contains("Settings")
             }) {
                 win.makeKeyAndOrderFront(nil)
             } else {

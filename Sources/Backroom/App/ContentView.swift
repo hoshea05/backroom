@@ -31,6 +31,8 @@ struct ContentView: View {
                 TaskPane(task: task).id(id)
             } else if case .home(let id) = store.selection, let p = store.project(id) {
                 ProjectPage(project: p).id(id)
+            } else if case .board(let id) = store.selection, let p = store.project(id) {
+                BoardView(project: p).id(id)
             } else if let sel = store.selection, case .incognito = sel, let session = store.session(for: sel) {
                 ChatView(session: session, project: AppStore.general).id(sel)
             } else if let sel = store.selection, let project = store.project(sel.projectID),

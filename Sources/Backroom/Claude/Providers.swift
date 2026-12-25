@@ -44,12 +44,22 @@ struct Provider: Identifiable, Codable, Hashable {
     }
 
     /// What `usage` (tokens per model, as Claude Code reports them) costs right now. Also goes into
-    /// the log behind "how long the balance lasts", which is only about DeepSeek's.
-    func charge(_ usage: UsageMeter.Usage) -> Double {
-        let rate = offPeakHalfPrice ? Pricing.multiplier() : 1
-        let cost = usage.reduce(0) { $0 + Pricing.cost(price(for: $1.key), usage: $1.value) } * rate
-        if baseURL.contains("api.deepseek.com") { UsageLog.add(cost) }
-        return cost
+    /// the log behind "how long the balance lasts", which is only about DeepSeek's
+    /// (UsageLog), and into the record of every turn (TurnLog).
+    func charge(_ usage: UsageMeter.Usage, for source: ChargeSource) -> Double {
+        let now = Date(), rate = offPeakHalfPrice ? Pricing.multiplier(at: now) : 1
+        let use = usage.sorted { $0.key < $1.key }.map { model, u in
+            func count(_ key: String) -> Double { (u[key] as? Double) ?? 0 }
+            return TurnRecord.Use(model: model.replacingOccurrences(of: "[1m]", with: ""), miss: count("inputTokens"),
+                                  hit: count("cacheReadInputTokens"), out: count("outputTokens"),
+                                  cost: Pricing.cost(price(for: model), usage: u) * rate)
+        }.filter { $0.tokens > 0 }
+        let deepSeek = baseURL.contains("api.deepseek.com")
+        let record = TurnRecord(start: min(source.start, now), end: now, kind: source.kind, project: source.project,
+                                session: source.session, provider: name, deepSeek: deepSeek, use: use)
+        if deepSeek { UsageLog.add(record.cost) }
+        TurnLog.add(record)
+        return record.cost
     }
 
     func price(for model: String) -> Price {

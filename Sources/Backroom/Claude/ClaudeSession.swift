@@ -152,6 +152,8 @@ final class ClaudeSession: ObservableObject {
     /// The project's briefing and sub-agents, asked for before every start.
     var agentSetup: (() -> AgentSetup)?
     private var startedSetup: AgentSetup?
+    /// What the owner has answered to questions, besides their messages.
+    var answersGiven: [String] = []
     /// What Claude has to know with every message but the owner does not see, e.g. the open tasks.
     var context: (() -> String?)?
     /// A file outside the project that Auto lets this conversation write.
@@ -200,6 +202,8 @@ final class ClaudeSession: ObservableObject {
     /// Auto mode checks still waiting for a verdict (request ids).
     var judging: Set<String> = []
     var meter = UsageMeter()
+    /// Since when tokens may have been used that no result has reported yet.
+    var openSince: Date?
     var startedEffort: Effort?
 
     /// One content block streamed with `--include-partial-messages`. Deltas accumulate in
@@ -471,6 +475,8 @@ final class ClaudeSession: ObservableObject {
         interrupted = false
         compacting = false
         compactTurn = false
+        // What a stopped turn used comes with the next result.
+        openSince = openSince ?? turnStart
         turnStart = nil
         pending.removeAll()
         judging.removeAll()
@@ -713,6 +719,7 @@ final class ClaudeSession: ObservableObject {
         side.append(q)
         // A new process would know nothing of an incognito session.
         if !running, incognito == nil { start(effort: effort, provider: provider, resume: sessionID) }
+        openSince = openSince ?? Date()   // counted in the next result
         guard running, write(["type": "control_request", "request_id": q.id,
                               "request": ["subtype": "side_question", "question": question, "history": Array(before)] as [String: Any]])
         else { answerSide(q.id, nil, error: "Claude Code could not be started."); return }
@@ -893,6 +900,8 @@ final class ClaudeSession: ObservableObject {
         }
         pending.removeAll { $0.id == req.id }
         aloneSeconds = 0
+        // It has just been told to go on.
+        lastEvent = Date()
         items.append(.note(text: (allow ? "Allowed: " : "Denied: ") + req.toolName))
     }
 
@@ -910,6 +919,9 @@ final class ClaudeSession: ObservableObject {
                             "response": ["behavior": "allow", "updatedInput": updated]]])
         pending.removeAll { $0.id == req.id }
         aloneSeconds = 0
+        // It has just been told to go on.
+        lastEvent = Date()
+        answersGiven += answers.values
         let summary = answers.map { "\($0.key) → \($0.value)" }.joined(separator: "; ")
         items.append(.note(text: "Answered: " + String(summary.prefix(160))))
     }
@@ -921,6 +933,8 @@ final class ClaudeSession: ObservableObject {
                             "response": ["behavior": "deny", "message": "The owner skipped the question."]]])
         pending.removeAll { $0.id == req.id }
         aloneSeconds = 0
+        // It has just been told to go on.
+        lastEvent = Date()
         items.append(.note(text: "Skipped: AskUserQuestion"))
     }
 

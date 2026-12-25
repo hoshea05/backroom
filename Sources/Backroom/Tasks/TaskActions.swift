@@ -320,8 +320,9 @@ extension AppStore {
 
     // MARK: Closing and reopening
 
-    /// Stops the task, commits what is left to its branch and removes the worktree.
-    func discardTask(_ id: UUID) async {
+    /// Stops the task, commits what is left to its branch and removes the worktree. `answered`: it had
+    /// nothing to change, so it counts as done.
+    func discardTask(_ id: UUID, answered: Bool = false, byOwner: Bool = true) async {
         guard let t = task(id), t.isOpen, !taskBusy.contains(id) else { return }
         taskBusy.insert(id)
         defer { taskBusy.remove(id) }
@@ -342,6 +343,7 @@ extension AppStore {
         case .success(let branch):
             updateTask(id) {
                 $0.phase = .discarded
+                $0.answered = answered ? true : nil
                 $0.branch = branch
                 $0.closedAt = Date()
                 $0.wasRunning = false
@@ -351,10 +353,10 @@ extension AppStore {
             taskChanges[id] = nil
             taskComments[id] = nil
             sessions[key] = nil
-            ownerIsHere(t.projectID)
+            if byOwner { ownerIsHere(t.projectID) } else { startWaiting(t.projectID) }
         case .failure(let error):
             if t.phase == .setup { updateTask(id) { $0.setupError = $0.setupError ?? "Setting up was stopped." } }
-            notice = "The task was stopped but not discarded, and its folder is still there.\n\n\(error.localizedDescription)"
+            if byOwner { notice = "The task was stopped but not discarded, and its folder is still there.\n\n\(error.localizedDescription)" }
         }
     }
 
@@ -438,7 +440,7 @@ extension AppStore {
         }.value
         switch result {
         case .success:
-            updateTask(id) { $0.phase = .active; $0.closedAt = nil }
+            updateTask(id) { $0.phase = .active; $0.closedAt = nil; $0.answered = nil }
             objectWillChange.send()
         case .failure(let error):
             notice = error.localizedDescription

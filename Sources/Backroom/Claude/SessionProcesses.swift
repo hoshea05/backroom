@@ -161,12 +161,16 @@ extension ClaudeSession {
         return ns.substring(with: r)
     }
 
-    /// Charges what is new in a `result` (see UsageMeter).
-    func addCost(_ result: [String: Any]) {
+    /// Charges what is new in a `result` (see UsageMeter). `began`: when its turn started.
+    func addCost(_ result: [String: Any], began: Date?) {
         let new = meter.charge(result) {
             UsageMeter.savedTotal(sessionID.flatMap { SessionIndex.transcript($0, workdir: project.path) })
         }
-        costCNY += provider.charge(new)
+        let start = [openSince, began].compactMap { $0 }.min() ?? Date()
+        // A sub-agent that goes on in the background is counted in the next result.
+        openSince = bgTasks.contains { $0.role != nil } ? Date() : nil
+        costCNY += provider.charge(new, for: ChargeSource(kind: incognito == nil ? .turn : .incognito, start: start,
+                                                          project: project.id, session: incognito == nil ? sessionID : nil))
         for delta in new.values {
             tokensIn += (delta["inputTokens"] as? Double) ?? 0
             tokensCached += (delta["cacheReadInputTokens"] as? Double) ?? 0

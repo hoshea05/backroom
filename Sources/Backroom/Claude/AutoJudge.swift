@@ -82,7 +82,7 @@ enum AutoJudge {
         that are not the agent's own; anything you are unsure about.\(taskRule)
         Reply with JSON only: {"decision":"allow"|"ask","reason":"<max 12 words>"}
         """
-        guard let text = await ProviderCall.complete(provider, system: system, user: "Tool: \(tool)\nInput: \(action)")
+        guard let text = await ProviderCall.complete(provider, for: .check, system: system, user: "Tool: \(tool)\nInput: \(action)")
         else { return fail }
         guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"),
               let j = try? JSONSerialization.jsonObject(with: Data(text[start...end].utf8)) as? [String: Any],

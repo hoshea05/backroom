@@ -1,11 +1,10 @@
 import SwiftUI
 
-/// A project's own page: how it is set up, what every agent is told, and what was done.
+/// A project's own page: how it is set up and what every agent is told.
 struct ProjectPage: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.colorScheme) private var colorScheme
     let project: Project
-    @State private var showAll = false
 
     private var theme: AppTheme { .of(colorScheme) }
 
@@ -16,7 +15,6 @@ struct ProjectPage: View {
                 if let draft = store.teamDrafts[project.id] { DraftCard(project: project, draft: draft) }
                 setupSection
                 notesSection
-                progressSection
                 helpersSection
             }
             .frame(maxWidth: 760, alignment: .leading)
@@ -61,56 +59,15 @@ struct ProjectPage: View {
     private var notesSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             title("Notes")
-            Text("Every agent in this project is told this. You can also say it in the chat.").ui(12).foregroundStyle(theme.secondary)
+            Text("Every agent in this project is told this. You can also say it to Triage.").ui(12).foregroundStyle(theme.secondary)
             NotesEditor(text: store.setup(project.id).notes) { save(\.notes, $0) }
         }
-    }
-
-    // MARK: Progress
-
-    private var progressSection: some View {
-        let open = store.tasks(in: project.id, open: true), closed = store.tasks(in: project.id, open: false)
-        let shown = showAll ? closed : Array(closed.prefix(10))
-        return VStack(alignment: .leading, spacing: 0) {
-            title("Progress").padding(.bottom, 8)
-            if open.isEmpty, closed.isEmpty {
-                Text("Nothing yet. Say in the chat what you want done.").ui(13).foregroundStyle(theme.secondary)
-            }
-            ForEach(open + shown) { t in
-                line
-                progressRow(t)
-            }
-            if closed.count > shown.count {
-                Button("Show all (\(closed.count))") { showAll = true }.buttonStyle(.link).padding(.top, 8)
-            }
-        }
-    }
-
-    private func progressRow(_ t: WorkTask) -> some View {
-        let state = store.taskStates[t.id] ?? store.taskState(t)
-        return Button { store.selection = .task(project: project.id, id: t.id) } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                TaskDot(state: state, unread: true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(t.title).ui(13).foregroundStyle(theme.text).lineLimit(1)
-                    Text(t.lastWords ?? t.request).ui(12).foregroundStyle(theme.secondary).lineLimit(2).multilineTextAlignment(.leading)
-                }
-                Spacer(minLength: 8)
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(state.label).ui(12).foregroundStyle(theme.secondary)
-                    Text(t.closedAt ?? t.createdAt, format: .dateTime.month().day()).ui(11).foregroundStyle(theme.secondary)
-                }
-            }
-            .padding(.vertical, 9)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     // MARK: Helpers
 
     @ViewBuilder private var helpersSection: some View {
-        let roles = store.roles(in: project.id)
+        let roles = store.helpers(in: project.id)
         if !roles.isEmpty {
             DisclosureGroup {
                 VStack(alignment: .leading, spacing: 8) {
@@ -127,7 +84,7 @@ struct ProjectPage: View {
                 }
                 .padding(.top, 8)
             } label: {
-                Text("Specialists the chat can call in (\(roles.count))").ui(13).foregroundStyle(theme.secondary)
+                Text("Who Triage can give work to, besides the coder (\(roles.count))").ui(13).foregroundStyle(theme.secondary)
             }
         }
     }
@@ -231,7 +188,7 @@ private struct DraftCard: View {
             HStack(spacing: 10) {
                 if draft.team != nil {
                     Button("Use this setup") { store.acceptDraft(project.id) }.buttonStyle(.borderedProminent)
-                    Button("Change it in the chat") { store.openChat(project.id) }
+                    Button("Change it with Triage") { store.openChat(project.id) }
                 } else {
                     Button("Have it written again") {
                         store.openChat(project.id, message: "Backroom could not read the setup you wrote. Write the whole file again. The error: \(draft.error ?? "")")

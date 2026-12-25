@@ -97,16 +97,12 @@ struct TaskCard: View, Equatable {
             let lines = [facts.added > 0 ? "+\(facts.added)" : "", facts.deleted > 0 ? "−\(facts.deleted)" : ""].filter { !$0.isEmpty }.joined(separator: " ")
             let files = n == 0 ? "No files changed." : "\(n) file\(n == 1 ? "" : "s") changed" + (lines.isEmpty ? "" : ", " + lines)
             return (words.isEmpty ? "" : words + "\n") + files
-        case .discarded, .merged: return ""
+        case .discarded, .done, .merged: return ""
         }
     }
 
     /// What was asked, until the agent has said something itself; one paragraph at most.
-    private var words: String {
-        let text = task.lastWords ?? task.request
-        let line = text.split(whereSeparator: \.isNewline).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
-        return String(line.filter { !"*`#".contains($0) }.trimmingCharacters(in: .whitespaces).prefix(200))
-    }
+    private var words: String { task.summary }
 
     private var hasButtons: Bool {
         switch state {
@@ -132,7 +128,7 @@ struct TaskCard: View, Equatable {
                 .help("Put the changes on \(task.baseBranch) as one commit")
             Button("See changes") { store.showChangesOf = task.id; open() }
         case .ready where facts.files != nil:
-            Button("Close") { Task { await store.discardTask(task.id) } }
+            Button("Close") { Task { await store.discardTask(task.id, answered: true) } }
                 .help("Take it off the list. It changed no files.")
         default:
             Button("Look at it") { open() }

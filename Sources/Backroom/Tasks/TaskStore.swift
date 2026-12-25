@@ -74,6 +74,8 @@ struct WorkTask: Identifiable, Codable, Equatable {
     var reported: Int?
     /// How often the chat sent the work back without the owner.
     var sentBack: Int?
+    /// Closed with an answer instead of changes: nothing was thrown away.
+    var answered: Bool?
     /// The last thing the agent said.
     var lastWords: String?
 
@@ -85,7 +87,7 @@ struct WorkTask: Identifiable, Codable, Equatable {
 
 /// What the sidebar and the task header show. Derived from the record and the live conversation.
 enum TaskState: Equatable {
-    case waiting, settingUp, setupFailed, working, needsYou, interrupted, ready, discarded, merged
+    case waiting, settingUp, setupFailed, working, needsYou, interrupted, ready, discarded, done, merged
 
     var label: String {
         switch self {
@@ -97,13 +99,14 @@ enum TaskState: Equatable {
         case .interrupted: return "Interrupted"
         case .ready: return "Ready for you"
         case .discarded: return "Discarded"
+        case .done: return "Done"
         case .merged: return "Merged"
         }
     }
 
     static func of(_ t: WorkTask, working: Bool, waiting: Bool) -> TaskState {
         switch t.phase {
-        case .discarded: return .discarded
+        case .discarded: return t.answered == true ? .done : .discarded
         case .merged: return .merged
         case .setup where t.queued == true: return .waiting
         case .setup: return t.setupError == nil ? .settingUp : .setupFailed

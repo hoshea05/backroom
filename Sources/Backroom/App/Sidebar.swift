@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The left sidebar: the project picker in the top left corner, and below it the project the
-/// window shows: its chat, its page, and its tasks by what they need. Picking a project turns the whole window.
+/// window shows: Triage, its board and page, and its tasks by what they need. Picking a project turns the whole window.
 /// Drawn by hand to match `design/ui/type-scale.html`. (The system List drew old and new rows
 /// over each other while expanding or collapsing.)
 struct SidebarView: View {
@@ -96,6 +96,8 @@ struct SidebarView: View {
     private func content(_ p: Project) -> some View {
         if p.id != AppStore.general.id {
             chatRow(p)
+            row("Board", icon: "checklist", selected: store.selection == .board(project: p.id)) { store.selection = .board(project: p.id) }
+                .help("What is done, under way and still to do")
             row("Project", icon: "folder", selected: store.selection == .home(project: p.id)) { store.selection = .home(project: p.id) }
             let tasks = store.tasks(in: p.id, open: true)
             group("Needs you", tasks, [.needsYou, .ready, .interrupted, .setupFailed])
@@ -116,14 +118,15 @@ struct SidebarView: View {
         let selected = store.selection.map { $0 == sel || $0.projectID == p.id && store.isTriage($0) } ?? false
         return HStack(spacing: 7) {
             Image(systemName: "bubble.left").ui(12).foregroundStyle(selected ? theme.accent : theme.secondary).frame(width: 16)
-            Text("Chat").ui(13, .medium).foregroundStyle(theme.text)
+            Text("Triage").ui(13, .medium).foregroundStyle(theme.text)
             Spacer(minLength: 0)
             if let state = sel.flatMap({ store.chatState($0) }) { TaskDot(state: state).help(state.label) }
+            else if store.triageUnread.contains(p.id) { TaskDot(state: .ready, unread: true).help("Something new from Triage") }
             else if store.teamDrafts[p.id] != nil { TaskDot(state: .needsYou).help("Setup to review") }
         }
         .modifier(RowChrome(selected: selected, look: look, leading: 10))
         .onTapGesture { store.openChat(p.id); focused = true }
-        .help("Say what you want done (⌘N)")
+        .help("Tell Triage what you want done (⌘N). It hands out the work and keeps you posted.")
     }
 
     @ViewBuilder
@@ -308,7 +311,7 @@ struct SidebarView: View {
     private var visible: [Selection] {
         let p = project
         var out: [Selection] = []
-        if p.id != AppStore.general.id { out += [store.chatSelection(p.id), .home(project: p.id)] }
+        if p.id != AppStore.general.id { out += [store.chatSelection(p.id), .board(project: p.id), .home(project: p.id)] }
         let tasks = store.tasks(in: p.id, open: true).map { ($0, store.taskStates[$0.id] ?? store.taskState($0)) }
         // As the groups show them.
         out += (tasks.filter { ![.working, .settingUp, .waiting].contains($0.1) } + tasks.filter { [.working, .settingUp].contains($0.1) }
@@ -488,14 +491,19 @@ struct ProjectList<Menu: View>: View {
 /// What is left on the account, at the bottom of the sidebar.
 private struct BalanceLine: View {
     @EnvironmentObject var store: AppStore
+    @Environment(\.openWindow) private var openWindow
     @State private var balance: BalanceInfo?
 
     var body: some View {
         let provider = store.activeProvider
-        Text(balance.map { "Balance \($0.text)" } ?? provider.name)
-            .ui(12).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .help("More numbers: … menu → Show Details")
+        Button { openWindow(id: "costs") } label: {
+            Text(balance.map { "Balance \($0.text)" } ?? provider.name)
+                .ui(12).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+            .buttonStyle(.plain)
+            .help("What every turn cost, and the comparison with the bill")
             .task(id: provider.id) {
                 balance = nil
                 while !Task.isCancelled {

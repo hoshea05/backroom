@@ -34,7 +34,7 @@ extension AppStore {
         var states = tasks.map(taskState)
         for (sel, _) in sessions where sel.projectID == id && !sel.isTask { chatState(sel).map { states.append($0) } }
         for s in [TaskState.needsYou, .interrupted, .setupFailed, .working, .settingUp, .waiting] where states.contains(s) { return (s, false) }
-        return tasks.contains(where: \.unread) ? (.ready, true) : nil
+        return triageUnread.contains(id) || tasks.contains(where: \.unread) ? (.ready, true) : nil
     }
 
     /// Who is at work in a task right now: a sub-agent while one runs, else the task's own role.
@@ -61,6 +61,7 @@ extension AppStore {
     /// Reads the setups from disk; called at launch and whenever the project's chat ends a turn.
     func loadTeam(_ id: UUID) {
         guard let p = project(id), id != Self.general.id else { return }
+        if boards[id] == nil { boards[id] = BoardStore.load(id) }
         teams[id] = try? TeamStore.read(TeamStore.file(id))?.get()
         teamDrafts[id] = TeamStore.read(TeamStore.draftFile(id)).map { r in
             switch r {
@@ -77,6 +78,12 @@ extension AppStore {
     func roles(in id: UUID) -> [TeamRole] {
         let mine = teams[id]?.roles ?? []
         return mine + (ownAgents[id] ?? []).filter { a in !mine.contains { $0.name == a.name } }
+    }
+
+    /// Everyone Triage can give a task to, besides the coder.
+    func helpers(in id: UUID) -> [TeamRole] {
+        let own = roles(in: id)
+        return own + TeamRole.builtIn.filter { b in !own.contains { $0.name == b.name } }
     }
 
     func acceptDraft(_ id: UUID) {
@@ -107,10 +114,15 @@ extension AppStore {
         if role == .triage {
             let file = TeamStore.file(id)
             return AgentSetup(prompt: Coordinator.prompt(
-                project: p.path, isRepo: GitWorktree.isRepository(p.path), team: teams[id], roles: roles(in: id),
+                project: p.path, isRepo: GitWorktree.isRepository(p.path), team: teams[id], roles: helpers(in: id),
                 draft: TeamStore.draftFile(id), current: teams[id] == nil ? nil : file, language: Coordinator.language))
         }
-        guard let team = teams[id] else { return AgentSetup() }
+        var team = teams[id] ?? ProjectTeam()
+        // One of Backroom's own, for a project without such a role.
+        let mine = roles(in: id).contains { $0.role == role } ? nil : TeamRole.builtIn.first { $0.role == role }
+        guard teams[id] != nil || mine != nil else { return AgentSetup() }
+        if let mine { team.roles.append(mine) }
+        guard mine == nil else { return AgentSetup(prompt: team.prompt(as: role), agents: teams[id]?.agentsJSON) }
         return AgentSetup(prompt: team.prompt(as: role), agents: team.agentsJSON)
     }
 
