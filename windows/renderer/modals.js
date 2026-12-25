@@ -76,6 +76,9 @@ function renderModal() {
     root.innerHTML = `<div class="modal-overlay">${m.type === 'merge' ? mergeHtml(m) : discardHtml(m)}</div>`;
     const field = $('merge-message');
     if (field && !field.disabled) field.focus();
+  } else if (m.type === 'dates') {
+    root.innerHTML = `<div class="modal-overlay">${datesHtml(m)}</div>`;
+    $('date-due').focus();
   } else if (m.type === 'settings') {
     renderSettingsModal();
   }

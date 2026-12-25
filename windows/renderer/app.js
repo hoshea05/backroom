@@ -149,7 +149,8 @@ function moreItems() {
     { label: 'Side Chat', key: 'Ctrl+;', help: 'Ask something on the side, without adding to this conversation', onClick: () => openSide(!ui.side) },
     { label: details ? 'Hide Details' : 'Show Details', help: 'What runs, what it costs, and how full the conversation is', onClick: () => toggleDetails(!details) },
   ];
-  if (S.selection.kind !== 'incognito') {
+  // Triage is the one to talk to; the project's menu still has this.
+  if (S.selection.kind !== 'incognito' && !S.isTriage) {
     items.push({ label: 'New Separate Chat', help: 'A conversation of its own that works in the project folder itself', onClick: () => act('newTask', activeProject().id) });
   }
   return [...items, { separator: true }, manual];
@@ -243,6 +244,7 @@ wireChanges();
 wireCards();
 wireComposer();
 wirePage();
+wireBoard();
 wireInspector();
 wireModals();
 wireGlobal();

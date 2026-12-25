@@ -12,10 +12,13 @@ Backroom reuses it instead of reinventing it.
 
 ## Features
 The Mac app does the same.
-- **Projects are pages:** pick a project in the top left corner and the whole window shows its chat,
-  its page and its tasks. Old conversations are folded away.
-- **One chat per project:** say what you want done. It splits the work into tasks, starts them, looks
-  at the result and reports; you answer when it matters and click **Merge**.
+- **Projects are pages:** pick a project in the top left corner and the whole window shows it: Triage,
+  its board, its page and its tasks. Old conversations are folded away.
+- **Triage is the only one you talk to:** say what you want done. It splits the work into tasks, decides who does each
+  (coder, researcher, reviewer, tester, or the project's own specialists), and speaks up by itself when there is
+  progress, when something is stuck, and when it is finished. You answer when it matters and click **Merge**.
+- **Board:** each project's list of what needs you, is under way, comes next, was left for later, and is done. Triage keeps it
+  from the work and your conversation. A timeline appears only for dates you have named yourself.
 - **Tasks:** an agent works in its own git worktree and branch; your project folder stays as it is.
   **Changes** shows the result file by file, a click on a line leaves a comment for the agent, and
   **Merge** puts it on your branch as one commit (needs git 2.38 or later; nothing is pushed).

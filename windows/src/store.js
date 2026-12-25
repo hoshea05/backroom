@@ -276,6 +276,7 @@ class AppStore extends EventEmitter {
         autoCompact: this.prefs.get('autoCompact') || 'auto',
         textZoom: Number(this.prefs.get('textZoom')) || 1,
         showDetails: !!this.prefs.get('showDetails'),
+        timelineSpan: this.prefs.get('timelineSpan'),
         ...Object.fromEntries(Object.keys(LIMITS).map((k) => [k, this.prefs.get(k)])),
         slashCommands: this.prefs.get('slashCommands') || ['compact', 'clear', 'context', 'init'],
       },
@@ -977,7 +978,7 @@ class AppStore extends EventEmitter {
       this.emitState();
       return;
     }
-    if (!['allowBypass', 'autoCompact', 'textZoom', 'showDetails'].includes(key)) return;
+    if (!['allowBypass', 'autoCompact', 'textZoom', 'showDetails', 'timelineSpan'].includes(key)) return;
     this.prefs.set(key, value);
     if (key === 'allowBypass' && !value) {
       const auto = models.PERMISSION_MODES.auto.raw;

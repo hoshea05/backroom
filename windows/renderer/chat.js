@@ -236,7 +236,7 @@ const LOADING_HTML = `<div class="loading-row">${spin(false)}<span>Loading conve
 function introduction() {
   const project = activeProject();
   const provider = activeProvider().name;
-  if (S.isTriage) return `Say what you want done in ${project.name}. I split it up, get it done, and come back when it is finished or when I need you.`;
+  if (S.isTriage) return `I am Triage. Tell me what you want done in ${project.name}. I split it up, decide who does it, and tell you by myself how it goes, when I need you, and when it is finished.`;
   if (S.selection.kind === 'incognito') {
     return `New incognito session. Runs on ${provider} in your home folder. The conversation is not saved, and Claude's memory is off.`;
   }
@@ -498,7 +498,7 @@ Object.assign(DO, {
   startTask: ({ id }) => act('startTask', id),
   continueTask: ({ id }) => act('continueTask', id),
   setUpTask: ({ id, skip }) => act('setUpTask', { id, skipCommand: !!skip }),
-  closeTask: ({ id }) => act('discardTask', id),
+  closeTask: ({ id }) => act('closeTask', id),
   merge: ({ id }) => openMerge(id),
   seeChanges: ({ id }) => {
     ui.openChanges = id;

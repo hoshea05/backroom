@@ -1,6 +1,6 @@
 'use strict';
-// The left column: the project picker, and below it the project the window shows: its chat, its
-// page, and its tasks by what they need. Mirrors Sidebar.swift.
+// The left column: the project picker, and below it the project the window shows: Triage, its
+// board and page, and its tasks by what they need. Mirrors Sidebar.swift.
 
 const STATE_COLOR = {
   working: 'accent',
@@ -12,6 +12,7 @@ const STATE_COLOR = {
   waiting: 'ring',
   discarded: 'ring',
   merged: 'green',
+  done: 'green',
 };
 const STATE_LABEL = {
   needsYou: 'Needs you',
@@ -91,8 +92,9 @@ function taskRowHtml(t) {
 
 function chatRowHtml(p) {
   const selected = S.isTriage;
-  const after = S.chatState ? dot(S.chatState, true) : S.team && S.team.draft ? dot('needsYou', true, 'Setup to review') : '';
-  return plainRow('openChat', 'chat', 'Chat', { selected, help: 'Say what you want done (Ctrl+N)', after, strong: true });
+  const news = S.triageUnread && dot('ready', true, 'Something new from Triage');
+  const after = S.chatState ? dot(S.chatState, true) : news || (S.team && S.team.draft ? dot('needsYou', true, 'Setup to review') : '');
+  return plainRow('openChat', 'chat', 'Triage', { selected, help: 'Tell Triage what you want done (Ctrl+N). It hands out the work and keeps you posted.', after, strong: true });
 }
 
 function sessionRowHtml(s, projectId) {
@@ -124,6 +126,7 @@ function sidebarHtml(p) {
     html += plainRow('newIncognito', 'eyeOff', 'New Incognito Session', { help: 'A session that is not saved (Ctrl+Alt+N). Only in General.' });
   } else {
     html += chatRowHtml(p);
+    html += plainRow('openBoard', 'checklist', 'Board', { selected: S.selection && S.selection.kind === 'board', help: 'What is done, under way and still to do' });
     html += plainRow('openHome', 'folder', 'Project', { selected: S.selection && S.selection.kind === 'home' });
     const groups = taskGroups(p.id);
     for (const [title, list] of [['Needs you', groups.needsYou], ['Working', groups.working], ['Next', groups.next]]) {
@@ -268,7 +271,7 @@ function visibleSelections() {
   if (p.id === GENERAL_ID) out.push(...S.incognito.map((i) => ({ kind: 'incognito', projectId: GENERAL_ID, token: i.token })));
   else {
     const g = taskGroups(p.id);
-    out.push({ kind: 'chat', projectId: p.id }, { kind: 'home', projectId: p.id }, ...[...g.needsYou, ...g.working, ...g.next].map(task));
+    out.push({ kind: 'chat', projectId: p.id }, { kind: 'board', projectId: p.id }, { kind: 'home', projectId: p.id }, ...[...g.needsYou, ...g.working, ...g.next].map(task));
   }
   if (isFreshChat()) out.push(S.selection);
   out.push(...S.chats.open.map((s) => sessionSelection(s, p.id)));

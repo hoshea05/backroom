@@ -54,7 +54,8 @@ windows/
     claudeimport.js  ClaudeImport (config links/junctions, conversation assignment, copyForResume)
     session.js       ClaudeSession: one `claude` process over stream-json, approvals, waiting messages, side chat
     sessionview.js   paces session pushes to the window; sends only the changed tail of the items
-    coordinator.js   how long Claude works on its own, self-checks, the depth of each message
+    coordinator.js   what Triage is told: its prompt, and how news about a task is worded
+    board.js         the board: items, dates the owner has said, timeline, rows (also loaded by the window)
     incognito.js     conversations that leave nothing behind
     tools.js         tool rows, headlines, grouping (also loaded by the window, so no Node modules in it)
     blocks.js        the blocks the chat and the agents answer with: work, plan, setup (also loaded by the window)
@@ -67,7 +68,9 @@ windows/
     manual.js        the pages of the manual
     store.js         AppStore: projects, conversations, providers, balances
     storetasks.js    AppStore: tasks from start to merge
-    storechat.js     AppStore: the project's chat, handing out work and hearing back
+    storechat.js     AppStore: Triage (the project's chat, role `triage`), handing out work and hearing back
+    storefollow.js   AppStore: looks at the tasks every 20 seconds, without a model, and tells Triage what the owner should hear
+    storeboard.js    AppStore: the board in `~/.backroom/projects/<id>/board.json`, the same file format as on the Mac
   renderer/          index.html, styles.css (light and dark); classic scripts that share one scope, in the order
                      index.html loads them: base (state, menus, patching), one file per part of the window, app (start)
   manual/            the manual in Windows wording (the source is docs/manual on the Mac line)
