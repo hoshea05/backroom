@@ -10,6 +10,7 @@ const { Day, trimName, shortItemId, newItem, applyChange, setDates } = require('
 
 // The Mac writes moments as seconds since 2001.
 const EPOCH_2001 = 978307200000;
+const FROM_BOARD = 'Do this from the board now: ';
 const TIMES = ['doneAt', 'createdAt'];
 
 function readBoard(file) {
@@ -68,7 +69,9 @@ module.exports = {
 
   // What Triage wants changed, after its new tasks exist.
   takeBoard(changes, projectId, s) {
-    const heard = [...s.items.filter((i) => i.type === 'user').map((i) => i.text), ...s.answersGiven, ...s.items.flatMap(oldAnswers)];
+    // What follows FROM_BOARD is the board's, not the owner's.
+    const written = s.items.filter((i) => i.type === 'user' && !i.text.startsWith(FROM_BOARD)).map((i) => i.text);
+    const heard = [...written, ...s.answersGiven, ...s.items.flatMap(oldAnswers)];
     const refused = [];
     this.changeBoard(projectId, (board) => {
       for (const c of changes) {
@@ -175,6 +178,6 @@ not wanted any more or listed twice. No new tasks. Then tell the owner in at mos
   // Hands something from the list to Triage, who makes a task of it.
   startItem(projectId, id) {
     const item = this.board(projectId).items.find((i) => i.id === id);
-    if (item) this.openChat(projectId, `Do this from the board now: ${item.title}${item.note ? '\n' + item.note : ''}`);
+    if (item) this.openChat(projectId, FROM_BOARD + item.title + (item.note ? '\n' + item.note : ''));
   },
 };

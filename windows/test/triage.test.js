@@ -42,7 +42,8 @@ test('board: only dates the owner has said', () => {
   applyChange(b, { item: '导出', done: true }, null, HEARD);
   assert.ok(b.items[1].doneAt);
   applyChange(b, { item: '导出', remove: true }, null, HEARD);
-  assert.equal(b.items.length, 1);
+  applyChange(b, { item: 'x1', done: true }, null, HEARD);
+  assert.equal(b.items.length, 1, 'an unknown id adds nothing');
   // A task is there by itself; it cannot be removed and only gets an entry for a date.
   const task = { id: 'T1', title: 'Page' };
   assert.equal(applyChange(b, { item: 'Page', note: 'x' }, task, HEARD), true);
@@ -73,7 +74,8 @@ test('board: what Triage writes is read, and nothing new is not shown', () => {
 
 test('Triage gives out the work, speaks up by itself and keeps the board', async (t) => {
   const go = path.join(os.tmpdir(), `backroom-go-${process.pid}`);
-  t.after(() => fs.rmSync(go, { force: true }));
+  const more = go + '-more';
+  t.after(() => [go, more].forEach((f) => fs.rmSync(f, { force: true })));
   const handOut = work({
     tasks: [
       { title: '登录页', request: 'BUILD the login page' },
@@ -94,12 +96,12 @@ test('Triage gives out the work, speaks up by itself and keeps the board', async
       { match: 'no sign of life', say: '登录页那边没有动静了。' },
       { match: '做登录页', say: handOut },
       { match: 'LOOKUP', say: 'Use the system sign-in, see a.txt:1.' },
-      { match: 'BUILD', say: 'The form works.', then: { ms: 600, say: 'The form works. Now the messages.', then: { until: go, write: { 'login.txt': 'x' } } } },
+      { match: 'BUILD', say: 'The form works.', then: { until: more, say: 'The form works. Now the messages.', then: { until: go, write: { 'login.txt': 'x' } } } },
     ],
   });
   const { store } = c;
   store.reportDelay = 300;
-  Object.assign(store.followPace, { progress: 400, part: 250, question: 300, quiet: 2500 });
+  Object.assign(store.followPace, { progress: 400, part: 250, question: 300, quiet: 1e9 });
   const inChat = (words) => c.sent().filter((m) => m.text.includes(words)).length;
   const follow = setInterval(() => store.tasks.forEach((x) => x.phase === 'active' && store.follow(x)), 50);
   t.after(() => clearInterval(follow));
@@ -121,6 +123,9 @@ test('Triage gives out the work, speaks up by itself and keeps the board', async
 
   await waitFor(() => c.state('查登录方式') === 'done', 'the answer to need no click');
   assert.equal(inChat('Its last words:\nUse the system sign-in'), 1);
+  // Only words that are new since the last look are progress.
+  await waitFor(() => /The form works/.test((store.followed.get(c.byTitle('登录页').id) || {}).words), 'the first words');
+  fs.writeFileSync(more, '');
   await waitFor(() => inChat('made progress') === 1, 'progress');
   const chat = store.sessionFor(store.chatSelection(PROJECT));
   await waitFor(() => chat.items.some((i) => i.type === 'assistant' && i.text.includes('接下来做出错提示')), "Triage's words");
@@ -128,6 +133,7 @@ test('Triage gives out the work, speaks up by itself and keeps the board', async
   assert.equal(store.boardRefused.size, 0);
   await waitFor(() => inChat('waits for an answer') === 1 && inChat('Which direction?\n- Alpha: first way') === 1, 'the question');
   store.select({ kind: 'board', projectId: PROJECT });
+  store.followPace.quiet = 1000;
   await waitFor(() => inChat('no sign of life') === 1, 'silence');
   await waitFor(() => store.triageUnread.has(PROJECT) && !chat.isThinking, 'something new');
   assert.deepEqual([store.serializeState().triageUnread, store.projectState(PROJECT).state], [true, 'needsYou']);
@@ -174,6 +180,10 @@ test('Triage gives out the work, speaks up by itself and keeps the board', async
   store.boards.delete(PROJECT);
   store.loadBoard(PROJECT);
   assert.deepEqual(JSON.parse(JSON.stringify(store.board(PROJECT))), JSON.parse(JSON.stringify(before)));
+  // Its words in the message that starts something from the board are not the owner's.
+  const fromBoard = { items: [{ type: 'user', text: 'Do this from the board now: 图标\n3 月前' }], answersGiven: [] };
+  store.takeBoard([{ item: '图标', due: '2027-03-01', said: '3 月前' }], PROJECT, fromBoard);
+  assert.deepEqual([item('图标').due, store.boardRefused.get(PROJECT)], [undefined, ['图标']]);
   store.setBoardDone(PROJECT, item('图标').id, true);
   assert.ok(item('图标').doneAt);
   store.removeFromBoard(PROJECT, item('图标').id);

@@ -20,6 +20,7 @@ const boardRow = (id) => rowsOfBoard(activeProject().id).find((r) => r.id === id
 function rowDetail(row) {
   const { task: t, item } = row;
   if (!t) return item.note || '';
+  if (t.state === 'needsYou') return 'It has a question for you.';
   const part = t.plan && t.plan.parts.length > 1 && t.plan.parts[t.plan.current];
   return row.column === 'working' && part ? `Part ${t.plan.current + 1} of ${t.plan.parts.length}: ${part.title}` : taskWords(t);
 }
@@ -65,7 +66,7 @@ function boardEntries(projectId) {
   const later = of('later');
   entries.push({ key: 'board-later', html: `<section>${boardHeading('later', later.length)}${later.map(boardRowHtml).join('')}</section>` });
   // By itself, so that a change to the list leaves alone what is being typed.
-  entries.push({ key: 'board-add', html: '<div class="board-add"><input type="text" id="board-new" placeholder="Add something for later" aria-label="Add something for later" /></div>' });
+  entries.push({ key: 'board-add', html: `<div class="board-add"><span class="board-mark">${icon('plus', 11)}</span><input type="text" id="board-new" placeholder="Add something for later" aria-label="Add something for later" /></div>` });
   const time = (r) => (r.task ? r.task.closedAt || r.task.createdAt : r.item.doneAt);
   const done = of('done').sort((a, b) => time(b) - time(a));
   if (done.length) {
