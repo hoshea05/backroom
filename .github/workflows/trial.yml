@@ -1,0 +1,22 @@
+name: Trial
+on:
+  push:
+    branches: [mac/next]
+permissions:
+  contents: read
+jobs:
+  cross:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e
+          ARCH=arm64 ./scripts/build-app.sh --dmg > build.log 2>&1; echo "BUILD exit $?"; tail -6 build.log
+          mkdir m; hdiutil attach -nobrowse -mountpoint m dist/Backroom-0.5.0-mac.dmg > /dev/null
+          echo "VERSION $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' m/Backroom.app/Contents/Info.plist)"
+          lipo -archs m/Backroom.app/Contents/MacOS/Backroom; codesign --verify --strict m/Backroom.app; echo "SIGN exit $?"
+          vtool -show-build m/Backroom.app/Contents/MacOS/Backroom | grep -i "minos\|sdk"
+          ls m/Backroom.app/Contents/Resources; hdiutil detach m
+          rm -rf dist; ./scripts/build-app.sh > build2.log 2>&1; echo "NATIVE exit $?"; lipo -archs dist/Backroom.app/Contents/MacOS/Backroom
+          true
