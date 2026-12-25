@@ -58,6 +58,12 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   endpoint rejects (e.g. `tool_reference`) with a text note.
 - `SettingsView.swift`: General and Providers tabs.
 - `UsageLog.swift`: daily spend history and the balance ETA. `Provider.charge` adds both turns and the small calls of `ProviderCall`.
+- `TurnLog.swift`: every charge as one line in `~/.claude-ds/backroom-turns/<month>.jsonl`: time, kind, project and session id,
+  tokens per model, cost; no text. `Bill.swift`: reads DeepSeek's export (`amount-*.csv` and `cost-*.csv`, one row per hour, model
+  and key; no single requests), keeps it as `bill-<month>.json` beside it, and `BillCheck` compares both. A turn's `start` to
+  `end` has to cover all it used, so hours it runs across are compared as one block. `CostsView.swift`: the window. Months are Beijing's.
+- `WeekReport.swift`: a project's week as Markdown, from `allTasks`, git and `TurnLog`; no model call. `WeekReportView.swift`: the
+  window (`openWindow(id: "week")`). A changed draft is kept in `~/.claude-ds/backroom-weeks`.
 - `SessionIndex.swift` also stores per-conversation Effort (`backroom-session-efforts.json`); `ClaudeSession` runs Claude Code with
   `--include-partial-messages` and coalesces `stream_event` deltas into the chat (~25 fps).
 - `GitWorktree.swift`: every git command behind tasks (inspect, add, copy ignored local files,
@@ -89,7 +95,7 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
 - `Incognito.swift`: incognito sessions in General (`Selection.incognito`). Claude Code runs with
   `--no-session-persistence`, without auto memory and with a temporary folder of its own, which is deleted at
   the end. There is nothing to resume, so the process is never replaced: a new provider or **Stops** waits for
-  the next session. AppStore writes nothing down about it except the day's spend in `UsageLog`.
+  the next session. AppStore writes nothing down about it except its cost in `UsageLog` and `TurnLog` (as `incognito`, without an id).
 - `TaskView.swift`: task page and header. `ClaudeFlags.swift`: which newer options the
   installed Claude Code knows.
 - `SelfTest/`: checks without a person, against a fake Claude Code

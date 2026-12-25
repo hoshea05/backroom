@@ -10,11 +10,12 @@ enum SelfTest {
     static var timer: Timer?
 
     private static let tests: [String: (String) -> Void] = [
-        "COST": runCostTest, "DISPATCH": runDispatchTest, "INCOGNITO": runIncognitoTest,
+        "BILL": runBillTest, "COST": runCostTest, "DISPATCH": runDispatchTest, "INCOGNITO": runIncognitoTest,
         "MANUAL": { _ in runManualTest() }, "MARKDOWN": { _ in runMarkdownTest() }, "MERGE": runMergeTest,
         "PERF": runPerfTest, "PLAN": runPlanTest, "PROJECTS": runProjectsTest, "QUEUE": runQueueTest,
         "SAFETY": runSafetyTest, "SCROLL": { dir in Task { await runScrollTest(dir) } }, "SESSION": runSessionTest,
         "STREAM": runStreamTest, "TASKS": runTasksTest, "TEAM": runTeamTest, "TEXT": runTextTest,
+        "WEEK": runWeekTest,
     ]
 
     static func option(_ name: String) -> String? { ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_" + name] }

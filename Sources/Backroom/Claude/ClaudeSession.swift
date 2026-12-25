@@ -200,6 +200,8 @@ final class ClaudeSession: ObservableObject {
     /// Auto mode checks still waiting for a verdict (request ids).
     var judging: Set<String> = []
     var meter = UsageMeter()
+    /// Since when tokens may have been used that no result has reported yet.
+    var openSince: Date?
     var startedEffort: Effort?
 
     /// One content block streamed with `--include-partial-messages`. Deltas accumulate in
@@ -471,6 +473,8 @@ final class ClaudeSession: ObservableObject {
         interrupted = false
         compacting = false
         compactTurn = false
+        // What a stopped turn used comes with the next result.
+        openSince = openSince ?? turnStart
         turnStart = nil
         pending.removeAll()
         judging.removeAll()
@@ -713,6 +717,7 @@ final class ClaudeSession: ObservableObject {
         side.append(q)
         // A new process would know nothing of an incognito session.
         if !running, incognito == nil { start(effort: effort, provider: provider, resume: sessionID) }
+        openSince = openSince ?? Date()   // counted in the next result
         guard running, write(["type": "control_request", "request_id": q.id,
                               "request": ["subtype": "side_question", "question": question, "history": Array(before)] as [String: Any]])
         else { answerSide(q.id, nil, error: "Claude Code could not be started."); return }
