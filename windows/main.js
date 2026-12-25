@@ -45,28 +45,17 @@ function safeSend(channel, payload) {
   }
 }
 
-function keyCipher() {
-  try {
-    if (safeStorage && safeStorage.isEncryptionAvailable()) {
-      return {
-        encrypt: (s) => 'enc:' + safeStorage.encryptString(s).toString('base64'),
-        decrypt: (s) => {
-          if (typeof s === 'string' && s.startsWith('enc:')) {
-            return safeStorage.decryptString(Buffer.from(s.slice(4), 'base64'));
-          }
-          return null;
-        },
-      };
-    }
-  } catch {}
-  // Never write API keys in plain text: if OS encryption is unavailable, saving fails.
-  return {
-    encrypt: () => {
-      throw new Error('OS encryption is unavailable');
-    },
-    decrypt: () => null,
-  };
-}
+// Never write API keys in plain text: if OS encryption is unavailable, saving fails.
+const keyCipher = {
+  encrypt: async (s) => {
+    if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error('OS encryption is unavailable');
+    return 'enc:' + (await safeStorage.encryptStringAsync(s)).toString('base64');
+  },
+  decrypt: async (s) => {
+    if (typeof s !== 'string' || !s.startsWith('enc:')) return null;
+    return (await safeStorage.decryptStringAsync(Buffer.from(s.slice(4), 'base64'))).result;
+  },
+};
 
 const IMAGE_TYPES = {
   '.png': 'image/png',
@@ -278,8 +267,8 @@ function buildHandlers() {
       } catch {}
       shell.openPath(store.paths.blockedFile);
     },
-    copyText: (text) => {
-      clipboard.writeText(String(text || ''));
+    copyText: async (text) => {
+      await clipboard.writeText(String(text || ''));
       return true;
     },
   };
@@ -418,7 +407,7 @@ function createWindow() {
   win.on('unresponsive', () => crashLog('window unresponsive'));
   win.webContents.on('did-fail-load', (_e, code, desc) => crashLog('did-fail-load: ' + code + ' ' + desc));
   if (process.env.BACKROOM_CAPTURE) {
-    win.webContents.on('console-message', (_e, level, message) => {
+    win.webContents.on('console-message', ({ level, message }) => {
       console.log('[renderer]', level, message);
     });
   }
@@ -523,10 +512,10 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    showWindow();
+    if (store) showWindow();
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     crashLog('start ' + require('./package.json').version + ' electron ' + process.versions.electron + ' pid ' + process.pid);
     // Light or dark follows Windows; tests can fix one.
     if (process.env.BACKROOM_THEME) nativeTheme.themeSource = process.env.BACKROOM_THEME;
@@ -536,7 +525,8 @@ if (!gotLock) {
     const paths = createPaths({ home, configDir });
     const prefsFile = path.join(app.getPath('userData'), 'prefs.json');
     prefs = new Prefs(prefsFile, process.env.BACKROOM_PREFS ? JSON.parse(process.env.BACKROOM_PREFS) : {});
-    const keyStore = new providers.KeyStore(paths.configDir, keyCipher());
+    const keyStore = new providers.KeyStore(paths.configDir, keyCipher);
+    await keyStore.open((service, err) => crashLog(`key ${service} cannot be read: ${err.message}`));
 
     const deps = {
       trashItem: async (file) => {

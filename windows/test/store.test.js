@@ -111,7 +111,7 @@ test('store: missing API key adds a note instead of spawning', async (t) => {
   const s = ctx.store.sessionFor(ctx.store.selection);
   assert.ok(s.items.some((i) => i.type === 'note' && i.text.includes('No API key for TestProvider')));
   assert.equal(s.running, false);
-  ctx.store.saveKey('TESTPROV', ' abc123 ');
+  await ctx.store.saveKey('TESTPROV', ' abc123 ');
   assert.equal(ctx.keyStore.readKey('test-key'), 'abc123');
   assert.equal(ctx.store.providerHasKey('TESTPROV'), true);
 });
@@ -247,7 +247,7 @@ test('store: providers, keys and DeepSeek balance', async (t) => {
   assert.ok(store.providers.some((p) => p.id === id));
   store.removeProvider(id);
   store.useProvider('TESTPROV');
-  store.saveKey('TESTPROV', 'secret-key');
+  await store.saveKey('TESTPROV', 'secret-key');
   await store.refreshBalance();
   assert.equal(requests.at(-1).url, 'https://api.deepseek.com/user/balance');
   assert.equal(requests.at(-1).opts.headers.Authorization, 'Bearer secret-key');

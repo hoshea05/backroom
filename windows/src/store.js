@@ -886,12 +886,12 @@ class AppStore extends EventEmitter {
     if (p) this.activeProvider = p;
   }
 
-  saveKey(providerId, key) {
+  async saveKey(providerId, key) {
     const p = this.providers.find((x) => x.id === providerId);
     if (!p || !p.keychainService) return { ok: false, length: 0 };
     const trimmed = String(key || '').trim();
     if (!trimmed) return { ok: false, length: 0 };
-    const ok = this.keyStore.saveKey(p.keychainService, trimmed);
+    const ok = await this.keyStore.saveKey(p.keychainService, trimmed);
     if (ok) this.emitState();
     return { ok, length: trimmed.length };
   }

@@ -6,8 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const { StringDecoder } = require('string_decoder');
-const crossSpawnModule = require('cross-spawn');
-const crossSpawn = crossSpawnModule.spawn || crossSpawnModule;
+const { spawn: crossSpawn, spawnSync: crossSpawnSync } = require('cross-spawn');
 
 const isWin = process.platform === 'win32';
 
@@ -85,7 +84,7 @@ class ClaudeFlags {
   // Asks at once, for the rare start that cannot wait for `probe`. Blocks for a moment.
   probeNow(claude) {
     if (this.known) return;
-    const r = crossSpawnModule.sync(claude, ['--help'], { encoding: 'utf8', windowsHide: true, timeout: 20000 });
+    const r = crossSpawnSync(claude, ['--help'], { encoding: 'utf8', windowsHide: true, timeout: 20000 });
     if (!r.stdout) return;
     this.set(ClaudeFlags.parse(r.stdout));
     this.known = true;

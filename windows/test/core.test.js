@@ -210,16 +210,26 @@ test('provider settings, pricing, title parsing', async () => {
   const cfg = path.join(home, '.claude-ds');
   const ks = new providers.KeyStore(cfg);
   assert.equal(ks.hasKey('svc'), false);
-  assert.equal(ks.saveKey('svc', ' secret '), true);
+  assert.equal(await ks.saveKey('svc', ' secret '), true);
   assert.equal(ks.readKey('svc'), 'secret');
   assert.equal(ks.hasKey('svc'), true);
+  const again = new providers.KeyStore(cfg);
+  assert.equal(again.readKey('svc'), null, 'nothing before it is opened');
+  assert.equal((await again.open()).readKey('svc'), 'secret');
   const refused = new providers.KeyStore(cfg, {
     encrypt: () => {
       throw new Error('no os encryption');
     },
-    decrypt: () => null,
+    decrypt: async () => {
+      throw new Error('locked');
+    },
   });
-  assert.equal(refused.saveKey('other', 'abc'), false);
+  const problems = [];
+  await refused.open((service) => problems.push(service));
+  assert.deepEqual(problems, ['svc']);
+  assert.equal(refused.hasKey('svc'), false);
+  assert.equal(await refused.saveKey('other', 'abc'), false);
+  assert.equal(ks.load().svc, again.load().svc, 'a key that cannot be read stays in the file');
 
   // Fake provider endpoint for one-shot calls.
   const calls = [];

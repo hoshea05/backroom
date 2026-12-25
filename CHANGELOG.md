@@ -5,6 +5,8 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Changed
+- Updated to Electron 45 (from 33) and the current versions of the other parts. Saved keys are kept.
 
 ## [0.5.0] - 2026-12-25
 The Windows app now does what the Mac app does. The window was rebuilt for it.

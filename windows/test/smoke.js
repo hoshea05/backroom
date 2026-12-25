@@ -1,7 +1,8 @@
 'use strict';
 // End-to-end UI smoke test: starts the real Electron window against the fake claude and
 // drives send -> approval -> tool card -> question card -> settings/FAQ, then screenshots.
-// Run with: npm run smoke  (needs a desktop session; optional env SMOKE_OUT=file.png)
+// Run with: npm run smoke  (needs a desktop session; optional env SMOKE_OUT=file.png, SMOKE_APP=the built
+// Backroom.exe to test instead of the source)
 
 const fs = require('fs');
 const os = require('os');
@@ -104,7 +105,7 @@ const env = {
 };
 
 // Own user-data dir: the single-instance lock and prefs do not collide with a running Backroom.
-const child = spawn(electron, ['.', ...(process.getuid && process.getuid() === 0 ? ['--no-sandbox'] : []), `--user-data-dir=${path.join(home, 'user-data')}`], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+const child = spawn(process.env.SMOKE_APP || electron, [...(process.env.SMOKE_APP ? [] : ['.']), ...(process.getuid && process.getuid() === 0 ? ['--no-sandbox'] : []), `--user-data-dir=${path.join(home, 'user-data')}`], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
 let log = '';
 child.stdout.on('data', (d) => (log += d));
 child.stderr.on('data', (d) => (log += d));

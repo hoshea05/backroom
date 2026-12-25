@@ -124,6 +124,7 @@ class ProviderStore {
 class KeyStore {
   constructor(configDir, cipher) {
     this.file = path.join(configDir, 'backroom-keys.json');
+    this.keys = new Map(); // service -> key, as read by open()
     this.cipher = cipher || {
       encrypt: (s) => 'plain:' + Buffer.from(s, 'utf8').toString('base64'),
       decrypt: (s) => {
@@ -141,29 +142,36 @@ class KeyStore {
     return writeJson(this.file, d, { indent: 2, mode: 0o600 });
   }
 
-  readKey(service) {
-    const d = this.load();
-    if (!Object.prototype.hasOwnProperty.call(d, service)) return null;
-    let s = null;
-    try {
-      s = this.cipher.decrypt(d[service]);
-    } catch {
-      return null;
+  // Decrypting takes a moment, so it is done once, before the window opens.
+  async open(onProblem = () => {}) {
+    for (const [service, value] of Object.entries(this.load())) {
+      try {
+        const key = String((await this.cipher.decrypt(value)) || '').trim();
+        if (key) this.keys.set(service, key);
+      } catch (err) {
+        onProblem(service, err);
+      }
     }
-    const t = typeof s === 'string' ? s.trim() : '';
-    return t ? t : null;
+    return this;
+  }
+
+  readKey(service) {
+    return this.keys.get(service) || null;
   }
 
   hasKey(service) {
-    return !!this.readKey(service);
+    return this.keys.has(service);
   }
 
-  saveKey(service, key) {
-    if (!service || !key) return false;
+  // Returns whether it was saved.
+  async saveKey(service, key) {
+    const text = String(key || '').trim();
+    if (!service || !text) return false;
     try {
-      const d = this.load();
-      d[service] = this.cipher.encrypt(key);
-      return this.save(d);
+      const value = await this.cipher.encrypt(text);
+      if (!this.save({ ...this.load(), [service]: value })) return false;
+      this.keys.set(service, text);
+      return true;
     } catch {
       return false;
     }
