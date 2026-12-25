@@ -126,7 +126,7 @@ extension SelfTest {
         store.projects = [project]
         store.reportDelay = 0.3
         // The loop of the app is too slow for a test; this one has its own.
-        store.followPace = FollowPace(tick: 1000, progress: 0.8, part: 0.5, question: 0.5, quiet: 3)
+        store.followPace = FollowPace(tick: 1000, progress: 0.8, part: 0.5, question: 0.5, quiet: 1000)
         let id = project.id
         func wait(_ what: String, _ until: () -> Bool) async {
             let start = Date()
@@ -184,6 +184,7 @@ extension SelfTest {
             await wait("a question that waits is told") { told("waits for an answer") == 1 && told("Which separator?") == 1 }
             draw("chat")
             store.selection = .board(project: id)
+            store.followPace.quiet = 3   // only now: told while Triage is on screen, it would not be news
             await wait("silence is told") { told("no sign of life") == 1 }
             await wait("the owner sees that there is something new") { store.triageUnread.contains(id) }
             draw("board")
