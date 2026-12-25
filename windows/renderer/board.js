@@ -31,7 +31,7 @@ function boardRowHtml(row) {
   const detail = rowDetail(row);
   const date =
     item && item.due
-      ? `<button type="button" class="board-date${isLate(row) ? ' late' : ''}" data-do="editDates" data-id="${esc(row.id)}" title="${esc(saidText(item))}">${esc(daysText(item))}</button>`
+      ? `<button type="button" class="board-date${isLate(row) ? ' late' : ''}" data-do="editDates" data-id="${esc(row.id)}" title="${esc(saidText(item))}">${esc((item.start && item.start !== item.due ? '' : 'Due ') + daysText(item))}</button>`
       : row.column === 'done'
         ? ''
         : `<button type="button" class="board-date none" data-do="editDates" data-id="${esc(row.id)}" title="Set dates" aria-label="Set dates for ${esc(row.title)}">${icon('calendar', 13)}</button>`;
