@@ -4,13 +4,25 @@ on:
   push:
     tags:
       - 'v*'
+  # For a tag that is there already, when its first run did not get a machine.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag, for example v0.5.0'
+        required: true
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: read
 
 jobs:
   macos:
-    runs-on: macos-latest
+    # Intel, because GitHub often has no Apple silicon machine free and the run then fails.
+    runs-on: macos-26-intel
+    env:
+      ARCH: arm64
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,12 +32,13 @@ jobs:
       - name: Check version matches tag
         shell: bash
         run: |
-          V="${GITHUB_REF_NAME#v}"
+          V="${TAG#v}"
           B="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/Backroom.app/Contents/Info.plist)"
           if [ "$B" != "$V" ]; then
             echo "mac/dev builds $B but the tag is v$V; make the Release v$V commit on mac/dev first." >&2
             exit 1
           fi
+          [ "$(lipo -archs dist/Backroom.app/Contents/MacOS/Backroom)" = arm64 ]
       - uses: actions/upload-artifact@v4
         with:
           name: backroom-macos
@@ -49,7 +62,7 @@ jobs:
       - name: Check version matches tag
         shell: bash
         run: |
-          V="${GITHUB_REF_NAME#v}"
+          V="${TAG#v}"
           P="$(node -p "require('./package.json').version")"
           if [ "$P" != "$V" ]; then
             echo "win/dev builds $P but the tag is v$V; make the Release v$V commit on win/dev first." >&2
@@ -90,7 +103,7 @@ jobs:
           git fetch --no-tags origin \
             +refs/heads/mac/dev:refs/remotes/origin/mac/dev \
             +refs/heads/win/dev:refs/remotes/origin/win/dev
-          python3 - "$GITHUB_REF_NAME" <<'PY'
+          python3 - "$TAG" <<'PY'
           import re, subprocess, sys
           version = sys.argv[1].lstrip("v")
           def section(ref):
@@ -112,8 +125,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          gh release create "$GITHUB_REF_NAME" \
+          VERSION="${TAG#v}"
+          gh release create "$TAG" --verify-tag \
             release-assets/macos/* release-assets/windows/* \
             --title "Backroom v$VERSION" \
             --notes-file release-notes.md
