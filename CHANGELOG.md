@@ -74,6 +74,8 @@ never rewritten.
   a waiting task counted as "Setup failed" after a restart.
 - A task whose plan waits for you said "No files changed" and offered to close it, and one with parts to go offered
   **Merge**. The card now says what it waits for. A turn that fails before it starts says why instead of "unknown".
+- Several git commands at once could wait for each other for ever, and then no task started, showed its changes or merged
+  until Backroom was restarted. Macs with few cores were hit first.
 - **Stop** and quitting left a check or setup command running when it did not listen.
 - Lists: a new conversation had two entries; deleting or moving a conversation at work could bring it back or cut it off; an older look
   through the Claude Code conversations could replace a newer one; a project could not be dragged to the last place.

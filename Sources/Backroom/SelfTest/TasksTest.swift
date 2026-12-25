@@ -50,6 +50,17 @@ extension SelfTest {
         check("repository", repo.current == "trunk" && repo.branches == ["trunk"] && repo.subdir.isEmpty && repo.changed == 2, "\(repo)")
         let before = git("status", "--porcelain") + git("rev-parse", "HEAD")
 
+        // More git at once than the Mac has cores, as when several tasks change together.
+        let many = DispatchGroup()
+        for _ in 0..<ProcessInfo.processInfo.activeProcessorCount * 4 {
+            many.enter()
+            Task.detached {
+                for _ in 0..<5 { _ = GitWorktree.run(["status", "--porcelain"], in: main, path: path) }
+                many.leave()
+            }
+        }
+        check("many git commands at once end", many.wait(timeout: .now() + 60) == .success)
+
         // Answers --help, says what it was started with, writes one file and ends the turn.
         let script = root + "/fake-claude-task.sh"
         write(#"""
