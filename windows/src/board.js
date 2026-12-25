@@ -39,7 +39,8 @@
     const due = c.due || c.start;
     const dated = wantsDates && Day.isValid(due) && isSaid(c.said, heard);
     if (!item) {
-      const title = (task && task.title) || c.title || c.item;
+      // An id nobody knows is no new item.
+      const title = (task && task.title) || c.title;
       if (!title) return true;
       // The task itself is on the board already; it only needs an entry for its dates.
       if (task && !dated) return !wantsDates;
