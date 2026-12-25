@@ -171,7 +171,7 @@ function renderSidebar() {
   setHtml($('sidebar-scroll'), sidebarHtml(p));
   const provider = activeProvider();
   const balance = S.balances && S.balances[provider.id];
-  setHtml($('sidebar-bottom'), `<div class="balance-line" title="More numbers: … menu → Show Details">${esc(balance ? `Balance ${balance.text}` : provider.name || '')}</div>`);
+  setHtml($('sidebar-bottom'), `<button type="button" class="balance-line" data-do="openCosts" title="What every turn cost, and the comparison with the bill">${esc(balance ? `Balance ${balance.text}` : provider.name || 'Costs')}</button>`);
   if ($('project-list')) renderProjectList();
 }
 
@@ -181,6 +181,8 @@ function select(sel) {
   saveDraftFor(activeKey);
   act('select', sel);
 }
+
+DO.openCosts = () => act('openCosts');
 
 const focusSidebar = () => $('sidebar').focus({ preventScroll: true });
 

@@ -41,7 +41,7 @@ The Electron app in `windows/` mirrors the Swift sources file by file and uses t
 
 ```
 windows/
-  main.js            Electron windows (app, manual), menu, tray, IPC handlers (dialogs, shell, safeStorage keys)
+  main.js            Electron windows (app, manual, costs, weekly report), menu, tray, IPC handlers (dialogs, shell, safeStorage keys)
   preload.js         contextBridge API: actions, state/session events, pure helper functions
   src/
     paths.js         Paths (blocked folders, ~ expansion)
@@ -65,14 +65,22 @@ windows/
     taskplan.js      a task's plan, part by part
     taskstore.js     tasks on disk and their states
     usage.js, usagemeter.js   spend per day, what one turn cost
+    turnlog.js       every charge as one line in `~/.claude-ds/backroom-turns/<month>.jsonl` (Beijing's months): time, kind,
+                     project and session id, tokens per model, cost; no text. The same file format as on the Mac
+    bill.js, zip.js  reads DeepSeek's export (one row per hour, model and key; no single requests), keeps it as
+                     `bill-<month>.json` beside the record, and compares both. A record's `start` to `end` has to cover
+                     all it used, so hours it runs across are compared as one block
+    weekreport.js    a project's week as Markdown, from its tasks, git and the record; no model call
     manual.js        the pages of the manual
     store.js         AppStore: projects, conversations, providers, balances
     storetasks.js    AppStore: tasks from start to merge
     storechat.js     AppStore: Triage (the project's chat, role `triage`), handing out work and hearing back
     storefollow.js   AppStore: looks at the tasks every 20 seconds, without a model, and tells Triage what the owner should hear
     storeboard.js    AppStore: the board in `~/.backroom/projects/<id>/board.json`, the same file format as on the Mac
+    storereports.js  AppStore: what the windows for costs and the weekly report show; changed drafts are in `~/.claude-ds/backroom-weeks`
   renderer/          index.html, styles.css (light and dark); classic scripts that share one scope, in the order
-                     index.html loads them: base (state, menus, patching), one file per part of the window, app (start)
+                     index.html loads them: base (state, menus, patching), one file per part of the window, app (start).
+                     manual, costs and week are windows of their own
   manual/            the manual in Windows wording (the source is docs/manual on the Mac line)
   test/              node --test suites + fake claude + Electron smoke test
 ```

@@ -24,7 +24,7 @@
 - **Mark as done**、**Not done yet**、**Remove**：只对还没变成任务的事有效。
 - **Set dates…**、**Remove dates**：见下面。
 
-点一下任务，会打开它的详细过程。
+点一下任务，会打开它的详细过程。想把一周的改动汇总成一页，点右上角的 **Weekly Report**，见[周报草稿](week.md)。
 
 ## 时间轴
 

@@ -38,6 +38,9 @@ The Mac app does the same.
 - **Attachments:** paste, drop or pick images, files and folders.
 - **Info panel:** balance and when it runs out, tokens, cache hits, cost, context with **Compact**,
   running commands with a stop button, and changed files.
+- **Costs and Bill:** every turn with its tokens and cost. Import DeepSeek's monthly export to see which hours agree with
+  the bill, and why the others may not.
+- **Weekly Report:** a draft of a project's week on one page, from its tasks and git. No model writes it.
 - **Providers:** DeepSeek, local Ollama, or any Anthropic-compatible endpoint, with your own prices.
 - **Blocked folders** (`blocked-paths.txt`) are refused and their conversations hidden.
 

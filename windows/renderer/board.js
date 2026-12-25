@@ -52,7 +52,8 @@ function boardEntries(projectId) {
       key: 'board-title',
       html: `<div class="board-title"><div><h1>Board</h1><div class="secondary small">Triage keeps this list from the work and from what you say.</div></div><span class="spacer"></span>
         ${busy ? `${spin(true)}<span class="secondary small">Triage is at work</span>` : ''}
-        <button type="button" class="plain-btn bordered" data-do="refreshBoard" title="Triage compares the list with your conversation, the tasks and the project's files. Costs one message." ${busy ? 'disabled' : ''}>Bring up to date</button></div>`,
+        <button type="button" class="plain-btn bordered" data-do="refreshBoard" title="Triage compares the list with your conversation, the tasks and the project's files. Costs one message." ${busy ? 'disabled' : ''}>Bring up to date</button>
+        <button type="button" class="plain-btn bordered" data-do="openWeek" title="A draft of this week on one page, from the tasks and git">Weekly Report</button></div>`,
     },
   ];
   if (rows.some((r) => r.item && r.item.due)) entries.push({ key: 'timeline', html: timelineHtml(rows) });
@@ -76,6 +77,8 @@ function boardEntries(projectId) {
   }
   return entries;
 }
+
+DO.openWeek = () => act('openWeek');
 
 // ---------- The timeline ----------
 

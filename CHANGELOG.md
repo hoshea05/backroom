@@ -13,6 +13,13 @@ never rewritten.
 - Every project has a **Board**: what needs you, is under way, comes next, was left for later, and is done. Triage keeps
   it from the work and your conversation; you can add to it and change it. It has a timeline only when there are dates, and
   Triage can only set a date with your own words for it.
+- **Costs and Bill** (click the balance, or in the **…** menu): every turn with its tokens and cost, and Backroom's own
+  small calls. Import the month's export from DeepSeek to compare them: hours that agree confirm the turns in them,
+  and the others say why they may differ. The bill counts by the hour, not by the turn.
+- **Weekly Report** (**…** menu, or on the board): a draft of a project's week on one page, from its tasks and git: what was
+  merged with files, lines and cost, what is still open, and commits outside tasks. Edit, copy or save it. No model writes it.
+### Fixed
+- Backroom did not open again once a project had a task.
 ### Changed
 - The board replaces the progress on the project page. **New Separate Chat** is in the menu of the project's name.
 - Updated to Electron 45 (from 33) and the current versions of the other parts. Saved keys are kept.
