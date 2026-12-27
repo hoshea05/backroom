@@ -116,7 +116,8 @@ extension AppStore {
             let file = TeamStore.file(id)
             return AgentSetup(prompt: Coordinator.prompt(
                 project: p.path, isRepo: GitWorktree.isRepository(p.path), team: teams[id], roles: helpers(in: id),
-                draft: TeamStore.draftFile(id), current: teams[id] == nil ? nil : file, language: Coordinator.language))
+                draft: TeamStore.draftFile(id), current: teams[id] == nil ? nil : file, language: Coordinator.language,
+                provider: activeProvider))
         }
         var team = teams[id] ?? ProjectTeam()
         // One of Backroom's own, for a project without such a role.

@@ -69,6 +69,16 @@ extension ClaudeSession {
         // Subagent (reviewer) output: hide its prose, keep its tool rows marked with ↳.
         let isSub = o["parent_tool_use_id"] is String
         if !isSub { _ = stepIDs.insert(mid) }
+        if !isSub, !replaying {
+            var entry = messageRequests[mid] ?? (tier: nil, tool: false)
+            if content.contains(where: { $0["type"] as? String == "tool_use" }) { entry.tool = true }
+            let raw = content.compactMap { b -> String? in
+                b["type"] as? String == "text" ? b["text"] as? String : nil
+            }.joined()
+            if let tier = ModelSwitch.request(in: raw) { entry.tier = tier }
+            messageRequests[mid] = entry
+            lastAssistantMid = mid
+        }
         if !isSub, let u = msg["usage"] as? [String: Any] {
             let used = ((u["input_tokens"] as? Int) ?? 0) + ((u["cache_read_input_tokens"] as? Int) ?? 0)
                 + ((u["cache_creation_input_tokens"] as? Int) ?? 0)
@@ -99,7 +109,8 @@ extension ClaudeSession {
                     }
                 }
             case "text":
-                let t = (block["text"] as? String) ?? ""
+                // Model marks are instructions for Backroom, not chat text.
+                let t = ModelSwitch.display((block["text"] as? String) ?? "")
                 if t.isEmpty || isSub { continue }
                 if !replaying { turnText += t + "\n" }
                 if let (idx, sb) = takeStreamBlock(mid: mid, kind: "text") {
@@ -257,6 +268,9 @@ extension ClaudeSession {
         let wasCompacting = compacting || compactTurn
         compacting = false
         compactTurn = false
+        let requested = requestedModel()
+        messageRequests.removeAll()
+        lastAssistantMid = nil
         finishRunningTools()
         if !wasCompacting, !stepIDs.isEmpty { stepsPerTurn = stepsPerTurn * 0.6 + Double(stepIDs.count) * 0.4 }
         let began = turnStart
@@ -280,6 +294,7 @@ extension ClaudeSession {
         Self.markDock("✓")
         var paused = false
         var compactScheduled = false
+        var switched = false
         if wasInterrupted {
             // Interrupted on purpose (Stop); queued messages wait instead of running at once,
             // and nothing from the stopped turn still needs an answer.
@@ -293,6 +308,11 @@ extension ClaudeSession {
             let why = (o["result"] as? String) ?? (o["errors"] as? [String])?.joined(separator: "\n") ?? ""
             items.append(.note(text: "Error: " + (why.isEmpty ? "unknown" : why)))
             paused = true
+        } else if !wasCompacting, pending.isEmpty, bgTasks.isEmpty, role != .triage, incognito == nil,
+                  let want = requested, let effort = startedEffort, let provider = startedProvider,
+                  want != modelTier, want == .main || provider.canUsePro,
+                  switchModel(to: want, effort: effort, provider: provider) {
+            switched = true
         } else if !wasCompacting, pending.isEmpty, let limit = autoCompactLimit(), contextUsed > limit,
                   contextUsed > postCompact + 50_000, let effort = startedEffort, let provider = startedProvider {
             compactScheduled = true
@@ -303,7 +323,7 @@ extension ClaudeSession {
                 self.compact(effort: effort, provider: provider)
             }
         }
-        if !paused && !compactScheduled && !queue.isEmpty { drainQueue() }
+        if !paused && !compactScheduled && !switched && !queue.isEmpty { drainQueue() }
     }
 
     // MARK: Partial streaming
@@ -404,7 +424,7 @@ extension ClaudeSession {
             guard let i = place(of: block.itemID) else { continue }
             switch items[i] {
             case .assistant:
-                items[i] = .assistant(id: block.mid, text: block.base + block.text)
+                items[i] = .assistant(id: block.mid, text: ModelSwitch.display(block.base + block.text))
             case .thinking(_, _, let secs):
                 items[i] = .thinking(id: block.mid, text: block.base + block.text, seconds: secs)
             default:

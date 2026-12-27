@@ -29,7 +29,7 @@ struct InspectorView: View {
                     row("Folder", URL(fileURLWithPath: project.path).lastPathComponent)
                         .help(project.path.replacingOccurrences(of: Paths.home, with: "~"))
                     row("Provider", provider.name)
-                    row("Model", session.effort.worker(provider).replacingOccurrences(of: "[1m]", with: ""))
+                    row("Model", session.shownModel(provider))
                 }
 
                 section("Usage") {

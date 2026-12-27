@@ -144,6 +144,15 @@ struct TaskHeader: View {
             }
             .help("\(state.label) · \(TooltipText.short(task.title, fallback: task.title))\n\(store.activeRole(task).label), on \(task.branch) from \(task.baseBranch)")
             Spacer(minLength: 8)
+            if store.activeProvider.canUsePro {
+                Picker("Model", selection: Binding(get: { task.modelChoice },
+                                                   set: { store.setTaskModel(task.id, to: $0) })) {
+                    ForEach(ModelChoice.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .fixedSize()
+                .help(modelHelp(store.activeProvider))
+            }
             if state == .interrupted {
                 Button("Continue") { store.continueTask(task.id) }.buttonStyle(.borderedProminent)
                     .help("Backroom or Claude Code stopped in the middle of the work")
@@ -173,6 +182,10 @@ struct TaskHeader: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
         .modifier(DiscardTaskDialog(task: $discarding))
+    }
+
+    private func modelHelp(_ p: Provider) -> String {
+        "Model for this task: Auto sends clearly hard (High or Max thinking) work to \(p.proName) and ordinary work to \(p.mainName); Main or Pro pins it."
     }
 }
 

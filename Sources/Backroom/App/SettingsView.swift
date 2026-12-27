@@ -132,6 +132,7 @@ struct ProviderEditor: View {
             Section("Models") {
                 TextField("Main", text: $provider.mainModel)
                 TextField("Pro (optional)", text: $provider.proModel)
+                    .help("Used for clearly hard work and hard steps on DeepSeek when set to a different model than Main.")
                 TextField("Fast (subagents)", text: $provider.fastModel)
             }
             Section("API key") {

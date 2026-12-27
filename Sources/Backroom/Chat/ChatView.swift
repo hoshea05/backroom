@@ -99,6 +99,17 @@ struct ChatView: View {
             .pickerStyle(.menu)
             .disabled(session.stopsFixed)
             .help(session.effort.help)
+            if store.activeProvider.canUsePro {
+                Picker("Model", selection: Binding(get: { session.modelChoice }, set: { choice in
+                    if let taskID { store.setTaskModel(taskID, to: choice) }
+                    else { session.setModelChoice(choice, provider: store.activeProvider) }
+                })) {
+                    ForEach(ModelChoice.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .disabled(session.stopsFixed)
+                .help(session.modelChoice.help)
+            }
             Picker("Permissions", selection: Binding(get: { session.mode }, set: { store.pick($0, for: session) })) {
                 ForEach(store.permissionModes, id: \.self) { Text($0.label).tag($0) }
             }

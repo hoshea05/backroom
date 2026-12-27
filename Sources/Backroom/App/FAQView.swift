@@ -15,6 +15,17 @@ struct FAQView: View {
     static func faq(_ p: Provider) -> String {
         let main = p.mainModel.replacingOccurrences(of: "[1m]", with: "")
         let fast = p.fastModel.isEmpty ? main : p.fastModel
+        let modelText: String
+        if p.canUsePro {
+            modelText = """
+            **Model** (**Auto / Main / Pro**) can be chosen on a task's page and in the … menu. **Auto** sends clearly hard work
+            (High or Max thinking, complex Triage tasks) to the Pro model (`\(p.proName)`) and ordinary work to `\(main)`; Triage
+            assigns Pro to complex tasks, and the agent can move a conversation to Pro for a genuinely hard step and back on the
+            same session. Main and Pro pin the model. Other providers and providers without a Pro model never change.
+            """
+        } else {
+            modelText = "This provider has no usable Pro model: every task and conversation stays on the main model (`\(main)`)."
+        }
         return """
         # Backroom FAQ
 
@@ -29,10 +40,13 @@ struct FAQView: View {
 
         ## What does Effort do?
         It is how deep the model thinks. **Auto** rates each message and part: ordinary work thinks little, hard work and
-        reviews think more. Pick **Low**, **High** or **Max** at the top to fix it for one conversation.
+        reviews think more. Pick **Low**, **High** or **Max** at the top to fix it for one conversation. With **Model → Auto**
+        on a provider with a Pro model, High and Max thinking run on Pro.
 
         ## Which model does the work?
         Active provider: **\(p.name)**. `\(main)` plans and works, sub-agents use `\(fast)`. Change the models in **Settings → Providers**.
+
+        \(modelText)
 
         ## Permission modes
         Choose one under **Permissions** in the … menu. It can change at any time, even while a task runs.

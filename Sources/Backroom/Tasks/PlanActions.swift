@@ -15,8 +15,14 @@ private final class LastOutput: @unchecked Sendable {
 extension AppStore {
     /// Thinking depth: the owner's choice if there is one, else judged for each message.
     func watchDepth(_ s: ClaudeSession) {
-        if let id = s.sessionID { s.restoreThinking(SessionIndex.thinking(id)) }
+        if let id = s.sessionID {
+            s.restoreThinking(SessionIndex.thinking(id))
+            if let choice = SessionIndex.modelChoice(id) { s.modelChoice = choice }
+        }
         s.onThinkingChange = { [weak s] t in if let id = s?.sessionID { SessionIndex.setThinking(t, for: id) } }
+        s.onModelChoiceChange = { [weak s] choice in
+            if let id = s?.sessionID { SessionIndex.setModelChoice(choice, for: id) }
+        }
         s.judgeDepth = { [weak self] text in
             guard let provider = self?.activeProvider else { return .low }
             return await DepthJudge.judge(text, provider: provider)

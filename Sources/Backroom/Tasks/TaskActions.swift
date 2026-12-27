@@ -175,8 +175,8 @@ extension AppStore {
     /// Records the task, opens it and starts setting it up. One from the project's chat waits for its
     /// turn instead, and the chat stays open. Returns why it could not.
     func createTask(in project: Project, repo: GitWorktree.Repo, request: String, base: String, effort: Effort, thinking: Thinking? = nil,
-                    role: WorkTask.Role = .coder, taken: Set<String>, fromChat: Bool = false, title: String? = nil,
-                    after: [UUID] = []) -> String? {
+                    model: ModelChoice = .auto, role: WorkTask.Role = .coder, taken: Set<String>, fromChat: Bool = false,
+                    title: String? = nil, after: [UUID] = []) -> String? {
         guard usableProvider() != nil else { return noKeyMessage }
         let folder = TaskStore.folder(for: project)
         let used = Set(allTasks.map(\.branch)).union(taken)
@@ -188,6 +188,7 @@ extension AppStore {
                          branch: "backroom/" + name, worktree: worktree, effort: effort.rawValue)
         t.role = role == .coder ? nil : role
         t.thinking = thinking
+        t.modelChoice = model
         if let title { t.title = title; t.draftTitle = false }
         if fromChat {
             t.fromChat = true
@@ -290,6 +291,7 @@ extension AppStore {
         s.workLimit = { [weak self] in self?.workLimit(id) ?? WorkLimit() }   // a plan has its own
         s.editGate = { [weak self, weak s] file in s?.effort == .steps ? self?.task(id)?.plan?.objection(to: file) : nil }
         watchDepth(s)
+        s.modelChoice = t.modelChoice
         // Chosen for a task that has no conversation yet.
         if info == nil { s.restoreThinking(t.thinking) }
         s.onIdle = { [weak self] in self?.settlePart(id) }
@@ -301,6 +303,7 @@ extension AppStore {
             guard let self, let s, self.task(id)?.conversations.contains(where: { $0.id == sid }) == false else { return }
             SessionIndex.setEffort(s.effort, for: sid)
             SessionIndex.setThinking(s.fixedThinking, for: sid)
+            SessionIndex.setModelChoice(s.modelChoice, for: sid)
             self.updateTask(id) { $0.conversations.append(.init(id: sid, role: t.agentRole, startedAt: Date())) }
         }
         s.onTurnStart = { [weak self] in
@@ -340,6 +343,15 @@ extension AppStore {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
         updateTask(id) { $0.title = title; $0.draftTitle = false }
+    }
+
+    /// Changes the task's model choice (Auto / Main / Pro). A live idle conversation picks it
+    /// up on its next start; a working turn keeps its model.
+    func setTaskModel(_ id: UUID, to choice: ModelChoice) {
+        guard let t = task(id), t.isOpen, t.modelChoice != choice else { return }
+        updateTask(id) { $0.modelChoice = choice }
+        guard let updated = task(id), let s = liveTaskSession(updated) else { return }
+        s.setModelChoice(choice, provider: activeProvider)
     }
 
     /// Give the task a short AI title after its first answer.

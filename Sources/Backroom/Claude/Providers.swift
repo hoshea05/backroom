@@ -8,7 +8,7 @@ struct Provider: Identifiable, Codable, Hashable {
     /// Keychain service holding the API key. Empty = no key needed (e.g. local Ollama).
     var keychainService: String
     var mainModel: String        // default model (and "sonnet" slot)
-    var proModel: String         // "opus" slot (optional; no default level calls it)
+    var proModel: String         // "opus" slot: hard work on DeepSeek when set and different from main
     var fastModel: String        // "haiku" slot and subagents
     /// CNY (or any currency) per 1M tokens.
     var mainPrice = Price()
@@ -22,6 +22,16 @@ struct Provider: Identifiable, Codable, Hashable {
     }
 
     var needsKey: Bool { !keychainService.isEmpty }
+
+    /// Model names as shown to people (without Claude Code's `[1m]` marker).
+    var mainName: String { mainModel.replacingOccurrences(of: "[1m]", with: "") }
+    var proName: String { proModel.replacingOccurrences(of: "[1m]", with: "") }
+
+    /// The Pro model can be used on demand only on DeepSeek, and only when a Pro model is set
+    /// that differs from the main one. Everywhere else conversations stay on the main model.
+    var canUsePro: Bool {
+        baseURL.contains("api.deepseek.com") && !proModel.isEmpty && proName != mainName
+    }
 
     /// Passed to `claude --settings`; overrides ~/.claude-ds/settings.json for this run only.
     func settingsJSON() -> String {

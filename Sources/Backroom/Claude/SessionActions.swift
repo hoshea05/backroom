@@ -118,6 +118,7 @@ extension AppStore {
         guard sessions[key] !== s else { return }
         SessionIndex.setEffort(s.effort, for: id)
         SessionIndex.setThinking(s.fixedThinking, for: id)
+        SessionIndex.setModelChoice(s.modelChoice, for: id)
         recentChats.insert(id)
         if isChat, let i = projects.firstIndex(where: { $0.id == project.id }), projects[i].triageSession != id {
             projects[i].triageSession = id

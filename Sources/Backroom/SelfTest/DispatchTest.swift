@@ -23,7 +23,7 @@ extension SelfTest {
 
         let block = "好，我分成两件事，按顺序做。你不用管，做完或者要你决定时我会叫你。\n\n" + Dispatch.fence + """
 
-        {"tasks": [{"title": "Show project setup", "request": "Show the setup.\\n```\\nkeep this\\n```", "role": "nobody"},
+        {"tasks": [{"title": "Show project setup", "request": "Show the setup.\\n```\\nkeep this\\n```", "role": "nobody", "model": "pro"},
                    {"title": "Add project notes", "request": "Add notes below the setup.", "after": ["show project setup", "unknown"]}],
          "notes": ["Never touch main."]}
         ```
@@ -112,6 +112,13 @@ extension SelfTest {
             await wait("two tasks are handed out") { store.allTasks.count == 2 }
             check("the chat stays open", store.selection.map { store.isTriage($0) } == true)
             check("an unknown role is the coder", named("Show project setup")?.agentRole == .coder)
+            check("Triage can assign Pro to a complex task", named("Show project setup")?.modelChoice == .pro
+                  && named("Add project notes")?.modelChoice == .auto)
+            if let first = named("Show project setup") {
+                store.setTaskModel(first.id, to: .main)
+                check("the owner can change a task's model", named("Show project setup")?.modelChoice == .main)
+                store.setTaskModel(first.id, to: .pro)
+            }
             check("the second one waits for the first", named("Add project notes").map { store.taskState($0) } == .waiting
                   && named("Add project notes").map { store.blockers($0).map(\.title) } == ["Show project setup"])
             check("the note is kept", store.teams[id]?.notes == "Never touch main.")

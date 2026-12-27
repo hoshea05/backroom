@@ -9,7 +9,9 @@ Backroom.app (SwiftUI)
        --append-system-prompt <how to work, plus the worktree rules in a task>
        --system-prompt-snapshot off     (if known: a resumed conversation would keep its old prompt)
        --settings <provider json>       (base URL, models, key helper of the active provider)
-       --model <main model>             (a resumed conversation would keep its old model)
+       --model <main model, or the Pro model when the task's Model choice / thinking depth routes
+                it to Pro, or the agent asked for Pro for a hard step>
+                                        (a resumed conversation would keep its old model)
        --effort <low|high|max>          (first thinking depth; later changed with apply_flag_settings)
        --agents <json>                  (the project's sub-agents, if it has a setup)
        --resume <session id>            (continue a saved conversation)
@@ -28,7 +30,8 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   `SessionEvents.swift` turns events into chat rows: `system/init` (session id), `assistant` (text, tool_use),
   `user` (tool_result), `control_request/can_use_tool` (approval), `result` (usage → cost).
   `SessionProcesses.swift`: what runs in the background, and the cost of a turn.
-- `Models.swift`: projects, when it hands back (`Effort`: natural/steps), thinking depth (`Thinking`) and working rules, limits, pricing, blocked-folder check.
+- `Models.swift`: projects, when it hands back (`Effort`: natural/steps), thinking depth (`Thinking`) and working rules,
+  model routing (`ModelTier`, `ModelChoice`, `ModelSwitch`), limits, pricing, blocked-folder check.
 - `TaskPlan.swift`, `PlanActions.swift`, `PlanCard.swift`: a task's work in parts. The agent ends a turn with
   a `backroom-plan` block; the plan is saved with the task. Before a part the files are kept as a git tree
   (`GitWorktree.snapshot`), which the result is compared with and Undo goes back to. The time, line and
@@ -46,7 +49,8 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
 - `ScrollFollow.swift`: where the chat is scrolled to, read from its NSScrollView, so a scroll step
   updates no SwiftUI view.
 - `Providers.swift`: provider profiles (`~/.claude-ds/backroom-providers.json`); keys in the
-  login Keychain via `/usr/bin/security`, read by Claude Code's `apiKeyHelper`.
+  login Keychain via `/usr/bin/security`, read by Claude Code's `apiKeyHelper`. `Provider.canUsePro` is
+  true only on DeepSeek when `proModel` is set and differs from the main model.
 - `SessionIndex.swift`: lists past conversations from Claude Code's transcripts
   (`~/.claude-ds/projects/<slug>/*.jsonl`), custom titles, replay, move to Trash.
 - `ClaudeImport.swift`: links ~/.claude config and memory; assigns Claude Code conversations
@@ -64,7 +68,8 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   `end` has to cover all it used, so hours it runs across are compared as one block. `CostsView.swift`: the window. Months are Beijing's.
 - `WeekReport.swift`: a project's week as Markdown, from `allTasks`, git and `TurnLog`; no model call. `WeekReportView.swift`: the
   window (`openWindow(id: "week")`). A changed draft is kept in `~/.claude-ds/backroom-weeks`.
-- `SessionIndex.swift` also stores per-conversation Effort (`backroom-session-efforts.json`); `ClaudeSession` runs Claude Code with
+- `SessionIndex.swift` also stores per-conversation Effort (`backroom-session-efforts.json`) and Model choice
+  (`backroom-session-model.json`); `ClaudeSession` runs Claude Code with
   `--include-partial-messages` and coalesces `stream_event` deltas into the chat (~25 fps).
 - `GitWorktree.swift`: every git command behind tasks (inspect, add, copy ignored local files,
   close) and the check for commands that reach past a task. It never forces a removal or deletes a
@@ -81,15 +86,17 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   a task removes its thread; an incognito session keeps its side chat in memory only. The sidebar has a bubble on
   every conversation and task row; the thread opens in its own column beside the info panel, and ⌘; and `/btw` act on
   the current conversation.
-- `TaskStore.swift`: the task record (`~/.claude-ds/backroom-tasks.json`), its states and the
-  worktree rules given to the agent. Worktrees are in `~/.backroom/worktrees/<project>/<MMdd-xxxx>`
-  on the branch `backroom/<MMdd-xxxx>`.
+- `TaskStore.swift`: the task record (`~/.claude-ds/backroom-tasks.json`), its states, its model
+  choice (`model`: nil = Auto, or `main`/`pro`) and the worktree rules given to the agent. Worktrees
+  are in `~/.backroom/worktrees/<project>/<MMdd-xxxx>` on the branch `backroom/<MMdd-xxxx>`.
 - `TaskActions.swift`: AppStore's task actions: create, set up, continue, merge, discard, reopen. A
-  task's conversation is a `ClaudeSession` whose project path is the worktree.
+  task's conversation is a `ClaudeSession` whose project path is the worktree; it inherits the
+  task's model choice and `setTaskModel` updates a live session when the owner changes it.
 - `ProjectTeam.swift`: a project's setup (summary, notes, check, sub-agents) in
   `~/.backroom/projects/<id>/setup.json`; what the project's chat proposes is in `draft.json` beside it. The setup is given to every conversation of the project through the system prompt and
   `--agents`, so the repository gets no files and every worktree has it.
-- `TeamActions.swift`: AppStore's pages, history and roles at work. `ProjectPage.swift`: a project's setup,
+- `TeamActions.swift`: AppStore's pages, history and roles at work; the Triage prompt gets the active
+  provider so it can assign Pro to complex tasks when available. `ProjectPage.swift`: a project's setup,
   notes and Progress tracker (`Selection.home`). `Sidebar.swift`: project picker and the project's list.
 - `ProjectProgress.swift`: a project's Progress / Notes tracker in `~/.backroom/projects/<id>/progress.json`:
   the owner's notes and one summary per task. `onTurnEnd` gives a `TurnSummary` (`ClaudeSession.swift`,
@@ -103,7 +110,8 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   new tasks, messages to open tasks, notes. New tasks wait (`WorkTask.queued`) until there is room
   (`AppStore.atOnce`), the tasks they need are closed, and the owner was there within `aloneMinutes`. When one is
   at rest, the chat gets a `<backroom-report>` message, which is not shown, and may send it back twice without the
-  owner. The open tasks go along with every message as a `<backroom-hint>` (`ClaudeSession.context`).
+  owner. The open tasks go along with every message as a `<backroom-hint>` (`ClaudeSession.context`). A task in the
+  block may carry `"model": "pro"` (guided by the provider-dependent Triage prompt) and keeps it as its model choice.
 - `FollowUp.swift`: Triage speaks up by itself. `watchTasks` looks at the tasks every 20 seconds, without a model, and sends a
   `<backroom-report>` when one made progress, waits for an answer or is silent (`FollowPace`); `DispatchActions` does it when one
   ends or was cut off. Triage answers `NOTHING-NEW`, which is not shown, when there is nothing to tell.
@@ -118,7 +126,7 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   `--no-session-persistence`, without auto memory and with a temporary folder of its own, which is deleted at
   the end. There is nothing to resume, so the process is never replaced: a new provider or **Stops** waits for
   the next session. AppStore writes nothing down about it except its cost in `UsageLog` and `TurnLog` (as `incognito`, without an id).
-- `TaskView.swift`: task page and header. `ClaudeFlags.swift`: which newer options the
+- `TaskView.swift`: task page and header (with the Model picker). `ClaudeFlags.swift`: which newer options the
   installed Claude Code knows.
 - `SelfTest/`: checks without a person, against a fake Claude Code
   (`BACKROOM_SELFTEST_DIR=<empty dir> BACKROOM_SELFTEST_TASKS=1 .build/debug/Backroom`; the names are in
@@ -133,6 +141,30 @@ events, because sub-agents run in the background by default and their tool call 
 
 Changing Effort or provider restarts the process on the same session, so the next
 turn uses the new setting without losing the conversation.
+
+Model routing: `ModelChoice` (Auto by default, Main, Pro) picks the starting tier through
+`ModelChoice.tier(thinking:provider:)`, gated by `Provider.canUsePro`. Auto is conservative: only
+High or Max thinking (clearly hard work; also complex tasks Triage assigns Pro) goes to Pro, while
+Low stays on the main model; Main and Pro pin the task. `WorkTask.model` stores the task's choice
+(nil = Auto); Triage sets it from `"model"` in its `backroom-work` block, the task header and the
+… menu let the owner change it, and `ClaudeSession.setModelChoice` applies the next start without
+cutting off a working turn. On any other provider or without a Pro model every choice uses the
+main model. The info panel shows the resolved model through `ClaudeSession.shownModel` (the
+running tier while alive, the routed tier otherwise). Incognito sessions cannot be restarted and
+get no switching rule.
+
+Model switching: when the provider can use Pro, the Effort protocol tells the agent it may ask
+for the Pro model for a genuinely hard step by ending a message (with no tool call) with
+`<backroom-model>pro</backroom-model>`, and return to the main model the same way with
+`<backroom-model>main</backroom-model>`. `ClaudeSession` hides these marks in the chat
+(`ModelSwitch.display`, streaming and replay included), and on `result` restarts the process on
+the same session with `--model` set to the requested tier and sends a hidden continuation
+prompt, so the agent goes on without the owner typing. A restart the agent did not ask for
+(settings or model choice changed, process stopped) goes back to the conversation's starting
+tier (Pro for a Pro task or hard Auto work, main otherwise). On any other provider, or without a
+Pro model, no rule is shown and no switch is made. A hard sub-agent can use the Pro model by
+passing `model: "opus"` to the Agent tool (the provider's opus slot is
+`ANTHROPIC_DEFAULT_OPUS_MODEL`).
 
 ## Known limits (v0.1)
 - `modelUsage` in `result` is a running total that a resumed conversation goes on from; `UsageMeter.swift`

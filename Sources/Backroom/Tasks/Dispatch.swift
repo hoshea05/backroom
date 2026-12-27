@@ -12,6 +12,8 @@ struct Dispatch: Equatable {
         var after: [String] = []
         /// The task whose work it looks at, for a review or a test.
         var about: String?
+        /// Which model the task should run on (Auto when omitted).
+        var model: ModelChoice = .auto
     }
     struct Message: Equatable {
         var task: String
@@ -78,7 +80,8 @@ struct Dispatch: Equatable {
             guard !request.isEmpty else { return nil }
             let after = t["after"] as? [String] ?? (t["after"] as? String).map { [$0] } ?? []
             return Item(title: title.isEmpty ? TaskStore.title(from: request) : title, request: request,
-                        role: some(t["role"]), after: after.filter { !$0.isEmpty }, about: some(t["about"]))
+                        role: some(t["role"]), after: after.filter { !$0.isEmpty }, about: some(t["about"]),
+                        model: ModelChoice.parse(text(t["model"])) ?? .auto)
         }
         d.messages = (o["messages"] as? [[String: Any]] ?? []).compactMap { m in
             let task = text(m["task"]), body = text(m["text"])
@@ -113,7 +116,26 @@ struct Dispatch: Equatable {
 /// follows it, and speaks up by itself.
 enum Coordinator {
     static func prompt(project: String, isRepo: Bool, team: ProjectTeam?, roles: [TeamRole], draft: String, current: String?,
-                       language: String) -> String {
+                       language: String, provider: Provider? = nil) -> String {
+        // This describes how Triage dispatches work right now. It is not copied into the saved
+        // setup: a provider change later must not leave a stale model note behind.
+        let modelRule: String
+        if let p = provider {
+            if p.canUsePro {
+                modelRule = """
+                - MODEL: Assign Pro to complex tasks at dispatch (Pro model: \(p.proName)). Add "model": "pro" to a task that is clearly hard:
+                  a deep design with real trade-offs, a tricky bug with an unclear cause, concurrency or performance problems, a
+                  security-sensitive change, or a change across many files. Ordinary and light tasks leave "model" out (Auto, on
+                  \(p.mainName)); do not give every task Pro. The owner can change it on the task's page.
+                """
+            } else {
+                modelRule = """
+                - MODEL: This provider has no usable Pro model: leave "model" out; every task runs on the main model (\(p.mainName)).
+                """
+            }
+        } else {
+            modelRule = ""
+        }
         var out = ["""
         ROLE: TRIAGE (set by the owner in the Backroom app). You are the only one the owner talks to about this project: \(project)
         They tell you what they want. You decide who does what, follow the work, and come back with the result. If you said earlier in
@@ -151,6 +173,7 @@ enum Coordinator {
             "role": "<name>" for one of these:
             \(roles.map { "- \($0.name): \($0.description)" }.joined(separator: "\n"))
             Add "about": "id of a task" when it has to look at the changes of that task before they are merged.
+            """ + (modelRule.isEmpty ? "" : "\n" + modelRule) + """
 
             WHEN BACKROOM TELLS YOU HOW A TASK GOES
             Nobody has asked you, so write only what the owner wants to know now.

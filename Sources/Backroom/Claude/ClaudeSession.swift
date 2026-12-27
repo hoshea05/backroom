@@ -87,6 +87,14 @@ final class ClaudeSession: ObservableObject {
     @Published var mode: PermissionMode = .auto
     /// Effort chosen for this conversation (saved per session; new sessions start from Settings).
     @Published var effort: Effort = .natural
+    /// Which model the main thread uses right now: the main model, or the Pro model for a hard
+    /// task, hard step, or a step the agent asked for with a model mark (see `ModelSwitch`).
+    @Published private(set) var modelTier: ModelTier = .main
+    /// The task's or conversation's model choice (Auto by default). Auto starts clearly hard
+    /// work (High or Max thinking) on the Pro model when the provider has one.
+    @Published var modelChoice: ModelChoice = .auto
+    /// Called when the Model choice changes (AppStore persists it for this session).
+    var onModelChoiceChange: ((ModelChoice) -> Void)?
     /// Thinking depth right now. Automatic unless the owner picked one.
     private(set) var thinking = Thinking.low
     /// The owner's choice for this conversation; nil = automatic.
@@ -219,6 +227,13 @@ final class ClaudeSession: ObservableObject {
     /// Since when tokens may have been used that no result has reported yet.
     var openSince: Date?
     var startedEffort: Effort?
+    var startedTier: ModelTier?
+    /// A tier the agent asked for with a model mark for this session; nil = routing decides.
+    var agentTier: ModelTier?
+    /// Per assistant message of the current turn: the model mark it asked for and whether it
+    /// also called a tool. Only the last message, with no tool call, may switch the model.
+    var messageRequests: [String: (tier: ModelTier?, tool: Bool)] = [:]
+    var lastAssistantMid: String?
 
     /// One content block streamed with `--include-partial-messages`. Deltas accumulate in
     /// `text`; the published item is refreshed at most ~25 times a second so a long reply
@@ -368,12 +383,16 @@ final class ClaudeSession: ObservableObject {
                     "--allow-dangerously-skip-permissions"]
         args += ["--settings", provider.settingsJSON()]
         // A resumed conversation keeps its old model name otherwise.
-        let worker = effort.worker(provider)
+        if !provider.canUsePro { modelTier = .main }
+        let worker = effort.worker(provider, tier: modelTier)
         if !worker.isEmpty { args += ["--model", worker] }
         let setup = agentSetup?() ?? AgentSetup()
         startedSetup = setup
-        // The project's chat has rules of its own, not the ones for changing code.
-        let extra = [role == .triage ? nil : effort.protocolText(inTask: task != nil, limit: workLimit?() ?? WorkLimit()), task?.prompt, setup.prompt].compactMap { $0 }
+        // The project's chat has rules of its own, not the ones for changing code. Incognito
+        // sessions cannot be restarted, so they get no model-switching rule.
+        let extra = [role == .triage ? nil : effort.protocolText(inTask: task != nil, limit: workLimit?() ?? WorkLimit(),
+                                                                   provider: incognito == nil ? provider : nil, tier: modelTier),
+                     task?.prompt, setup.prompt].compactMap { $0 }
         if !extra.isEmpty { args += ["--append-system-prompt", extra.joined(separator: "\n\n")] }
         // Claude Code otherwise keeps the prompt of the conversation's first message, so a changed
         // Effort would only change the thinking depth and not the way of working.
@@ -420,6 +439,7 @@ final class ClaudeSession: ObservableObject {
         reportsTasks = false
         startedEffort = effort
         startedThinking = thinking
+        startedTier = modelTier
         startedProvider = provider
         toldProvider = false
         self.provider = provider
@@ -497,6 +517,8 @@ final class ClaudeSession: ObservableObject {
         flushStreamItems()
         streamMid = nil
         streamBlocks.removeAll()
+        messageRequests.removeAll()
+        lastAssistantMid = nil
         finishRunningTools()
         bgTasks = []
         redirecting = false
@@ -515,12 +537,96 @@ final class ClaudeSession: ObservableObject {
             }
             return
         }
-        if running, effort == startedEffort, provider == startedProvider,
+        let desired = routedTier(provider)
+        let effective = provider.canUsePro ? (agentTier ?? desired) : .main
+        if running, effort == startedEffort, provider == startedProvider, modelTier == startedTier, modelTier == effective,
            (agentSetup?() ?? AgentSetup()) == startedSetup, applyThinking() { return }
         // A new start would end the sub-agents that are at work.
         if running, provider == startedProvider, isThinking, applyThinking() { return }
+        // A restart the agent did not ask for (settings or model choice changed, or a stopped
+        // process) goes back to the conversation's starting tier: Pro for a Pro task or a hard
+        // Auto task, main otherwise. Only the agent's model mark switches mid-task.
+        agentTier = nil
+        modelTier = desired
         stop()
         start(effort: effort, provider: provider, resume: sessionID)
+    }
+
+    /// The tier the conversation's choice and current thinking depth route to.
+    func routedTier(_ provider: Provider) -> ModelTier {
+        modelChoice.tier(thinking: thinking, provider: provider)
+    }
+
+    /// The model tier this conversation uses right now (while running), or will start on its
+    /// next turn. Used by the info panel so the shown model matches how it is routed.
+    func shownTier(_ provider: Provider) -> ModelTier {
+        if running, let startedTier { return provider.canUsePro ? startedTier : .main }
+        return routedTier(provider)
+    }
+
+    /// The model this conversation uses, as shown to people (without Claude Code's `[1m]`).
+    func shownModel(_ provider: Provider) -> String {
+        effort.worker(provider, tier: shownTier(provider)).replacingOccurrences(of: "[1m]", with: "")
+    }
+
+    /// Owner changed the conversation's or task's model choice: the next turn starts on the
+    /// newly routed model. An idle process is left alone until then (so a waiting side question
+    /// or background shell is not cut off); if the choice keeps the same tier, no restart is needed.
+    func setModelChoice(_ choice: ModelChoice, provider: Provider) {
+        guard choice != modelChoice else { return }
+        modelChoice = choice
+        agentTier = nil
+        onModelChoiceChange?(choice)
+        if !running { modelTier = routedTier(provider) }
+    }
+
+    // MARK: Model switching
+
+    /// The model the final assistant message of the turn asked for. A message that called a
+    /// tool cannot switch, and asking for the model already in use changes nothing.
+    func requestedModel() -> ModelTier? {
+        guard let mid = lastAssistantMid, let entry = messageRequests[mid], !entry.tool else { return nil }
+        return entry.tier
+    }
+
+    /// Restart the same conversation on the model the agent asked for, then let it go on
+    /// without anything typed by the owner. Returns false when the switch could not be made.
+    @discardableResult
+    func switchModel(to tier: ModelTier, effort: Effort, provider: Provider) -> Bool {
+        guard incognito == nil, let sid = sessionID, tier == .main || provider.canUsePro else { return false }
+        let previous = modelTier
+        stop()
+        agentTier = tier
+        modelTier = tier
+        start(effort: effort, provider: provider, resume: sid)
+        guard running else {
+            agentTier = nil
+            modelTier = previous
+            return false
+        }
+        let note: String
+        let text: String
+        if tier == .pro {
+            note = "Switched to \(provider.proName) for a hard step"
+            text = """
+            \(ModelSwitch.mark(.pro))
+            Backroom switched this conversation to the Pro model (\(provider.proName)) for the hard step you marked. Continue from where you stopped and do not repeat work already done. As soon as the hard step is done, end your message with \(ModelSwitch.mark(.main)) on a line of its own and make no tool call in that message to return to the main model.
+            """
+        } else {
+            note = "Back to the main model (\(provider.mainName))"
+            text = """
+            \(ModelSwitch.mark(.main))
+            Backroom switched this conversation back to the main model (\(provider.mainName)). Continue from where you stopped. Stay on the main model unless another step is genuinely hard.
+            """
+        }
+        items.append(.note(text: note))
+        let (content, _, _) = Self.content(text, [])
+        guard write(["type": "user", "message": ["role": "user", "content": content] as [String: Any]]) else {
+            items.append(.note(text: "Could not continue after switching models."))
+            return false
+        }
+        beginTurn()
+        return true
     }
 
     /// Changes the thinking depth without a restart, which would end background commands.
@@ -626,6 +732,8 @@ final class ClaudeSession: ObservableObject {
         lastUsed = Date()
         stepIDs = []
         turnText = ""
+        messageRequests.removeAll()
+        lastAssistantMid = nil
         onTurnStart?()
         watchLimit()
     }
@@ -746,7 +854,11 @@ final class ClaudeSession: ObservableObject {
         let before = side.compactMap { q in q.answer.map { ["question": q.question, "response": $0] } }.suffix(20)
         side.append(q)
         // A new process would know nothing of an incognito session.
-        if !running, incognito == nil { start(effort: effort, provider: provider, resume: sessionID) }
+        if !running, incognito == nil {
+            agentTier = nil
+            modelTier = routedTier(provider)
+            start(effort: effort, provider: provider, resume: sessionID)
+        }
         openSince = openSince ?? Date()   // counted in the next result
         guard running, write(["type": "control_request", "request_id": q.id,
                               "request": ["subtype": "side_question", "question": question, "history": Array(before)] as [String: Any]])

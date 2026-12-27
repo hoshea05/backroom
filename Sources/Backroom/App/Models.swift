@@ -114,11 +114,17 @@ enum Effort: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Does the work.
-    func worker(_ p: Provider) -> String { p.mainModel }
+    /// Does the work: the provider's main model, or its Pro model when the task's model choice
+    /// and thinking depth route it there (or a hard step asked for it). Pro is used only when
+    /// `p.canUsePro` says the provider has one; otherwise this falls back to the main model.
+    func worker(_ p: Provider, tier: ModelTier = .main) -> String {
+        tier == .pro && p.canUsePro ? p.proModel : p.mainModel
+    }
 
     /// Appended to Claude Code's system prompt. Subagents default to the fast model.
-    func protocolText(inTask: Bool, limit: WorkLimit) -> String {
+    /// On DeepSeek with a Pro model set, the agent also learns how to ask for the Pro model for
+    /// a hard step and how to return to the main model.
+    func protocolText(inTask: Bool, limit: WorkLimit, provider: Provider? = nil, tier: ModelTier = .main) -> String {
         let asking = self == .natural ? """
         HOW YOU WORK (set by the owner in the Backroom app). Be like a capable colleague:
         - Do the obvious thing without asking, and never ask for permission to go on. Small decisions are yours: take the usual
@@ -148,14 +154,149 @@ enum Effort: String, CaseIterable, Identifiable {
           single hard question, such as a bug whose cause is unclear. Reviewer subagents get the diff and the relevant rules
           and report only concrete problems, each with file and line.
         """
+        let switching: String
+        if let p = provider, p.canUsePro {
+            let proMark = ModelSwitch.mark(.pro), mainMark = ModelSwitch.mark(.main)
+            if tier == .pro {
+                switching = "\n\n" + """
+                MODEL SWITCHING (set by the owner in the Backroom app):
+                - You are on the Pro model (\(p.proName)) for this complex work, and it is the right model for the hard steps. Stay on it while the work is genuinely hard.
+                - When a step is ordinary — simple edits, reading, searches, commands, tests or simple questions — you may return to the main model (\(p.mainName)):
+                  end your message with \(mainMark) on a line of its own and make no tool call in that message.
+                  Backroom restarts the same conversation on the main model and tells you to continue from where you stopped.
+                - For a later genuinely hard step, switch back to the Pro model the same way with \(proMark).
+                - Never switch for ordinary edits while already on the main model; when unsure, stay on the model you are on.
+                - A genuinely hard, self-contained sub-agent may run on Pro by passing model: "opus" to the Agent/Task tool
+                  (that is the provider's Pro model). Ordinary reviewer and search sub-agents stay on the default fast model;
+                  do not pass opus to them.
+                """
+            } else {
+                switching = "\n\n" + """
+                MODEL SWITCHING (set by the owner in the Backroom app):
+                - You start on the main model (\(p.mainName)), and it is the right model for ordinary steps. Stay on it unless a step is genuinely hard.
+                - For a genuinely hard step only — a tricky bug, a subtle concurrency or performance problem, a deep design choice,
+                  an unclear failure you cannot explain — switch to the Pro model (\(p.proName)) for that step:
+                  end your message with \(proMark) on a line of its own and make no tool call in that message.
+                  Backroom restarts the same conversation on Pro and tells you to continue from where you stopped.
+                - As soon as the hard step is done, end your message the same way with \(mainMark).
+                  Backroom returns the conversation to the main model and tells you to continue.
+                - Never switch for ordinary edits, reading, searches, commands, tests or simple questions. When unsure, stay on the main model.
+                - A genuinely hard, self-contained sub-agent may run on Pro by passing model: "opus" to the Agent/Task tool
+                  (that is the provider's Pro model). Ordinary reviewer and search sub-agents stay on the default fast model;
+                  do not pass opus to them.
+                """
+            }
+        } else {
+            switching = ""
+        }
+        let full = common + switching
         guard inTask else {
-            return self == .natural ? common : common + """
+            return self == .natural ? full : full + """
 
             - For work that needs more than one part, first list the parts and wait for the owner's go. Then do one part at a time.
               After each part run the project's build or test command and report the real output.
             """
         }
-        return common + "\n\n" + TaskPlan.rules(wait: self == .steps)
+        return full + "\n\n" + TaskPlan.rules(wait: self == .steps)
+    }
+}
+
+// MARK: - Model routing
+
+/// Which model of the provider the main thread uses: the main model for ordinary work, or the
+/// Pro model for a hard task, a hard step, or a step the agent asked for.
+enum ModelTier: String, Codable {
+    case main, pro
+}
+
+/// An agent asks for the other model by ending its message with a mark on a line of its own:
+/// `<backroom-model>pro</backroom-model>` or `<backroom-model>main</backroom-model>`.
+/// Backroom hides the mark in the chat and continues the same session on that model.
+enum ModelSwitch {
+    static let tag = "backroom-model"
+
+    static func mark(_ tier: ModelTier) -> String { "<\(tag)>\(tier.rawValue)</\(tag)>" }
+
+    private static let markRegex = try? NSRegularExpression(
+        pattern: "<\(tag)>\\s*(main|pro)\\s*</\(tag)>", options: [.caseInsensitive])
+    private static let openRegex = try? NSRegularExpression(
+        pattern: "<\(tag)>[\\s\\S]*$", options: [.caseInsensitive])
+
+    /// The tier a message asks for (its last complete mark), if any.
+    static func request(in text: String) -> ModelTier? {
+        guard let re = markRegex else { return nil }
+        let ns = text as NSString
+        guard let m = re.matches(in: text, range: NSRange(location: 0, length: ns.length)).last,
+              m.numberOfRanges > 1 else { return nil }
+        return ModelTier(rawValue: ns.substring(with: m.range(at: 1)).lowercased())
+    }
+
+    /// Text as shown in the chat: complete marks, an unfinished mark at the end, and the first
+    /// characters of a mark that is still streaming are hidden.
+    static func display(_ text: String) -> String {
+        var s = text
+        let full = NSRange(location: 0, length: (s as NSString).length)
+        if let re = markRegex { s = re.stringByReplacingMatches(in: s, range: full, withTemplate: "") }
+        // An opening mark without its end (still streaming, or cut off) hides the rest.
+        if let re = openRegex, let m = re.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) {
+            s = (s as NSString).substring(to: m.range.location)
+        }
+        // A mark whose first characters have arrived but not the whole opening tag yet.
+        let openTag = "<\(tag)>"
+        let chars = Array(s)
+        for k in stride(from: min(openTag.count - 1, chars.count), through: 2, by: -1) {
+            let suffix = String(chars.suffix(k)).lowercased()
+            if openTag.hasPrefix(suffix) {
+                s = String(chars.prefix(chars.count - k))
+                break
+            }
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// Which model a task or conversation runs on: Auto sends clearly hard work (High or Max
+/// thinking, complex Triage tasks) to the provider's Pro model, while Main and Pro pin it.
+/// On a provider without a usable Pro model (`Provider.canUsePro`) every choice uses Main.
+enum ModelChoice: String, Codable, CaseIterable, Identifiable {
+    case auto, main, pro
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .auto: return "Auto"
+        case .main: return "Main"
+        case .pro: return "Pro"
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .auto: return "Clearly hard work (High or Max thinking) uses the Pro model; ordinary work stays on Main."
+        case .main: return "Always starts on the main model."
+        case .pro: return "Starts on the Pro model when the provider has one."
+        }
+    }
+
+    /// The tier a conversation with this choice and thinking depth starts on. Auto is
+    /// conservative: only High or Max thinking (clearly hard work) goes to Pro; Low stays on Main.
+    func tier(thinking: Thinking, provider: Provider) -> ModelTier {
+        guard provider.canUsePro else { return .main }
+        switch self {
+        case .main: return .main
+        case .pro: return .pro
+        case .auto: return thinking == .low ? .main : .pro
+        }
+    }
+
+    /// Reads the choice Triage writes in a task (`"pro"`, `"main"`, `"auto"`; `"opus"` = Pro).
+    static func parse(_ text: String) -> ModelChoice? {
+        switch text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "auto": return .auto
+        case "main": return .main
+        case "pro", "opus": return .pro
+        default: return nil
+        }
     }
 }
 

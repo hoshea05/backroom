@@ -82,6 +82,22 @@ enum SessionIndex {
         if let data = try? JSONEncoder().encode(d) { SafeFile.write(data, to: thinkingFile) }
     }
 
+    /// Model choice the owner picked for a conversation; without an entry it is automatic.
+    private static var modelFile: String { Paths.configDir + "/backroom-session-model.json" }
+    static func modelChoice(_ id: String) -> ModelChoice? {
+        FileManager.default.contents(atPath: modelFile)
+            .flatMap { try? JSONDecoder().decode([String: ModelChoice].self, from: $0) }?[id]
+    }
+    static func setModelChoice(_ choice: ModelChoice?, for id: String) {
+        guard !id.isEmpty else { return }
+        var d = FileManager.default.contents(atPath: modelFile)
+            .flatMap { try? JSONDecoder().decode([String: ModelChoice].self, from: $0) } ?? [:]
+        let saved = choice == .auto ? nil : choice
+        guard d[id] != saved else { return }
+        d[id] = saved
+        if let data = try? JSONEncoder().encode(d) { SafeFile.write(data, to: modelFile) }
+    }
+
     /// Remembers the Effort level chosen in one conversation (shared file name with Windows).
     static func setEffort(_ effort: Effort, for id: String) {
         guard !id.isEmpty else { return }

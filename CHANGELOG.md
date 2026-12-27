@@ -6,6 +6,13 @@ never rewritten.
 
 ## [Unreleased]
 ### Added
+- **Hard work runs on the Pro model** on DeepSeek when a Pro model is set (different from the main model): every task and
+  conversation has a **Model** choice (**Auto** / **Main** / **Pro**) — Triage can assign it per task and it can be changed on
+  the task page and in the … menu. **Auto** sends clearly hard work (High or Max thinking, complex Triage tasks) to
+  `deepseek-v4-pro` and ordinary work stays on `deepseek-flash`; Triage is told to assign Pro to complex tasks. The agent
+  can also move the same conversation to Pro for a genuinely hard step and back to the main model on the same session
+  (the mark is hidden from the chat and the session restarts where it was). Other providers and providers without a
+  Pro model never change models, and the info panel shows the model in use.
 - Project page: a **Progress** tracker beside **Notes**. Your own progress notes are kept with the project, and open and
   finished tasks are grouped by lane (Needs you, Working, Next, Finished) with what each did, taken from the agent's last
   answer after a turn that ended cleanly. A stopped, failed, redirected or compacting turn never replaces it. Every task agent

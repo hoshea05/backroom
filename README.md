@@ -34,6 +34,11 @@ Backroom reuses it instead of reinventing it.
   parts, and Backroom runs the project's check after each. **Stops → After every part** waits for you instead. The
   limits are in Settings → General.
 - **Effort** is how deep the model thinks: **Auto** rates each message and part, or pick Low, High or Max.
+- **Hard work on the Pro model:** on DeepSeek with a Pro model set, each task and conversation has a **Model** choice
+  (**Auto / Main / Pro**), on the task page and in the … menu. **Auto** sends clearly hard work (High or Max thinking,
+  complex Triage tasks) to Pro and ordinary work stays on the main model; Triage assigns Pro to complex tasks, and the
+  agent can move the same session to Pro for a genuinely hard step and back. Other providers and providers without a
+  Pro model never change. The info panel shows the model in use.
 - **Permission modes** (in the … menu, changeable
   mid-task): **Auto** (the app asks the provider's fast model whether each command is low-risk;
   pushes, uploads, deletes outside the project, sudo, keys and release scripts are asked;
@@ -50,6 +55,7 @@ Backroom reuses it instead of reinventing it.
   memory into `~/.claude-ds`.
 - **Providers** (Settings → Providers): DeepSeek, local Ollama, or any Anthropic-compatible
   endpoint: base URL, models (main / pro / fast), API key (Keychain), prices. Switch there too.
+  Pro is used for hard work on DeepSeek when set to a different model than Main.
 - **Manual** (⌘?): the [pages in docs/manual](docs/manual/README.md) (Chinese), inside the app. **FAQ** (Help menu)
   explains which models do the work, with the active provider's names.
 - **Claude-style input:** Return sends. While Claude works, the message is read after the current

@@ -49,6 +49,13 @@ struct WorkTask: Identifiable, Codable, Equatable {
     let effort: String
     /// Thinking depth the owner picked for the task; nil = automatic.
     var thinking: Thinking?
+    /// Model choice for the task (nil = Auto): Auto starts clearly hard work on the Pro model
+    /// when the provider has one; Main and Pro pin it.
+    var model: String?
+    var modelChoice: ModelChoice {
+        get { ModelChoice(rawValue: model ?? "") ?? .auto }
+        set { model = newValue == .auto ? nil : newValue.rawValue }
+    }
     /// Who the task was given to; nil = the Coder.
     var role: Role?
     var conversations: [Conversation] = []

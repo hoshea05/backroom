@@ -121,7 +121,8 @@ extension AppStore {
                     + "It was asked: \(about.request)"
             }
             if let error = createTask(in: project, repo: repo, request: request, base: base, effort: s.effort, thinking: s.fixedThinking,
-                                      role: known, taken: Set(repo.branches), fromChat: true, title: item.title, after: after) {
+                                      model: item.model, role: known, taken: Set(repo.branches), fromChat: true,
+                                      title: item.title, after: after) {
                 s.items.append(.note(text: "The work could not be started: \(error)"))
                 return
             }

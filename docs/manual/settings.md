@@ -25,5 +25,5 @@
 
 - **添加**：点 **+**，选 DeepSeek、Ollama（在自己电脑上跑），或 Custom（任何兼容 Anthropic 接口的服务）。
 - **切换**：选中后点 **Use this provider**。所有对话都会改用它。
-- **Models**：**Main** 是干活的主模型，**Fast** 用来做权限检查、起标题和当帮手，**Pro** 可以不填。
+- **Models**：**Main** 是干活的主模型，**Fast** 用来做权限检查、起标题和当帮手，**Pro** 可以不填。在 DeepSeek 上填了和 Main 不同的 Pro 之后，明显很难的活、复杂任务和临时难的一步才会用 Pro，见 [Effort 和 Stops](effort.md)。
 - **Prices**：每一百万 token 的单价，只用来估算费用。服务涨价或降价时，请自己改这里。
