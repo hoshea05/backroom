@@ -41,6 +41,8 @@ final class AppStore: ObservableObject {
                 s.lastUsed = Date()
                 if s.role == .triage { triageUnread.remove(s.project.id) }
             }
+            // No side-chat column on a page or on a selection that does not show a conversation.
+            if sideChatOpen, !hasSideChat(selection) { sideChatOpen = false }
         }
     }
     /// One message for the owner, shown as an alert.
@@ -161,12 +163,22 @@ final class AppStore: ObservableObject {
 
     // MARK: Side chat
 
-    /// Whether a selection is a conversation with a side chat (not a project page or board).
+    /// Whether a selection is a conversation whose ChatView is on screen (not a read-only Claude
+    /// Code row, a project page, a board, or a task without its conversation).
     func hasSideChat(_ sel: Selection?) -> Bool {
         switch sel {
-        case .session, .claude, .task, .newTask, .incognito: return true
+        case .session, .newTask, .incognito: return true
+        case .claude: return false
+        case .task(_, let id): return taskShowsChat(id)
         default: return false
         }
+    }
+
+    /// Whether the task pane shows the task's conversation, the same branches TaskPane takes.
+    func taskShowsChat(_ id: UUID) -> Bool {
+        guard let t = task(id), t.isOpen, !taskBusy.contains(id),
+              t.queued != true, t.phase == .active, GitWorktree.isWorktree(t.worktree) else { return false }
+        return true
     }
 
     /// ⌘;: opens or closes the side chat of the current conversation.
@@ -177,6 +189,7 @@ final class AppStore: ObservableObject {
 
     /// Sidebar bubble: turns to that conversation and opens its side chat, or closes it if it is open.
     func openSideChat(_ sel: Selection) {
+        guard hasSideChat(sel) else { return }
         if selection == sel && sideChatOpen {
             sideChatOpen = false
         } else {

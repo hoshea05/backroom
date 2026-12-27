@@ -168,6 +168,9 @@ final class ClaudeSession: ObservableObject {
     var lastEvent = Date()
 
     let project: Project
+    /// A Claude Code conversation shown read-only until the owner continues it. It never starts
+    /// a process and never turns into a Backroom conversation by itself.
+    let imported: Bool
     /// Set when this conversation works on a task: `project.path` is then the task's worktree.
     var task: TaskContext?
     /// Who this conversation works as.
@@ -257,8 +260,9 @@ final class ClaudeSession: ObservableObject {
     var streamFlushScheduled = false
 
     /// `resume`: a saved conversation. It is read off the main thread; until then it is `loading`.
-    init(project: Project, resume: SessionInfo? = nil) {
+    init(project: Project, resume: SessionInfo? = nil, imported: Bool = false) {
         self.project = project
+        self.imported = imported
         Self.live.add(self)
         guard let resume else { return }
         sessionID = resume.id
@@ -854,7 +858,8 @@ final class ClaudeSession: ObservableObject {
     /// from what is already in the conversation; it uses no tools.
     func askSide(_ text: String, provider: Provider) {
         let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !question.isEmpty, sessionID != nil else { return }
+        // A read-only Claude Code conversation cannot be started; it has to be continued first.
+        guard !question.isEmpty, sessionID != nil, !imported else { return }
         let q = SideQuestion(question: question)
         let before = side.compactMap { q in q.answer.map { ["question": q.question, "response": $0] } }.suffix(20)
         side.append(q)

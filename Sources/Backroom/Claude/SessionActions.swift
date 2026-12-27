@@ -21,7 +21,7 @@ extension AppStore {
             attachSide(s, key: SideChatKey.conversation(id))
         case .claude(_, let file):
             guard let info = claudeLists[project.id]?.first(where: { $0.file == file }) else { return nil }
-            s = ClaudeSession(project: project, resume: info)   // read-only until continued
+            s = ClaudeSession(project: project, resume: info, imported: true)   // read-only until continued
             attachSide(s, key: SideChatKey.conversation(info.id))
         }
         // Each conversation remembers its own way of working.
@@ -119,6 +119,8 @@ extension AppStore {
 
     /// Claude Code has named a conversation (said again at the start of every turn).
     private func listed(_ s: ClaudeSession, as id: String, in project: Project, isChat: Bool) {
+        // A read-only Claude Code row stays where it is; only Continue makes it editable.
+        guard !s.imported else { return }
         let key = Selection.session(project: project.id, id: id)
         guard sessions[key] !== s else { return }
         SessionIndex.setEffort(s.effort, for: id)

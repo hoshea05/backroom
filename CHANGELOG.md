@@ -30,8 +30,8 @@ never rewritten.
   `~/.claude-ds/backroom-side-chats.json`. Open it from the bubble on a conversation's row in the
   sidebar, or with ⌘; and `/btw` on the current conversation. It opens in its own column beside the
   info panel, which stays visible. Answers still come only from what the conversation already knows,
-  use no tools, and never enter it. A thread is removed with its conversation or task; a file that
-  cannot be read is kept aside, never overwritten.
+  use no tools, and never enter it. A thread is removed with its conversation, task or project; a
+  file that cannot be read is kept aside, never overwritten.
 - Info panel: **Est. runs out in** reacts to spending the same day. The estimate uses the
   faster of today's run rate (today's spend over the elapsed part of today, ignored in the
   first hour) and the recent daily average; when today's pace wins, the detail line shows both.
@@ -42,6 +42,11 @@ never rewritten.
   card's file and line summary) and never duplicates the question shown above the input. **Next** in the sidebar now
   holds ready work as well as queued tasks.
 ### Fixed
+- Side chat is only offered where the conversation is on screen: no bubble or shortcut on closed, queued or setting-up
+  tasks or on read-only Claude Code conversations (continue one first), and it closes when switching to a project page or
+  board. Asking on the side of a read-only Claude Code row no longer starts a process or turns it into an editable
+  conversation. Removing a project also removes the side-chat threads of its tasks and conversations, and a side-chat file
+  that exists but cannot be read is kept aside like a corrupt one.
 - Project page: clearing **Base branch** (in the setup editor or by accepting a setup with none) returns the project to the
   repository's checked-out branch instead of keeping the old one.
 - Hovering a task, a queued message or a board date shows a short one-line tip instead of the whole request or message.

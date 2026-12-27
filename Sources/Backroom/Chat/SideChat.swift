@@ -30,20 +30,32 @@ enum SideChatStore {
 
     static func load() -> [String: [SideQuestion]] {
         let path = file
-        guard let data = FileManager.default.contents(atPath: path) else { return [:] }
+        let fm = FileManager.default
+        let exists = fm.fileExists(atPath: path)
+        guard let data = fm.contents(atPath: path) else {
+            // A file that is there but cannot be read is kept aside as well.
+            if exists { keepAside(path) }
+            return [:]
+        }
         guard let all = try? JSONDecoder().decode([String: [SideQuestion]].self, from: data) else {
             // What cannot be read is kept aside, never overwritten: the next save writes a new file.
-            let stamp = Int(Date().timeIntervalSince1970)
-            var aside = path + ".unreadable-\(stamp)"
-            var n = 1
-            while FileManager.default.fileExists(atPath: aside) {
-                aside = path + ".unreadable-\(stamp)-\(n)"
-                n += 1
-            }
-            try? FileManager.default.moveItem(atPath: path, toPath: aside)
+            keepAside(path)
             return [:]
         }
         return clean(all)
+    }
+
+    /// Moves an unreadable file beside the original path, never replacing an earlier copy.
+    private static func keepAside(_ path: String) {
+        let fm = FileManager.default
+        let stamp = Int(Date().timeIntervalSince1970)
+        var aside = path + ".unreadable-\(stamp)"
+        var n = 1
+        while fm.fileExists(atPath: aside) {
+            aside = path + ".unreadable-\(stamp)-\(n)"
+            n += 1
+        }
+        try? fm.moveItem(atPath: path, toPath: aside)
     }
 
     static func save(_ threads: [String: [SideQuestion]]) {
@@ -83,9 +95,15 @@ extension AppStore {
 
     /// The conversation or task is gone: its side-chat thread goes too.
     func removeSideThread(_ key: String) {
-        for s in sessions.values where s.sideThreadKey == key { s.side = [] }
-        guard sideChats[key] != nil else { return }
-        sideChats[key] = nil
+        removeSideThreads([key])
+    }
+
+    /// Those conversations or tasks are gone: their side-chat threads go too, saved once.
+    func removeSideThreads(_ keys: Set<String>) {
+        for s in sessions.values where s.sideThreadKey.map(keys.contains) == true { s.side = [] }
+        let before = sideChats.count
+        for key in keys { sideChats[key] = nil }
+        guard sideChats.count != before else { return }
         SideChatStore.save(sideChats)
     }
 }
@@ -118,7 +136,8 @@ struct SideChatView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if session.side.isEmpty {
-                        Text(session.sessionID == nil ? "Send a first message, then ask about it here."
+                        Text(session.imported ? "This Claude Code conversation is read-only. Continue it with Backroom first, then ask on the side."
+                             : session.sessionID == nil ? "Send a first message, then ask about it here."
                              : "Ask about this conversation. Claude answers from what it already knows, also while it works, and nothing here is added to the conversation.")
                             .ui(12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
@@ -132,7 +151,7 @@ struct SideChatView: View {
                 .textFieldStyle(.plain).ui(13).lineLimit(1...6)
                 .focused($typing)
                 .onSubmit(ask)
-                .disabled(session.sessionID == nil || session.loading)
+                .disabled(session.imported || session.sessionID == nil || session.loading)
                 .padding(9)
                 .background(RoundedRectangle(cornerRadius: 9).fill(theme.composerFill))
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(theme.composerBorder))
@@ -163,6 +182,7 @@ struct SideChatView: View {
     }
 
     private func ask() {
+        guard !session.imported else { return }
         guard let provider = store.usableProvider() else {
             store.notice = store.noKeyMessage
             return

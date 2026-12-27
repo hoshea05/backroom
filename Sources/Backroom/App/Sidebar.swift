@@ -205,7 +205,9 @@ struct SidebarView: View {
                 TaskDot(state: state, unread: t.unread).frame(width: 16)
                 Text(t.title).ui(13).foregroundStyle(theme.text).lineLimit(1)
                 Spacer(minLength: 0)
-                SideBubble(active: store.selection == sel && store.sideChatOpen) { store.openSideChat(sel); focused = true }
+                if store.taskShowsChat(t.id) {
+                    SideBubble(active: store.selection == sel && store.sideChatOpen) { store.openSideChat(sel); focused = true }
+                }
             }
             HStack(spacing: 5) {
                 RoleTag(role: role)
@@ -303,7 +305,9 @@ struct SidebarView: View {
                 }
                 if store.titling.contains(s.id) { ProgressView().controlSize(.mini) }
                 Spacer(minLength: 0)
-                SideBubble(active: store.selection == sel && store.sideChatOpen) { store.openSideChat(sel); focused = true }
+                if !s.fromClaude {
+                    SideBubble(active: store.selection == sel && store.sideChatOpen) { store.openSideChat(sel); focused = true }
+                }
             }
             Text(s.date, format: .relative(presentation: .named))
                 .ui(11).foregroundStyle(theme.secondary)

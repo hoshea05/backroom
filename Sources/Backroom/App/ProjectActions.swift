@@ -48,6 +48,21 @@ extension AppStore {
             notice = "This project has \(open) open task\(open == 1 ? "" : "s"). Discard \(open == 1 ? "it" : "them") first."
             return
         }
+        // The side-chat threads of its tasks and conversations go with the project.
+        var sideKeys = Set(allTasks.filter { $0.projectID == id }.map { SideChatKey.task($0.id) })
+        for s in (sessionLists[id] ?? []) + (claudeLists[id] ?? []) { sideKeys.insert(SideChatKey.conversation(s.id)) }
+        if let t = projects.first(where: { $0.id == id })?.triageSession { sideKeys.insert(SideChatKey.conversation(t)) }
+        for key in sessions.keys where key.projectID == id {
+            switch key {
+            case .session(_, let sid): sideKeys.insert(SideChatKey.conversation(sid))
+            case .claude(_, let file):
+                if let sid = claudeLists[id]?.first(where: { $0.file == file })?.id {
+                    sideKeys.insert(SideChatKey.conversation(sid))
+                }
+            default: break
+            }
+        }
+        removeSideThreads(sideKeys)
         allTasks.removeAll { $0.projectID == id }
         TaskStore.save(allTasks)
         for (key, s) in sessions where key.projectID == id { s.stop(); sessions[key] = nil }
