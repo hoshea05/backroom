@@ -253,6 +253,23 @@ extension SelfTest {
             check("a task stays in its own lane",
                   taskRow?.column == .next && store.boardRows(id).first { $0.title == "登录页" }?.column == .next)
 
+            // The drag path: the column under the pointer, the columns that take a card, and edge autoscroll.
+            let frames: [BoardRow.Column: CGRect] = [
+                .needsYou: CGRect(x: 0, y: 0, width: 120, height: 300),
+                .working: CGRect(x: 126, y: 0, width: 120, height: 300),
+                .next: CGRect(x: 252, y: 0, width: 120, height: 300),
+                .later: CGRect(x: 378, y: 0, width: 120, height: 300),
+                .done: CGRect(x: 504, y: 0, width: 120, height: 300),
+            ]
+            check("a drop lands on the column under the pointer",
+                  BoardDrop.column(at: CGPoint(x: 450, y: 30), frames: frames) == .later
+                  && BoardDrop.column(at: CGPoint(x: 560, y: 290), frames: frames) == .done
+                  && BoardDrop.column(at: CGPoint(x: 100, y: 30), frames: frames) == .needsYou)
+            check("only Later and Done take a drop, and the sides scroll the board",
+                  BoardDrop.accepts(.later) && BoardDrop.accepts(.done) && !BoardDrop.accepts(.next) && !BoardDrop.accepts(.needsYou)
+                  && BoardDrop.edge(x: 20, width: 600) == -1 && BoardDrop.edge(x: 580, width: 600) == 1
+                  && BoardDrop.edge(x: 300, width: 600) == 0 && BoardDrop.edge(x: 10, width: 60) == 0)
+
             // A board file that cannot be read or saved is reported, and the unreadable one kept aside.
             let other = AppStore()
             let broken = Project(name: "Broken board", path: dir)

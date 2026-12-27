@@ -47,6 +47,13 @@ never rewritten.
   board. Asking on the side of a read-only Claude Code row no longer starts a process or turns it into an editable
   conversation. Removing a project also removes the side-chat threads of its tasks and conversations, and a side-chat file
   that exists but cannot be read is kept aside like a corrupt one.
+- Board: every column now fills the board's height and scrolls its own cards, so a card dropped anywhere on **Later** or
+  **Done** lands and the drop highlight covers the whole column, and the horizontal scroll bar stays at the bottom of
+  the window. Columns are narrower at small windows and at larger text sizes, the details wrap instead of truncating,
+  and dragging to the edge scrolls the board to **Later** / **Done**. Cards can be focused with the keyboard (Return
+  opens a task or moves a thing between **Later** and **Done**) and read and moved with VoiceOver; the hover calendar
+  button is no longer in the focus chain while hidden. **Done** things show the same green **Done** as tasks, things on
+  the list show a drag handle and hover border, and an empty board shows one calm note above the columns.
 - Project page: clearing **Base branch** (in the setup editor or by accepting a setup with none) returns the project to the
   repository's checked-out branch instead of keeping the old one.
 - Hovering a task, a queued message or a board date shows a short one-line tip instead of the whole request or message.
