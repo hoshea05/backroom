@@ -204,7 +204,7 @@ struct SidebarView: View {
         }
         .modifier(RowChrome(selected: store.selection == sel, look: look, leading: 10))
         .onTapGesture { store.selection = sel; focused = true }
-        .help("\(state.label)\n\(t.request)")
+        .help("\(state.label) · \(TooltipText.short(t.title, fallback: t.title))")
         .contextMenu {
             Button("Rename…") { renameText = t.title; renaming = .task(t.id) }
             if FileManager.default.fileExists(atPath: t.workdir) {

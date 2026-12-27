@@ -93,7 +93,7 @@ struct PlanCard: View {
                 Text("thinks more").ui(11).foregroundStyle(.secondary).help("The agent expects this part to be hard")
             }
         }
-        .help(p.done)
+        .help(TooltipText.short(p.done, fallback: p.title))
     }
 
     // MARK: After a part
@@ -142,7 +142,7 @@ struct PlanCard: View {
                     .disabled(store.taskChanges[task.id]?.files.isEmpty ?? true)
             } else {
                 Button("Continue") { store.startPart(task.id) }.buttonStyle(.borderedProminent)
-                    .help("Next: " + plan.parts[plan.current + 1].title)
+                    .help("Next: " + TooltipText.short(plan.parts[plan.current + 1].title))
             }
             if !showChanges { Button("Look at the changes") { showChanges = true } }
             if (r?.files ?? 0) > 0 {

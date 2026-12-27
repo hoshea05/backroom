@@ -5,6 +5,8 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Fixed
+- Hovering a task, a queued message or a board date shows a short one-line tip instead of the whole request or message.
 
 ## [0.5.0] - 2026-12-25
 ### Added

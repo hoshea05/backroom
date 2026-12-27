@@ -37,6 +37,16 @@ extension SelfTest {
         check("a role with something missing", team?.roles.count == 1 && team?.roles.first?.tools == ["Read", "Grep"]
               && team?.roles.first?.description == "Check the rules.")
 
+        // Tooltips hold one short plain line, never a whole request.
+        check("a tooltip is one plain line", TooltipText.short("# Fix **the** [login](x) bug\n\nMore text\nAgain") == "Fix the login bug")
+        check("list and quote marks go too", TooltipText.short("  \n> - [x] `one` _two_ three") == "one two three")
+        check("a tooltip keeps snake_case", TooltipText.short("fix my_file_name now") == "fix my_file_name now")
+        let clipped = TooltipText.short(String(repeating: "word ", count: 40))
+        check("tooltips are clipped", clipped.count <= TooltipText.limit && clipped.hasSuffix("…"), "\(clipped.count) \(clipped)")
+        check("an empty tooltip falls back", TooltipText.short("  \n**", fallback: "Attachment") == "Attachment")
+        let quote = TooltipText.quote(String(repeating: "长", count: 200)) ?? ""
+        check("a board quote is clipped", quote.hasPrefix("You said: “") && quote.hasSuffix("”") && quote.count <= 102, "\(quote.count)")
+
         // A plan that waits is not a finished task.
         var plan = TaskPlan(parts: [.init(title: "a"), .init(title: "b")])
         check("a proposed plan waits", plan.waitsFor == "Its plan waits for you.")

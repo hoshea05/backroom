@@ -142,7 +142,7 @@ struct TaskHeader: View {
                     Text(state.label).ui(12).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            .help("\(task.request)\n\n\(store.activeRole(task).label), on \(task.branch) from \(task.baseBranch)")
+            .help("\(state.label) · \(TooltipText.short(task.title, fallback: task.title))\n\(store.activeRole(task).label), on \(task.branch) from \(task.baseBranch)")
             Spacer(minLength: 8)
             if state == .interrupted {
                 Button("Continue") { store.continueTask(task.id) }.buttonStyle(.borderedProminent)

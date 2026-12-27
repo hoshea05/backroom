@@ -170,7 +170,7 @@ private struct BoardLine: View {
                     Text(DayText.due(row.item?.start, due)).ui(12).foregroundStyle(row.isLate ? .red : theme.secondary)
                 }
                 .buttonStyle(.plain)
-                .help(row.item?.said.map { "You said: “\($0)”" } ?? "Set by you")
+                .help(TooltipText.quote(row.item?.said) ?? "Set by you")
             } else if row.column != .done {
                 Button(action: setDates) { Image(systemName: "calendar").ui(12).foregroundStyle(theme.secondary) }
                     .buttonStyle(.plain).opacity(hover ? 1 : 0).help("Set dates").accessibilityLabel("Set dates for \(row.title)")
@@ -313,7 +313,7 @@ private struct TimelineSection<Editor: View>: View {
         .frame(height: 26)
         .contentShape(Rectangle())
         .onTapGesture { editing = row.id }
-        .help(DayText.range(row.item?.start, due) + (row.item?.said.map { "\nYou said: “\($0)”" } ?? ""))
+        .help(DayText.range(row.item?.start, due) + (TooltipText.quote(row.item?.said).map { "\n" + $0 } ?? ""))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(row.title), \(DayText.range(row.item?.start, due))")
         .accessibilityAddTraits(.isButton)

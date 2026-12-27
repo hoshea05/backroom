@@ -290,7 +290,7 @@ struct ChatView: View {
                     .foregroundStyle(.secondary)
                     .help("Remove from queue")
                 }
-                .help(q.text.isEmpty ? "Attachment" : q.text)
+                .help(TooltipText.short(q.text, fallback: "Attachment"))
             }
         }
         .padding(.horizontal, 9).padding(.vertical, 6)
