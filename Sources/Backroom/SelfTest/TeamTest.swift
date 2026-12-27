@@ -146,6 +146,38 @@ extension SelfTest {
             store.addNote("Only a note", to: fresh.id)
             check("a note alone is not a setup", store.teams[fresh.id]?.notes == "Only a note" && store.teams[fresh.id]?.isIntroduced == false)
 
+            // Notes are shown one rule per line; list markers are dropped.
+            let parsed = SetupText.rules("- No network.\n\n  * Ask Ann first.  \n1. Run tests\n2) Commit\n• Check the log\n· Final rule\n-without space")
+            check("notes split into one rule per line", parsed == ["No network.", "Ask Ann first.", "Run tests", "Commit", "Check the log", "Final rule", "-without space"], "\(parsed)")
+            check("blank notes have no rules", SetupText.rules("  \n\n ").isEmpty)
+
+            // A proposed setup shows only what differs from the accepted one.
+            var accepted = ProjectTeam()
+            accepted.summary = "A game."
+            accepted.notes = "No network.\nAsk Ann first."
+            accepted.check = "make test"
+            accepted.setupCommand = "make deps"
+            accepted.roles = [TeamRole(name: "reviewer", description: "Reviews", prompt: "Look.")]
+            var proposed = accepted
+            proposed.check = "make fast"
+            proposed.notes = "No network.\nAsk Ann first.\nRun lint.\n"
+            proposed.roles = [TeamRole(name: "reviewer", description: "Reviews well", prompt: "Look."), TeamRole(name: "tester", description: "Tests", prompt: "Test.")]
+            let diff = SetupDiff(accepted: accepted, proposed: proposed)
+            check("changed fields are listed", diff.changes.map(\.title) == ["Check command"] && diff.changes.first?.old == "make test" && diff.changes.first?.new == "make fast")
+            check("notes show additions", diff.notesAdded == ["Run lint."] && diff.notesRemoved.isEmpty)
+            check("roles show additions and changes", diff.rolesAdded.map(\.name) == ["tester"] && diff.rolesChanged.map(\.new.name) == ["reviewer"] && diff.rolesRemoved.isEmpty)
+            check("the rest is unchanged", diff.unchanged.map(\.title) == ["About", "Setup command", "Every agent knows"] && diff.rolesUnchanged.isEmpty && diff.unchangedCount == 3 && !diff.isEmpty)
+            check("an identical proposal has no changes", SetupDiff(accepted: accepted, proposed: accepted).isEmpty)
+            var trimmed = accepted
+            trimmed.notes = "Ask Ann first."
+            trimmed.roles = []
+            let removed = SetupDiff(accepted: accepted, proposed: trimmed)
+            check("removed notes and roles show", removed.notesRemoved == ["No network."] && removed.rolesRemoved.map(\.name) == ["reviewer"] && removed.notesAdded.isEmpty)
+            var repeated = accepted
+            repeated.notes = "No network.\nNo network."
+            let extra = SetupDiff(accepted: accepted, proposed: repeated)
+            check("a repeated rule counts once more", extra.notesAdded == ["No network."] && extra.notesRemoved == ["Ask Ann first."] && extra.rolesUnchanged.map(\.name) == ["reviewer"] && extra.unchangedCount == 5)
+
             // Sub-agents the repository brings along count as a team.
             try? fm.createDirectory(atPath: main + "/.claude/agents", withIntermediateDirectories: true)
             try? "---\nname: tester\ndescription: \"Runs tests\"\n---\nx".write(toFile: main + "/.claude/agents/t.md", atomically: true, encoding: .utf8)

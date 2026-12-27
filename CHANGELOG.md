@@ -11,6 +11,10 @@ never rewritten.
   answer after a turn that ended cleanly. A stopped, failed, redirected or compacting turn never replaces it. Every task agent
   is asked to end with a short summary.
 ### Changed
+- The project page is easier to read: notes show as a bullet list (first three rules, then **Show all**), the check
+  and setup commands as one line with a copy button that opens on click, and a **Suggested setup** shows only what
+  differs from the setup in use (changed fields, added and removed rules, added, changed and removed roles) with
+  unchanged parts folded; the setup in use folds to a header while a suggestion is open. Editing stays inline.
 - Side chat is now one small thread per conversation and task, each with its own saved history in
   `~/.claude-ds/backroom-side-chats.json`. Open it from the bubble on a conversation's row in the
   sidebar, or with ⌘; and `/btw` on the current conversation. It opens in its own column beside the
