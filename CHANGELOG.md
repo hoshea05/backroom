@@ -18,6 +18,10 @@ never rewritten.
   answer after a turn that ended cleanly. A stopped, failed, redirected or compacting turn never replaces it. Every task agent
   is asked to end with a short summary.
 ### Changed
+- The Board is a kanban: **Needs you**, **Working**, **Next**, **Later** and **Done** side by side, the same lanes as the
+  sidebar, with compact cards (title, role, state and one line of progress) that open the task when clicked. Things on the
+  list can be dragged between **Later** and **Done**. A board file that cannot be read or saved is said on the board.
+- **Ready for you** tasks now sit in **Next** in the sidebar as well as on the board.
 - The project page is easier to read: notes show as a bullet list (first three rules, then **Show all**), the check
   and setup commands as one line with a copy button that opens on click, and a **Suggested setup** shows only what
   differs from the setup in use (changed fields, added and removed rules, added, changed and removed roles) with

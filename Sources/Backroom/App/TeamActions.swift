@@ -61,7 +61,18 @@ extension AppStore {
     /// Reads the setups from disk; called at launch and whenever the project's chat ends a turn.
     func loadTeam(_ id: UUID) {
         guard let p = project(id), id != Self.general.id else { return }
-        if boards[id] == nil { boards[id] = BoardStore.load(id) }
+        if boards[id] == nil {
+            let loaded = BoardStore.loadChecked(id)
+            if let board = loaded.board {
+                boards[id] = board
+                if var p = boardProblems[id] {
+                    p.unreadable = nil
+                    boardProblems[id] = p.isEmpty ? nil : p
+                }
+            } else if let unreadable = loaded.unreadable {
+                boardProblems[id, default: .init()].unreadable = unreadable
+            }
+        }
         progress[id] = ProgressStore.load(id)
         teams[id] = try? TeamStore.read(TeamStore.file(id))?.get()
         teamDrafts[id] = TeamStore.read(TeamStore.draftFile(id)).map { r in

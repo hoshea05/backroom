@@ -135,12 +135,13 @@ extension TaskState {
         var title: String { rawValue }
     }
 
-    /// The lane an open task is listed in; nil once the task is finished.
+    /// The lane an open task is listed in; nil once the task is finished. Ready and queued
+    /// tasks wait in Next; a question or trouble is in Needs you.
     var lane: Lane? {
         switch self {
-        case .needsYou, .ready, .interrupted, .setupFailed: return .needsYou
+        case .needsYou, .interrupted, .setupFailed: return .needsYou
         case .working, .settingUp: return .working
-        case .waiting: return .next
+        case .ready, .waiting: return .next
         case .merged, .discarded, .done: return nil
         }
     }

@@ -180,14 +180,46 @@ enum TimeSpan: String, CaseIterable, Identifiable {
 }
 
 enum BoardStore {
+    /// What went wrong with a project's board file. The parts are kept apart: a later save can
+    /// work while the file from before is still unreadable.
+    struct Problem: Equatable {
+        struct Unreadable: Equatable {
+            /// Where the file is now: the backup when it was moved, else its own path.
+            var path: String
+            /// False when the file could not be moved out of the way.
+            var moved: Bool
+        }
+        /// A file that could not be read.
+        var unreadable: Unreadable?
+        /// The last change could not be written; it is only in memory.
+        var unsaved = false
+
+        var isEmpty: Bool { unreadable == nil && !unsaved }
+    }
+
     static func file(_ project: UUID) -> String { TeamStore.folder(project) + "/board.json" }
 
-    static func load(_ project: UUID) -> Board? { SafeFile.read(Board.self, from: file(project)) }
+    static func load(_ project: UUID) -> Board? {
+        if case .ok(let board) = SafeFile.outcome(Board.self, from: file(project)) { return board }
+        return nil
+    }
 
-    static func save(_ board: Board, for project: UUID) {
+    /// Reads the board and says where an unreadable file went. No board and no problem means
+    /// there is no file yet.
+    static func loadChecked(_ project: UUID) -> (board: Board?, unreadable: Problem.Unreadable?) {
+        switch SafeFile.outcome(Board.self, from: file(project)) {
+        case .missing: return (nil, nil)
+        case .ok(let board): return (board, nil)
+        case .unreadable(let backup, let moved): return (nil, .init(path: backup, moved: moved))
+        }
+    }
+
+    @discardableResult
+    static func save(_ board: Board, for project: UUID) -> Bool {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        if let data = try? enc.encode(board) { SafeFile.write(data, to: file(project)) }
+        guard let data = try? enc.encode(board) else { return false }
+        return SafeFile.write(data, to: file(project))
     }
 }
 
@@ -233,12 +265,13 @@ struct BoardRow: Identifiable, Equatable {
         return out
     }
 
+    /// The same lanes as the sidebar (`TaskState.lane`); closed work is Done.
     private static func column(_ s: TaskState) -> Column {
-        switch s {
-        case .needsYou, .ready, .interrupted, .setupFailed: return .needsYou
-        case .working, .settingUp: return .working
-        case .waiting: return .next
-        case .merged, .discarded, .done: return .done
+        switch s.lane {
+        case .needsYou: return .needsYou
+        case .working: return .working
+        case .next: return .next
+        case nil: return .done
         }
     }
 }

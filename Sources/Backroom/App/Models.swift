@@ -36,13 +36,42 @@ enum Paths {
 
 /// Saves a file in one step, so a crash cannot leave it cut off.
 enum SafeFile {
-    /// nil when there is no such file. One that cannot be read is kept aside: the next save would
-    /// replace it, and with it everything the owner has set up.
+    /// What reading a saved file found.
+    enum Outcome<T> {
+        case missing
+        case ok(T)
+        /// The file could not be read. When `moved`, it was moved aside to `backup` so the next
+        /// save cannot replace it, and with it everything the owner has set up; otherwise it is
+        /// still at its own path.
+        case unreadable(backup: String, moved: Bool)
+    }
+
+    /// nil when there is no such file or it cannot be read.
     static func read<T: Decodable>(_ type: T.Type, from path: String) -> T? {
-        guard let data = FileManager.default.contents(atPath: path) else { return nil }
-        if let value = try? JSONDecoder().decode(type, from: data) { return value }
-        try? FileManager.default.moveItem(atPath: path, toPath: path + ".unreadable-\(Int(Date().timeIntervalSince1970))")
+        if case .ok(let value) = outcome(type, from: path) { return value }
         return nil
+    }
+
+    /// As `read`, also saying when there was no file and where an unreadable one was kept.
+    static func outcome<T: Decodable>(_ type: T.Type, from path: String) -> Outcome<T> {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: path, isDirectory: &isDir) else { return .missing }
+        guard !isDir.boolValue, let data = fm.contents(atPath: path), let value = try? JSONDecoder().decode(type, from: data) else {
+            let aside = setAside(path)
+            return .unreadable(backup: aside.path, moved: aside.moved)
+        }
+        return .ok(value)
+    }
+
+    /// Moves a file that cannot be read out of the way, under a name that is not taken yet.
+    /// Returns where it is now: the original path, not moved, when it could not be moved.
+    private static func setAside(_ path: String) -> (path: String, moved: Bool) {
+        let fm = FileManager.default
+        let stem = path + ".unreadable-\(Int(Date().timeIntervalSince1970))"
+        var backup = stem, n = 1
+        while fm.fileExists(atPath: backup) { backup = stem + "-\(n)"; n += 1 }
+        return (try? fm.moveItem(atPath: path, toPath: backup)) != nil ? (backup, true) : (path, false)
     }
 
     @discardableResult

@@ -1,7 +1,9 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// A project's board: every task and everything that is still to do. The timeline is only there when
-/// there are dates, and dates come from the owner alone.
+/// A project's board: a kanban of every task and everything that is still to do. Its columns
+/// are the sidebar's lanes. The timeline is only there when there are dates, and dates come from
+/// the owner alone.
 struct BoardView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.colorScheme) private var colorScheme
@@ -14,28 +16,28 @@ struct BoardView: View {
     private var theme: AppTheme { .of(colorScheme) }
 
     var body: some View {
-        let rows = store.boardRows(project.id)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
-                header
-                if rows.contains(where: { $0.item?.due != nil }) {
-                    TimelineSection(rows: rows, theme: theme) { row in dateEditor(row) }
+        GeometryReader { geo in
+            let rows = store.boardRows(project.id)
+            let gap: CGFloat = 12, side: CGFloat = 24
+            let columnWidth = max(170, (geo.size.width - side * 2 - gap * 4) / 5)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    header
+                    if let problem = store.boardProblems[project.id], !problem.isEmpty {
+                        problemBanner(problem)
+                    }
+                    if rows.contains(where: { $0.item?.due != nil }) {
+                        TimelineSection(rows: rows, theme: theme) { row in dateEditor(row) }
+                    }
+                    if rows.isEmpty {
+                        Text("Nothing here yet. Tell Triage what you want done, or add something for later.")
+                            .ui(13).foregroundStyle(theme.secondary)
+                    }
+                    columns(rows, width: columnWidth, gap: gap)
                 }
-                if rows.isEmpty {
-                    Text("Nothing here yet. Tell Triage what you want done, or add something for later.")
-                        .ui(13).foregroundStyle(theme.secondary)
-                }
-                ForEach([BoardRow.Column.needsYou, .working, .next], id: \.self) { column in
-                    let list = rows.filter { $0.column == column }
-                    // The one that starts first on top.
-                    if !list.isEmpty { section(column.rawValue, column == .next ? list.reversed() : list) }
-                }
-                later(rows.filter { $0.column == .later })
-                done(rows.filter { $0.column == .done }.sorted { $0.date > $1.date })
+                .padding(.horizontal, side).padding(.vertical, 24)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: 760, alignment: .leading)
-            .padding(.horizontal, 32).padding(.vertical, 28)
-            .frame(maxWidth: .infinity)
         }
         .background(ThemedBackground(theme: theme))
         .modifier(PageToolbar(project: project))
@@ -60,57 +62,102 @@ struct BoardView: View {
         }
     }
 
-    private func section(_ title: String, _ list: [BoardRow]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            heading(title, list.count)
-            ForEach(list) { row in line(row) }
-        }
-    }
-
-    private func heading(_ title: String, _ count: Int) -> some View {
-        HStack(spacing: 6) {
-            Text(title).ui(15, .semibold).foregroundStyle(theme.text)
-            if count > 0 { Text("\(count)").ui(12).foregroundStyle(theme.secondary) }
-        }
-        .padding(.bottom, 8)
-    }
-
-    private func later(_ list: [BoardRow]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            heading("Later", list.count)
-            ForEach(list) { row in line(row) }
-            rule
-            HStack(spacing: 10) {
-                Image(systemName: "plus").ui(10).foregroundStyle(theme.secondary).frame(width: 7)
-                TextField("", text: $adding, prompt: Text("Add something for later").foregroundStyle(theme.placeholder))
-                    .textFieldStyle(.plain).ui(13)
-                    .onSubmit { store.addToBoard(adding, in: project.id); adding = "" }
+    /// A board file that could not be read, or a change that could not be saved, is said on the
+    /// board itself and stays until it no longer applies.
+    private func problemBanner(_ p: BoardStore.Problem) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 7) {
+                Image(systemName: "exclamationmark.triangle.fill").ui(12).foregroundStyle(.orange)
+                Text(p.unreadable != nil && p.unsaved ? "Something is wrong with the board file"
+                     : p.unreadable != nil ? "The board file could not be read" : "The board could not be saved")
+                    .ui(13, .semibold).foregroundStyle(theme.text)
             }
-            .padding(.vertical, 10)
+            if let u = p.unreadable {
+                let where_ = u.path.replacingOccurrences(of: Paths.home, with: "~")
+                Text(u.moved ? "It was kept aside as \(where_). The board started empty."
+                     : "It could not be read or moved aside. It is still at \(where_).")
+                    .ui(12).foregroundStyle(theme.secondary).textSelection(.enabled)
+            }
+            if p.unsaved {
+                Text("Your latest changes could not be saved. They stay on screen until Backroom quits; check that the disk has room and the folder can be written.")
+                    .ui(12).foregroundStyle(theme.secondary)
+            }
         }
+        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.12)))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.orange.opacity(0.5)))
+        .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder private func done(_ list: [BoardRow]) -> some View {
-        if !list.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                heading("Done", list.count)
-                ForEach(showAll ? list : Array(list.prefix(10))) { row in line(row) }
-                if !showAll, list.count > 10 {
-                    Button("Show all (\(list.count))") { showAll = true }.buttonStyle(.link).padding(.top, 8)
+    // MARK: Columns
+
+    private func columns(_ rows: [BoardRow], width: CGFloat, gap: CGFloat) -> some View {
+        ScrollView(.horizontal, showsIndicators: true) {
+            HStack(alignment: .top, spacing: gap) {
+                ForEach(BoardRow.Column.allCases, id: \.self) { column in
+                    let count = rows.filter { $0.column == column }.count
+                    KanbanColumn(title: column.rawValue, count: count, theme: theme,
+                                  accepts: column == .later || column == .done,
+                                  drop: { drop($0, to: column) }) {
+                        ForEach(list(column, rows)) { row in card(row) }
+                    } footer: {
+                        footer(column, count)
+                    }
+                    .frame(width: width)
                 }
             }
+            .padding(.bottom, 4)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// A column's rows in the order it shows them.
+    private func list(_ column: BoardRow.Column, _ rows: [BoardRow]) -> [BoardRow] {
+        let list = rows.filter { $0.column == column }
+        switch column {
+        // The one that starts first on top.
+        case .next: return Array(list.reversed())
+        case .done:
+            let sorted = list.sorted { $0.date > $1.date }
+            return showAll ? sorted : Array(sorted.prefix(10))
+        default: return list
         }
     }
 
-    private var rule: some View { Rectangle().fill(theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08)).frame(height: 1) }
-
-    private func line(_ row: BoardRow) -> some View {
-        VStack(spacing: 0) {
-            rule
-            BoardLine(row: row, theme: theme, open: { open(row) }, setDates: { dating = row.id })
-                .popover(isPresented: Binding(get: { dating == row.id }, set: { if !$0 { dating = nil } }), arrowEdge: .bottom) { dateEditor(row) }
-                .contextMenu { menu(row) }
+    @ViewBuilder private func footer(_ column: BoardRow.Column, _ count: Int) -> some View {
+        if column == .later { addField }
+        if column == .done, !showAll, count > 10 {
+            Button("Show all (\(count))") { showAll = true }.buttonStyle(.link).padding(.top, 4)
         }
+    }
+
+    private var addField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "plus").ui(10).foregroundStyle(theme.secondary).frame(width: 7)
+            TextField("", text: $adding, prompt: Text("Add something for later").foregroundStyle(theme.placeholder))
+                .textFieldStyle(.plain).ui(12)
+                .onSubmit { store.addToBoard(adding, in: project.id); adding = "" }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 8).fill(theme.dark ? Color.white.opacity(0.05) : Color.black.opacity(0.03)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08)))
+    }
+
+    private func card(_ row: BoardRow) -> some View {
+        BoardCard(row: row, theme: theme, open: { open(row) }, setDates: { dating = row.id })
+            .popover(isPresented: Binding(get: { dating == row.id }, set: { if !$0 { dating = nil } }), arrowEdge: .bottom) { dateEditor(row) }
+            .contextMenu { menu(row) }
+            .modifier(BoardDrag(item: row.task == nil ? row.item.map { BoardDragItem(id: $0.id) } : nil))
+    }
+
+    /// Takes a dropped card into Later or Done. Only things on the list move; a task's column
+    /// follows its work.
+    private func drop(_ items: [BoardDragItem], to column: BoardRow.Column) -> Bool {
+        guard column == .later || column == .done, let id = items.first?.id,
+              let row = store.boardRows(project.id).first(where: { $0.task == nil && $0.item?.id == id }),
+              row.column != column else { return false }
+        store.moveOnBoard(row, to: column, in: project.id)
+        return true
     }
 
     private func open(_ row: BoardRow) {
@@ -143,7 +190,58 @@ struct BoardView: View {
     }
 }
 
-private struct BoardLine: View {
+/// One column of the board. Later and Done take cards dragged from the other.
+private struct KanbanColumn<Content: View, Footer: View>: View {
+    let title: String
+    let count: Int
+    let theme: AppTheme
+    let accepts: Bool
+    let drop: ([BoardDragItem]) -> Bool
+    let content: Content
+    let footer: Footer
+    @State private var targeted = false
+
+    init(title: String, count: Int, theme: AppTheme, accepts: Bool, drop: @escaping ([BoardDragItem]) -> Bool,
+         @ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer) {
+        self.title = title
+        self.count = count
+        self.theme = theme
+        self.accepts = accepts
+        self.drop = drop
+        self.content = content()
+        self.footer = footer()
+    }
+
+    var body: some View {
+        if accepts {
+            column
+                .dropDestination(for: BoardDragItem.self) { items, _ in drop(items) } isTargeted: { targeted = $0 }
+        } else {
+            column
+        }
+    }
+
+    private var column: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(title).ui(14, .semibold).foregroundStyle(theme.text)
+                if count > 0 { Text("\(count)").ui(11).foregroundStyle(theme.secondary) }
+                Spacer(minLength: 0)
+            }
+            content
+            footer
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(theme.dark ? Color.white.opacity(0.035) : Color.black.opacity(0.025)))
+        .overlay(RoundedRectangle(cornerRadius: 12)
+            .stroke(targeted ? theme.accent : theme.dark ? Color.white.opacity(0.07) : Color.black.opacity(0.07), lineWidth: targeted ? 2 : 1))
+        .animation(.easeOut(duration: 0.12), value: targeted)
+    }
+}
+
+/// A compact card: what it is, who works on it, where it stands and one line of progress.
+private struct BoardCard: View {
     let row: BoardRow
     let theme: AppTheme
     let open: () -> Void
@@ -151,41 +249,71 @@ private struct BoardLine: View {
     @State private var hover = false
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            if let state = row.state {
-                TaskDot(state: state, unread: true)
-            } else {
-                Image(systemName: row.column == .done ? "checkmark" : "circle").ui(9).foregroundStyle(theme.secondary).frame(width: 7)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if let state = row.state {
+                    TaskDot(state: state, unread: true)
+                } else {
+                    Image(systemName: row.column == .done ? "checkmark.circle.fill" : "circle")
+                        .ui(10).foregroundStyle(theme.secondary)
+                }
+                Text(row.title).ui(13, .medium).foregroundStyle(theme.text).lineLimit(1)
+                Spacer(minLength: 0)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(row.title).ui(13).foregroundStyle(theme.text).lineLimit(1)
-                if !row.detail.isEmpty {
-                    Text(row.detail).ui(12).foregroundStyle(theme.secondary).lineLimit(2).multilineTextAlignment(.leading)
+            HStack(spacing: 6) {
+                if let role = row.task?.role { RoleTag(role: role) }
+                if let state = row.state {
+                    Text(state.label).ui(11)
+                        .foregroundStyle(state == .waiting || state == .discarded ? theme.secondary : TaskDot.color(state, theme: theme))
+                } else {
+                    Text(row.column == .done ? "Done" : "Later").ui(11).foregroundStyle(theme.secondary)
+                }
+                Spacer(minLength: 0)
+                if let due = row.item?.due {
+                    Button(action: setDates) {
+                        Text(DayText.due(row.item?.start, due)).ui(11).foregroundStyle(row.isLate ? .red : theme.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(TooltipText.quote(row.item?.said) ?? "Set by you")
+                } else if row.column != .done {
+                    Button(action: setDates) { Image(systemName: "calendar").ui(11).foregroundStyle(theme.secondary) }
+                        .buttonStyle(.plain).opacity(hover ? 1 : 0).help("Set dates").accessibilityLabel("Set dates for \(row.title)")
                 }
             }
-            Spacer(minLength: 8)
-            if let role = row.task?.role { RoleTag(role: role) }
-            if let due = row.item?.due {
-                Button(action: setDates) {
-                    Text(DayText.due(row.item?.start, due)).ui(12).foregroundStyle(row.isLate ? .red : theme.secondary)
-                }
-                .buttonStyle(.plain)
-                .help(TooltipText.quote(row.item?.said) ?? "Set by you")
-            } else if row.column != .done {
-                Button(action: setDates) { Image(systemName: "calendar").ui(12).foregroundStyle(theme.secondary) }
-                    .buttonStyle(.plain).opacity(hover ? 1 : 0).help("Set dates").accessibilityLabel("Set dates for \(row.title)")
-            }
-            if let state = row.state {
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(state.label).ui(12).foregroundStyle(theme.secondary)
-                    Text(row.date, format: .dateTime.month().day()).ui(11).foregroundStyle(theme.secondary)
-                }
+            if !row.detail.isEmpty {
+                Text(row.detail).ui(12).foregroundStyle(theme.secondary).lineLimit(1).truncationMode(.tail)
             }
         }
-        .padding(.vertical, 9)
-        .contentShape(Rectangle())
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 9).fill(theme.dark ? Color.white.opacity(0.06) : Color.white))
+        .overlay(RoundedRectangle(cornerRadius: 9)
+            .stroke(hover && row.task != nil ? theme.accent.opacity(0.6) : theme.dark ? Color.white.opacity(0.09) : Color.black.opacity(0.09)))
+        .contentShape(RoundedRectangle(cornerRadius: 9))
         .onHover { hover = $0 }
         .onTapGesture(perform: open)
+        .help(row.task != nil ? "Click to open the task"
+              : row.column == .done ? "Drag to Later when it is not done yet" : "Drag to Done when it is done")
+    }
+}
+
+/// What a card of the list carries when dragged. A type of its own keeps it out of text fields.
+private extension UTType {
+    static let boardCard = UTType(exportedAs: "io.github.backroom.board-card")
+}
+
+private struct BoardDragItem: Codable, Transferable {
+    let id: UUID
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: .boardCard)
+    }
+}
+
+/// Lets the owner drag the things on Later and Done from one column to the other.
+private struct BoardDrag: ViewModifier {
+    let item: BoardDragItem?
+    func body(content: Content) -> some View {
+        if let item { content.draggable(item) } else { content }
     }
 }
 

@@ -45,6 +45,20 @@ extension SelfTest {
         check("the timeline holds today and every date", fit.first < "2027-02-01" && fit.last > "2027-03-03", "\(fit)")
         check("no dates, no timeline", !Board(items: [.init(title: "x")]).hasDates && b.hasDates)
 
+        // Every state of a task has its lane, the same as the sidebar.
+        let sample = WorkTask(projectID: UUID(), title: "Sample", request: "r", projectPath: dir, repo: dir, subdir: "",
+                              baseBranch: "main", branch: "b", worktree: dir, effort: "low")
+        func lane(_ s: TaskState) -> BoardRow.Column? { BoardRow.rows(Board(), tasks: [sample], state: { _ in s }).first?.column }
+        check("the columns are the five lanes in order",
+              BoardRow.Column.allCases.map(\.rawValue) == ["Needs you", "Working", "Next", "Later", "Done"])
+        check("a question or trouble needs you", lane(.needsYou) == .needsYou && lane(.interrupted) == .needsYou && lane(.setupFailed) == .needsYou)
+        check("work that runs is working", lane(.working) == .working && lane(.settingUp) == .working)
+        check("ready and queued wait in Next", lane(.ready) == .next && lane(.waiting) == .next)
+        check("closed work is done", lane(.merged) == .done && lane(.discarded) == .done && lane(.done) == .done)
+        check("what is for later and what was done",
+              BoardRow.rows(Board(items: [.init(title: "One")]), tasks: [], state: { _ in .ready }).first?.column == .later
+              && BoardRow.rows(Board(items: [.init(title: "Two", doneAt: Date())]), tasks: [], state: { _ in .ready }).first?.column == .done)
+
         let said = "好。\n\n" + Dispatch.fence + """
 
         {"tasks": [{"title": "Check it", "request": "Look.", "role": "reviewer", "about": "abc123"}],
@@ -224,8 +238,49 @@ extension SelfTest {
             store.addToBoard("  图标 ", in: id)
             let saved = BoardStore.load(id)
             check("the owner can set dates and add things", saved?.items.first { $0.title == "帮助页" }?.byHand == true && saved?.items.contains { $0.title == "图标" } == true)
+
+            // Dragging between Later and Done.
+            if let later = store.boardRows(id).first(where: { $0.title == "深色模式" }) { store.moveOnBoard(later, to: .done, in: id) }
+            check("a thing dragged to Done is done and kept",
+                  store.boardRows(id).first { $0.title == "深色模式" }?.column == .done
+                  && BoardStore.load(id)?.items.first { $0.title == "深色模式" }?.doneAt != nil)
+            if let done = store.boardRows(id).first(where: { $0.title == "深色模式" }) { store.moveOnBoard(done, to: .later, in: id) }
+            check("and dragged back to Later it is not done",
+                  store.boardRows(id).first { $0.title == "深色模式" }?.column == .later
+                  && BoardStore.load(id)?.items.first { $0.title == "深色模式" }?.doneAt == nil)
+            let taskRow = store.boardRows(id).first { $0.title == "登录页" }
+            if let taskRow { store.moveOnBoard(taskRow, to: .done, in: id) }
+            check("a task stays in its own lane",
+                  taskRow?.column == .next && store.boardRows(id).first { $0.title == "登录页" }?.column == .next)
+
+            // A board file that cannot be read or saved is reported, and the unreadable one kept aside.
+            let other = AppStore()
+            let broken = Project(name: "Broken board", path: dir)
+            other.projects = [broken]
+            try? fm.createDirectory(atPath: TeamStore.folder(broken.id), withIntermediateDirectories: true)
+            write("{not json", BoardStore.file(broken.id))
+            other.loadTeam(broken.id)
+            let aside = other.boardProblems[broken.id]?.unreadable
+            check("an unreadable board file is kept aside and reported",
+                  aside?.moved == true && aside.map { fm.fileExists(atPath: $0.path) } == true
+                  && !fm.fileExists(atPath: BoardStore.file(broken.id)) && other.board(broken.id).items.isEmpty,
+                  "\(String(describing: other.boardProblems[broken.id]))")
+            try? fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: TeamStore.folder(broken.id))
+            other.addToBoard("Not saved", in: broken.id)
+            check("a change that cannot be saved is reported beside the unreadable file",
+                  other.boardProblems[broken.id]?.unsaved == true && other.boardProblems[broken.id]?.unreadable != nil)
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: TeamStore.folder(broken.id))
+            other.addToBoard("Saved", in: broken.id)
+            check("a later save that works clears the failed save, not the unreadable file",
+                  other.boardProblems[broken.id]?.unsaved == false && other.boardProblems[broken.id]?.unreadable != nil
+                  && BoardStore.load(broken.id)?.items.map(\.title) == ["Not saved", "Saved"],
+                  "\(String(describing: other.boardProblems[broken.id]))")
+
             store.selection = .board(project: id)
             draw("board-timeline")
+            store.boardProblems[id] = .init(unreadable: .init(path: "/tmp/board.json.unreadable-1", moved: true), unsaved: true)
+            draw("board-problem")
+            store.boardProblems[id] = nil
             store.selection = .home(project: id)
             draw("project")
 

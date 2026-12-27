@@ -115,9 +115,12 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
 - `FollowUp.swift`: Triage speaks up by itself. `watchTasks` looks at the tasks every 20 seconds, without a model, and sends a
   `<backroom-report>` when one made progress, waits for an answer or is silent (`FollowPace`); `DispatchActions` does it when one
   ends or was cut off. Triage answers `NOTHING-NEW`, which is not shown, when there is nothing to tell.
-- `Board.swift`, `BoardActions.swift`, `BoardView.swift`: a project's board (`Selection.board`). Tasks are on it by themselves;
-  `board.json` beside the setup holds what is for later, and dates. Triage changes it through `board` in its block. A date
-  needs the owner's own words (`said`), which `Board.isSaid` looks up in their messages.
+- `Board.swift`, `BoardActions.swift`, `BoardView.swift`: a project's board (`Selection.board`), a kanban whose columns are
+  the sidebar's lanes (Needs you, Working, Next, Later, Done) with compact cards; dragging moves things on the list between
+  Later and Done (`moveOnBoard`). Tasks are on it by themselves; `board.json` beside the setup holds what is for later, and
+  dates. An unreadable board file is kept aside when it can be moved, and a failed save is said on the board
+  (`AppStore.boardProblems`). Triage changes it through `board` in its block. A date needs the owner's own words (`said`),
+  which `Board.isSaid` looks up in their messages.
 - Triage can give a task to a role of the project or to one of `TeamRole.builtIn`. One that only answers and changed no file is closed
   by itself (`WorkTask.answered`).
 - `ManualView.swift`: shows `docs/manual`, which `build-app.sh` copies into the app. The list in its

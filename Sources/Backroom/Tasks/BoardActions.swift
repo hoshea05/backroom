@@ -12,7 +12,15 @@ extension AppStore {
         change(&b)
         guard b != boards[id] else { return }
         boards[id] = b
-        BoardStore.save(b, for: id)
+        if BoardStore.save(b, for: id) {
+            // An unreadable file stays mentioned; a failed save is over once a later one works.
+            if var p = boardProblems[id], p.unsaved {
+                p.unsaved = false
+                boardProblems[id] = p.isEmpty ? nil : p
+            }
+        } else {
+            boardProblems[id, default: .init()].unsaved = true
+        }
     }
 
     /// Everything on the board, grouped the way it is shown.
@@ -119,6 +127,16 @@ extension AppStore {
     func setDone(_ item: Board.Item, _ done: Bool, in id: UUID) {
         changeBoard(id) { b in
             if let i = b.items.firstIndex(where: { $0.id == item.id }) { b.items[i].doneAt = done ? Date() : nil }
+        }
+    }
+
+    /// Dragging a thing on the list between Later and Done. Tasks follow their own work.
+    func moveOnBoard(_ row: BoardRow, to column: BoardRow.Column, in id: UUID) {
+        guard row.task == nil, let item = row.item, row.column != column else { return }
+        switch column {
+        case .later: setDone(item, false, in: id)
+        case .done: setDone(item, true, in: id)
+        default: break
         }
     }
 
