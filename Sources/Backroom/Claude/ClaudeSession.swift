@@ -48,6 +48,14 @@ struct BackgroundTask {
     var steps: [String] = []
 }
 
+/// How a turn ended, given to `onTurnEnd`: `completed` is false when the turn was stopped,
+/// redirected, failed or was a compaction; `answer` is the last text the agent wrote in that
+/// turn alone, never an earlier turn's.
+struct TurnSummary: Equatable {
+    let completed: Bool
+    let answer: String
+}
+
 /// Runs one long-lived `claude` process for a project in stream-json mode and
 /// translates its events into chat items and permission requests.
 @MainActor
@@ -135,6 +143,8 @@ final class ClaudeSession: ObservableObject {
     /// Background Bash commands started with run_in_background, until their task notification.
     @Published var bgTasks: [BackgroundTask] = []
     var turnStart: Date?
+    /// First item of the running turn, so its answer never comes from an earlier turn.
+    private var turnFirstItem = 0
     /// Model steps (main-thread calls) in this turn, and a running average for Auto compact.
     var stepIDs: Set<String> = []
     var stepsPerTurn = 15.0
@@ -182,7 +192,7 @@ final class ClaudeSession: ObservableObject {
     var onSessionID: ((String) -> Void)?
     /// A turn was handed to Claude Code. Its end calls onTurnEnd, or onBroken when the process dies.
     var onTurnStart: (() -> Void)?
-    var onTurnEnd: (() -> Void)?
+    var onTurnEnd: ((TurnSummary) -> Void)?
     var onBroken: (() -> Void)?
     var provider: Provider = .deepSeek
     private(set) var startedProvider: Provider?
@@ -608,11 +618,25 @@ final class ClaudeSession: ObservableObject {
     func beginTurn() {
         busy = true
         turnStart = Date()
+        turnFirstItem = items.count
         lastUsed = Date()
         stepIDs = []
         turnText = ""
         onTurnStart?()
         watchLimit()
+    }
+
+    /// The last text the agent wrote in the turn that just ended, never an earlier turn's.
+    /// Backroom's own blocks (e.g. a plan) are left out.
+    func answerInTurn() -> String {
+        guard turnFirstItem < items.count else { return "" }
+        for item in items[turnFirstItem...].reversed() {
+            if case .assistant(_, let text) = item {
+                let shown = TaskPlan.visible(text).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !shown.isEmpty { return shown }
+            }
+        }
+        return ""
     }
 
     /// The plan in the last turn's text, handed out once.

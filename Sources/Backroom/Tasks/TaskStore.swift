@@ -118,6 +118,27 @@ enum TaskState: Equatable {
     }
 }
 
+extension TaskState {
+    /// How open tasks are grouped, in the sidebar and on the project's page.
+    enum Lane: String, CaseIterable, Identifiable {
+        case needsYou = "Needs you"
+        case working = "Working"
+        case next = "Next"
+        var id: String { rawValue }
+        var title: String { rawValue }
+    }
+
+    /// The lane an open task is listed in; nil once the task is finished.
+    var lane: Lane? {
+        switch self {
+        case .needsYou, .ready, .interrupted, .setupFailed: return .needsYou
+        case .working, .settingUp: return .working
+        case .waiting: return .next
+        case .merged, .discarded, .done: return nil
+        }
+    }
+}
+
 enum TaskStore {
     /// Self-tests keep their tasks away from the real ones.
     private static let testDir = ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_DIR"]
@@ -188,6 +209,7 @@ struct TaskContext: Equatable {
         - Stay on your branch. You may commit there. Do not merge into \(baseBranch), push, delete or move branches,
           or use git stash or git worktree: the repository is shared, and the owner decides when to merge.
         - Files that git ignores (dependencies, build output, local settings) may be missing here; set them up in this folder.
+        - When you finish the task, end your last message with a short summary of what you did; Backroom records it in the project's Progress.
         """
     }
 }

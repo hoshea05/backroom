@@ -46,7 +46,7 @@ extension AppStore {
             guard let self, let s else { return }
             self.listed(s, as: id, in: project, isChat: isChat)
         }
-        s.onTurnEnd = { [weak self, weak s] in
+        s.onTurnEnd = { [weak self, weak s] _ in
             guard let self, let s else { return }
             self.refresh(project.id)
             if isChat {

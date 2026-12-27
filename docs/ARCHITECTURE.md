@@ -82,8 +82,15 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
 - `ProjectTeam.swift`: a project's setup (summary, notes, check, sub-agents) in
   `~/.backroom/projects/<id>/setup.json`; what the project's chat proposes is in `draft.json` beside it. The setup is given to every conversation of the project through the system prompt and
   `--agents`, so the repository gets no files and every worktree has it.
-- `TeamActions.swift`: AppStore's pages, history and roles at work. `ProjectPage.swift`: a project's setup
-  and notes (`Selection.home`). `Sidebar.swift`: project picker and the project's list.
+- `TeamActions.swift`: AppStore's pages, history and roles at work. `ProjectPage.swift`: a project's setup,
+  notes and Progress tracker (`Selection.home`). `Sidebar.swift`: project picker and the project's list.
+- `ProjectProgress.swift`: a project's Progress / Notes tracker in `~/.backroom/projects/<id>/progress.json`:
+  the owner's notes and one summary per task. `onTurnEnd` gives a `TurnSummary` (`ClaudeSession.swift`,
+  `SessionEvents.turnEnded`): `completed` is false for a stopped, failed, redirected or compacting turn, and
+  `answer` is the last assistant text of that turn alone (Backroom's own blocks stripped). Only a completed turn
+  with a non-empty answer replaces the task's entry (`AppStore.recordProgress`). Every task prompt asks for a
+  short summary in `TaskContext.prompt`. The page lists open tasks by `TaskState.lane` and finished tasks beside
+  the recorded entries; `AppStore.taskLanes` is shared with the sidebar.
 - `Dispatch.swift`, `DispatchActions.swift`, `TaskCards.swift`: the project's chat, a `ClaudeSession` with the
   role `triage` (`Project.triageSession`), which hands out work. It ends a turn with a `backroom-work` block:
   new tasks, messages to open tasks, notes. New tasks wait (`WorkTask.queued`) until there is room

@@ -62,6 +62,7 @@ extension AppStore {
     func loadTeam(_ id: UUID) {
         guard let p = project(id), id != Self.general.id else { return }
         if boards[id] == nil { boards[id] = BoardStore.load(id) }
+        progress[id] = ProgressStore.load(id)
         teams[id] = try? TeamStore.read(TeamStore.file(id))?.get()
         teamDrafts[id] = TeamStore.read(TeamStore.draftFile(id)).map { r in
             switch r {
@@ -91,7 +92,7 @@ extension AppStore {
         TeamStore.save(team, for: id)
         try? FileManager.default.removeItem(atPath: TeamStore.draftFile(id))
         projects[i].setupCommand = team.setupCommand.isEmpty ? nil : team.setupCommand
-        if !team.baseBranch.isEmpty { projects[i].baseBranch = team.baseBranch }
+        projects[i].baseBranch = team.baseBranch.isEmpty ? nil : team.baseBranch
         ProjectStore.save(projects)
         loadTeam(id)
     }

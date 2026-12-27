@@ -80,7 +80,7 @@ extension AppStore {
             return await DepthJudge.judge(text, provider: provider)
         }
         s.onIdle = { [weak self, weak s] in if let s { self?.checkpoint(s) } }
-        s.onTurnEnd = { [weak self, weak s] in
+        s.onTurnEnd = { [weak self, weak s] _ in
             // After the session is done with the turn: a waiting message may start the next one.
             if let s { Task { @MainActor in self?.checkpoint(s) } }
         }

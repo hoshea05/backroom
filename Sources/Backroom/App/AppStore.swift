@@ -88,6 +88,8 @@ final class AppStore: ObservableObject {
     @Published var pickingProject = false
     @Published var teams: [UUID: ProjectTeam] = [:]
     @Published var teamDrafts: [UUID: TeamDraft] = [:]
+    /// Each project's Progress / Notes tracker, read when its setup is loaded (see ProjectProgress.swift).
+    @Published var progress: [UUID: ProjectProgress] = [:]
     /// Sub-agents found in the projects' own `.claude/agents`.
     @Published var ownAgents: [UUID: [TeamRole]] = [:]
 

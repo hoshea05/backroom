@@ -65,14 +65,43 @@ extension SelfTest {
         let script = root + "/fake-claude-task.sh"
         write(#"""
         #!/bin/sh
-        if [ "$1" = "--help" ]; then echo "  --system-prompt-snapshot <on|off>"; exit 0; fi
+        if [ "$1" = "--help" ]; then echo "  --system-prompt-snapshot <on|off>"; echo "  --replay-user-messages  x"; exit 0; fi
         printf '%s\n' "$@" > ../args-$(basename "$PWD").txt
         echo '{"type":"system","subtype":"init","session_id":"SESSION-'$(basename "$PWD")'","slash_commands":[]}'
+        n=0; redir=0
         while read line; do
+          n=$((n+1))
+          case "$line" in
+          *"/compact"*)
+            echo '{"type":"assistant","message":{"id":"m'"$n"'-c","content":[{"type":"text","text":"compacted answer"}],"usage":{"input_tokens":1}}}'
+            echo '{"type":"result","subtype":"success","is_error":false,"modelUsage":{}}'
+            continue;;
+          *clean-turn*)
+            echo '{"type":"assistant","message":{"id":"m'"$n"'-ok","content":[{"type":"text","text":"Finished: cleaned the code."}],"usage":{"input_tokens":1}}}'
+            echo '{"type":"result","subtype":"success","is_error":false,"modelUsage":{}}'
+            continue;;
+          *failed-turn*)
+            echo '{"type":"assistant","message":{"id":"m'"$n"'-fail","content":[{"type":"text","text":"half done then failed"}],"usage":{"input_tokens":1}}}'
+            echo '{"type":"result","subtype":"error_during_execution","is_error":true,"modelUsage":{}}'
+            continue;;
+          *hold-turn*) continue;;
+          *redirect-me*) redir=1; continue;;
+          *quiet-fail*)
+            echo '{"type":"result","subtype":"error_during_execution","is_error":true,"modelUsage":{}}'
+            continue;;
+          *interrupt*)
+            echo '{"type":"assistant","message":{"id":"m'"$n"'-cut","content":[{"type":"text","text":"cut off"}],"usage":{"input_tokens":1}}}'
+            if [ "$redir" = 1 ]; then redir=0
+              echo '{"type":"result","subtype":"error_during_execution","is_error":false,"modelUsage":{}}'
+            else
+              echo '{"type":"result","subtype":"error_during_execution","is_error":true,"modelUsage":{}}'
+            fi
+            continue;;
+          esac
           echo "from $(basename "$PWD")" > a.txt
           echo new > new.txt
           case "$line" in *slow*) sleep 30;; esac
-          echo '{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":1}}}'
+          echo '{"type":"assistant","message":{"id":"m'"$n"'","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":1}}}'
           echo '{"type":"result","subtype":"success","is_error":false,"modelUsage":{}}'
         done
         """#, script)
@@ -115,6 +144,7 @@ extension SelfTest {
             check("setup command ran", read(a.worktree + "/build.log") == "ready\n")
             let args = read((a.worktree as NSString).deletingLastPathComponent + "/args-\(nameA).txt")
             check("agent knows its worktree", args.contains("TASK WORKTREE") && args.contains(a.branch) && args.contains("THIS TASK IN PARTS"))
+            check("every agent is asked to end with a short summary", args.contains("short summary") && args.contains("Progress"))
             check("prompt follows Effort", args.contains("--system-prompt-snapshot\noff"))
             check("unread only when not open", store.task(one)?.unread == true && store.task(two)?.unread == false)
 
@@ -152,6 +182,46 @@ extension SelfTest {
             check("setup output is shown", store.taskSetupLog[three]?.contains("broken") == true)
             store.setUpTask(three, skipCommand: true)
             await wait("starts without the command") { store.task(three)?.conversations.count == 1 && store.task(three)?.wasRunning == false }
+
+            // Progress: only a clean turn records its own last answer; the others never overwrite it.
+            func entry(_ id: UUID) -> ProgressEntry? { ProgressStore.load(project.id).entries.first { $0.taskID == id } }
+            guard let threeSession = store.taskSession(three), let first = entry(three) else {
+                check("progress entry is recorded", false); finish()
+            }
+            check("a clean turn records what the agent did", first.what == "done" && first.title == store.task(three)?.title
+                  && first.role == WorkTask.Role.coder.rawValue, "\(first)")
+            check("progress is stored in the project's own folder",
+                  ProgressStore.file(project.id) == dir + "/projects/" + project.id.uuidString.lowercased() + "/progress.json"
+                  && fm.fileExists(atPath: ProgressStore.file(project.id)))
+            threeSession.send("clean-turn", effort: .steps, provider: provider)
+            await wait("the next clean turn ends") { !threeSession.busy && store.task(three)?.wasRunning == false
+                && threeSession.items.last.map { if case .assistant(_, let t) = $0 { return t.contains("Finished: cleaned") }; return false } == true }
+            let clean = entry(three)
+            check("a clean turn replaces it with only that turn's reply", clean?.what == "Finished: cleaned the code.", "\(String(describing: clean))")
+            threeSession.send("failed-turn", effort: .steps, provider: provider)
+            await wait("the failed turn ends") { !threeSession.busy && store.task(three)?.wasRunning == false }
+            check("an errored turn leaves progress as it was", entry(three) == clean, "\(String(describing: entry(three)))")
+            threeSession.send("hold-turn", effort: .steps, provider: provider)
+            await wait("the held turn is working") { threeSession.busy }
+            threeSession.interrupt()
+            await wait("the stopped turn ends") { !threeSession.busy && store.task(three)?.wasRunning == false }
+            check("a stopped turn leaves progress as it was", entry(three) == clean, "\(String(describing: entry(three)))")
+            threeSession.send("quiet-fail", effort: .steps, provider: provider)
+            await wait("an error without a reply ends") { !threeSession.busy && store.task(three)?.wasRunning == false }
+            check("an error without a reply does not re-record an earlier answer", entry(three) == clean, "\(String(describing: entry(three)))")
+            threeSession.send("/compact", effort: .steps, provider: provider)
+            await wait("the compacting turn ends") { !threeSession.busy && store.task(three)?.wasRunning == false
+                && threeSession.items.last.map { if case .assistant(_, let t) = $0 { return t.contains("compacted answer") }; return false } == true }
+            check("a compacting turn leaves progress as it was", entry(three) == clean, "\(String(describing: entry(three)))")
+            threeSession.send("hold-turn", effort: .steps, provider: provider)
+            await wait("the redirected turn holds") { threeSession.busy }
+            threeSession.send("redirect-me", effort: .steps, provider: provider)
+            threeSession.sendQueuedNow()
+            await wait("the redirected turn ends") { !threeSession.busy && store.task(three)?.wasRunning == false
+                && threeSession.queue.contains { $0.text == "redirect-me" } }
+            check("a redirected turn leaves progress as it was", entry(three) == clean, "\(String(describing: entry(three)))")
+            await store.discardTask(three)
+            check("the recorded summary stays with a closed task", entry(three)?.what == "Finished: cleaned the code.")
 
             // Closing while the setup command still runs stops it.
             store.projects[0].setupCommand = "sleep 60; echo late > late.txt"

@@ -87,9 +87,12 @@ extension SelfTest {
             store.openChat(id, message: "fix it")
             await wait("and can be repaired") { store.teamDrafts[id]?.team != nil }
 
+            store.projects[0].baseBranch = "old"
             store.acceptDraft(id)
             check("accepted", store.teams[id]?.roles.count == 1 && store.teamDrafts[id] == nil
                   && store.projects[0].setupCommand == "make deps")
+            check("a draft without a base branch clears the old one", store.projects[0].baseBranch == nil
+                  && store.setup(id).baseBranch == "", "\(String(describing: store.projects[0].baseBranch))")
             let checker = WorkTask.Role(rawValue: "rules-checker")
             check("a role knows who it is", checker.label == "Rules checker"
                   && store.agentSetup(id, role: checker).prompt?.contains("You work as this project's Rules checker: Read RULES.md.") == true)
@@ -119,6 +122,25 @@ extension SelfTest {
             store.addNote("Ask Ann first.", to: id)
             check("the setup can be edited", store.teams[id]?.check == "make fast" && store.teams[id]?.roles.count == 1
                   && store.teams[id]?.notes == "No network.\nAsk Ann first.")
+            setup.notes = "Keep me."
+            setup.baseBranch = "dev"
+            store.saveSetup(setup, for: id)
+            check("the owner can set notes and a base branch", store.setup(id).notes == "Keep me."
+                  && store.setup(id).baseBranch == "dev" && store.projects[0].baseBranch == "dev")
+            setup.baseBranch = ""
+            store.saveSetup(setup, for: id)
+            check("clearing the base branch resets it to the repository's branch", store.setup(id).baseBranch == ""
+                  && store.teams[id]?.baseBranch == "" && store.projects[0].baseBranch == nil,
+                  "\(String(describing: store.projects[0].baseBranch))")
+            setup.notes = ""
+            store.saveSetup(setup, for: id)
+            check("the owner's notes can be cleared", store.setup(id).notes == "" && store.teams[id]?.notes == "")
+            store.saveProgressNotes("Check the north road next.", in: id)
+            check("progress notes are saved in the project's own folder",
+                  store.progress[id]?.notes == "Check the north road next." && ProgressStore.load(id).notes == "Check the north road next."
+                  && ProgressStore.file(id) == dir + "/projects/" + id.uuidString.lowercased() + "/progress.json")
+            store.saveProgressNotes("", in: id)
+            check("and cleared", store.progress[id]?.notes == "" && ProgressStore.load(id).notes.isEmpty)
             let fresh = Project(name: "New", path: dir)
             store.projects.append(fresh)
             store.addNote("Only a note", to: fresh.id)

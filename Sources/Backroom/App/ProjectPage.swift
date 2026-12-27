@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A project's own page: how it is set up and what every agent is told.
+/// A project's own page: how it is set up, what every agent is told, and its Progress / Notes tracker.
 struct ProjectPage: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.colorScheme) private var colorScheme
@@ -15,6 +15,7 @@ struct ProjectPage: View {
                 if let draft = store.teamDrafts[project.id] { DraftCard(project: project, draft: draft) }
                 setupSection
                 notesSection
+                ProgressSection(project: project)
                 helpersSection
             }
             .frame(maxWidth: 760, alignment: .leading)
@@ -148,6 +149,107 @@ private struct NotesEditor: View {
         .onAppear { draft = text }
         // The chat can add a note while the page is open; what is being typed stays.
         .onChange(of: text) { old, new in if draft == old { draft = new } }
+    }
+}
+
+/// The project's Progress / Notes tracker: the owner's notes, and what each task did.
+private struct ProgressSection: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.colorScheme) private var colorScheme
+    let project: Project
+
+    @State private var notes = ""
+    @State private var loaded = false
+
+    private var theme: AppTheme { .of(colorScheme) }
+    private var progress: ProjectProgress { store.progress[project.id] ?? ProjectProgress() }
+
+    var body: some View {
+        let lanes = store.taskLanes(in: project.id)
+        let finished = store.tasks(in: project.id, open: false)
+        let entries = Dictionary(progress.entries.map { ($0.taskID, $0) }, uniquingKeysWith: { _, b in b })
+        let known = Set((lanes.all + finished).map(\.id))
+        let earlier = progress.entries.filter { !known.contains($0.taskID) }.sorted { $0.date > $1.date }
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("Progress").ui(16, .semibold).foregroundStyle(theme.text)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Notes").ui(11, .semibold).foregroundStyle(theme.secondary)
+                TextField("What you are working on, what is next…", text: $notes, axis: .vertical)
+                    .textFieldStyle(.roundedBorder).lineLimit(3...10).ui(13)
+                    .onChange(of: notes) { _, new in
+                        if loaded, new != progress.notes { store.saveProgressNotes(new, in: project.id) }
+                    }
+            }
+            .modifier(PageCard(theme: theme))
+            if lanes.isEmpty && finished.isEmpty && earlier.isEmpty {
+                Text("Open and finished tasks and what each did show up here.")
+                    .ui(13).foregroundStyle(theme.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(TaskState.Lane.allCases) { lane in
+                        let list = lanes[lane]
+                        if !list.isEmpty {
+                            laneHeading(lane.title, list.count)
+                            ForEach(list) { t in taskRow(t, entry: entries[t.id]) }
+                        }
+                    }
+                    if !finished.isEmpty || !earlier.isEmpty {
+                        laneHeading("Finished", finished.count + earlier.count)
+                        ForEach(finished) { t in taskRow(t, entry: entries[t.id]) }
+                        ForEach(earlier) { e in entryRow(e) }
+                    }
+                }
+                .modifier(PageCard(theme: theme))
+            }
+        }
+        .task(id: project.id) {
+            notes = progress.notes
+            loaded = true
+        }
+    }
+
+    private func laneHeading(_ text: String, _ count: Int) -> some View {
+        HStack(spacing: 6) {
+            Text(text).ui(11, .semibold).foregroundStyle(theme.secondary)
+            Text("\(count)").ui(11).foregroundStyle(theme.secondary)
+        }
+    }
+
+    private func taskRow(_ t: WorkTask, entry: ProgressEntry?) -> some View {
+        let state = store.taskStates[t.id] ?? store.taskState(t)
+        let what = entry?.what ?? (t.isOpen ? "" : t.request)
+        return Button { store.selection = .task(project: project.id, id: t.id) } label: {
+            rowBody(title: t.title, role: store.activeRole(t), dot: state, unread: t.unread,
+                    label: state.label, what: what)
+        }
+        .buttonStyle(.plain)
+        .help("\(state.label)\n\(t.request)")
+    }
+
+    private func entryRow(_ e: ProgressEntry) -> some View {
+        rowBody(title: e.title.isEmpty ? "Task" : e.title,
+                role: WorkTask.Role(rawValue: e.role.isEmpty ? WorkTask.Role.coder.rawValue : e.role),
+                dot: nil, unread: false, label: "Finished", what: e.what)
+    }
+
+    private func rowBody(title: String, role: WorkTask.Role, dot: TaskState?, unread: Bool,
+                         label: String, what: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                if let dot { TaskDot(state: dot, unread: unread) }
+                Text(title).ui(13).foregroundStyle(theme.text).lineLimit(1)
+                RoleTag(role: role)
+                Spacer(minLength: 8)
+                Text(label).ui(11).foregroundStyle(theme.secondary)
+            }
+            if !what.isEmpty {
+                Text(what).ui(12).foregroundStyle(theme.secondary).lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 

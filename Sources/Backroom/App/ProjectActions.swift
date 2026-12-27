@@ -57,6 +57,7 @@ extension AppStore {
         claudeLists[id] = nil
         teams[id] = nil
         teamDrafts[id] = nil
+        progress[id] = nil
         ownAgents[id] = nil
         ownerSeen[id] = nil
         reports[id] = nil

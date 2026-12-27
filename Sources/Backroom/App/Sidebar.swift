@@ -99,11 +99,11 @@ struct SidebarView: View {
             row("Board", icon: "checklist", selected: store.selection == .board(project: p.id)) { store.selection = .board(project: p.id) }
                 .help("What is done, under way and still to do")
             row("Project", icon: "folder", selected: store.selection == .home(project: p.id)) { store.selection = .home(project: p.id) }
-            let tasks = store.tasks(in: p.id, open: true)
-            group("Needs you", tasks, [.needsYou, .ready, .interrupted, .setupFailed])
-            group("Working", tasks, [.working, .settingUp])
+            let lanes = store.taskLanes(in: p.id)
+            group("Needs you", lanes.needsYou)
+            group("Working", lanes.working)
             // The one that starts first on top.
-            group("Next", tasks.reversed(), [.waiting])
+            group("Next", lanes.next)
         } else {
             newButton(p)
             row("New Incognito Session", icon: "eye.slash", selected: false) { store.newIncognito() }
@@ -130,8 +130,7 @@ struct SidebarView: View {
     }
 
     @ViewBuilder
-    private func group(_ title: String, _ tasks: [WorkTask], _ states: Set<TaskState>) -> some View {
-        let list = tasks.filter { states.contains(store.taskStates[$0.id] ?? store.taskState($0)) }
+    private func group(_ title: String, _ list: [WorkTask]) -> some View {
         if !list.isEmpty {
             label(title)
             ForEach(list) { taskRow($0) }
@@ -312,10 +311,8 @@ struct SidebarView: View {
         let p = project
         var out: [Selection] = []
         if p.id != AppStore.general.id { out += [store.chatSelection(p.id), .board(project: p.id), .home(project: p.id)] }
-        let tasks = store.tasks(in: p.id, open: true).map { ($0, store.taskStates[$0.id] ?? store.taskState($0)) }
         // As the groups show them.
-        out += (tasks.filter { ![.working, .settingUp, .waiting].contains($0.1) } + tasks.filter { [.working, .settingUp].contains($0.1) }
-                + tasks.filter { $0.1 == .waiting }.reversed()).map { .task(project: p.id, id: $0.0.id) }
+        out += store.taskLanes(in: p.id).all.map { .task(project: p.id, id: $0.id) }
         if p.id == AppStore.general.id { out += store.incognito.map { .incognito(token: $0) } }
         if let cur = store.selection, case .newTask(let pid, _) = cur, pid == p.id, !store.isTriage(cur) { out.append(cur) }
         out += store.openChats(in: p.id).map { selection(for: $0, in: p) }

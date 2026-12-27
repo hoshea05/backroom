@@ -269,7 +269,9 @@ extension ClaudeSession {
             else if (o["is_error"] as? Bool) == true, !redirected { turnOutcome = .failed }
             else { turnOutcome = wrapUpAt == nil ? .finished : .wrappedUp }
         }
-        onTurnEnd?()
+        let failed = (o["is_error"] as? Bool) == true
+        let completed = !wasCompacting && !wasInterrupted && !redirected && !failed && limitReason == nil
+        onTurnEnd?(TurnSummary(completed: completed, answer: completed ? answerInTurn() : ""))
         if let mu = o["modelUsage"] as? [String: [String: Any]] {
             addCost(o, began: began)
             let w = mu.values.compactMap { $0["contextWindow"] as? Int }.max() ?? 0

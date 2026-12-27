@@ -5,11 +5,18 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Added
+- Project page: a **Progress** tracker beside **Notes**. Your own progress notes are kept with the project, and open and
+  finished tasks are grouped by lane (Needs you, Working, Next, Finished) with what each did, taken from the agent's last
+  answer after a turn that ended cleanly. A stopped, failed, redirected or compacting turn never replaces it. Every task agent
+  is asked to end with a short summary.
 ### Changed
 - Info panel: **Est. runs out in** reacts to spending the same day. The estimate uses the
   faster of today's run rate (today's spend over the elapsed part of today, ignored in the
   first hour) and the recent daily average; when today's pace wins, the detail line shows both.
 ### Fixed
+- Project page: clearing **Base branch** (in the setup editor or by accepting a setup with none) returns the project to the
+  repository's checked-out branch instead of keeping the old one.
 - Hovering a task, a queued message or a board date shows a short one-line tip instead of the whole request or message.
 
 ## [0.5.0] - 2026-12-25

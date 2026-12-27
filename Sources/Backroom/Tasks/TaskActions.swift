@@ -100,6 +100,23 @@ private final class OutputTail: @unchecked Sendable {
 
 // MARK: - Tasks
 
+/// Open tasks split into the sidebar's lanes, in the order they are shown.
+struct TaskLanes {
+    var needsYou: [WorkTask] = []
+    var working: [WorkTask] = []
+    /// Oldest first: the one that starts first is at the top.
+    var next: [WorkTask] = []
+    var isEmpty: Bool { needsYou.isEmpty && working.isEmpty && next.isEmpty }
+    var all: [WorkTask] { needsYou + working + next }
+    subscript(_ lane: TaskState.Lane) -> [WorkTask] {
+        switch lane {
+        case .needsYou: return needsYou
+        case .working: return working
+        case .next: return next
+        }
+    }
+}
+
 extension AppStore {
     func task(_ id: UUID) -> WorkTask? { allTasks.first { $0.id == id } }
 
@@ -107,6 +124,21 @@ extension AppStore {
     func tasks(in projectID: UUID, open: Bool) -> [WorkTask] {
         allTasks.filter { $0.projectID == projectID && $0.isOpen == open }
             .sorted { ($0.closedAt ?? $0.createdAt) > ($1.closedAt ?? $1.createdAt) }
+    }
+
+    /// The project's open tasks grouped by `TaskState.lane`.
+    func taskLanes(in projectID: UUID) -> TaskLanes {
+        var lanes = TaskLanes()
+        for t in tasks(in: projectID, open: true) {
+            switch (taskStates[t.id] ?? taskState(t)).lane {
+            case .needsYou: lanes.needsYou.append(t)
+            case .working: lanes.working.append(t)
+            case .next: lanes.next.append(t)
+            case nil: break
+            }
+        }
+        lanes.next.reverse()
+        return lanes
     }
 
     func updateTask(_ id: UUID, _ change: (inout WorkTask) -> Void) {
@@ -275,13 +307,18 @@ extension AppStore {
             self?.partTurnStarted(id)
             self?.updateTask(id) { $0.wasRunning = true; $0.unread = false; $0.turns = ($0.turns ?? 0) + 1 }
         }
-        s.onTurnEnd = { [weak self, weak s] in
+        s.onTurnEnd = { [weak self, weak s] end in
             guard let self else { return }
             self.updateTask(id) {
                 $0.wasRunning = false
                 $0.unread = self.selection != key
             }
             if let sid = s?.sessionID { self.nameTask(id, session: sid) }
+            // Only a clean turn's own reply: never a stopped, failed, redirected or compacting one.
+            if end.completed, !end.answer.isEmpty {
+                self.recordProgress(taskID: id, title: self.task(id)?.title ?? t.title,
+                                    role: self.task(id)?.agentRole ?? t.agentRole, what: end.answer, in: t.projectID)
+            }
             // After the session is done with the turn: a waiting message may start the next one.
             Task { @MainActor in self.settlePart(id) }
         }
