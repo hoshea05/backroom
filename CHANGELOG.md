@@ -11,6 +11,12 @@ never rewritten.
   answer after a turn that ended cleanly. A stopped, failed, redirected or compacting turn never replaces it. Every task agent
   is asked to end with a short summary.
 ### Changed
+- Side chat is now one small thread per conversation and task, each with its own saved history in
+  `~/.claude-ds/backroom-side-chats.json`. Open it from the bubble on a conversation's row in the
+  sidebar, or with ⌘; and `/btw` on the current conversation. It opens in its own column beside the
+  info panel, which stays visible. Answers still come only from what the conversation already knows,
+  use no tools, and never enter it. A thread is removed with its conversation or task; a file that
+  cannot be read is kept aside, never overwritten.
 - Info panel: **Est. runs out in** reacts to spending the same day. The estimate uses the
   faster of today's run rate (today's spend over the elapsed part of today, ignored in the
   first hour) and the recent daily average; when today's pace wins, the detail line shows both.

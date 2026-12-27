@@ -322,6 +322,7 @@ extension AppStore {
             // After the session is done with the turn: a waiting message may start the next one.
             Task { @MainActor in self.settlePart(id) }
         }
+        attachSide(s, key: SideChatKey.task(id))
         attach(s, to: key)
         return s
     }
@@ -487,6 +488,7 @@ extension AppStore {
     /// Takes a closed task off the list. Its branch and transcript stay.
     func forgetTask(_ id: UUID) {
         guard let t = task(id), !t.isOpen, !taskBusy.contains(id) else { return }
+        removeSideThread(SideChatKey.task(id))
         allTasks.removeAll { $0.id == id }
         taskStates[id] = nil
         TaskStore.save(allTasks)

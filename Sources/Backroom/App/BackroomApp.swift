@@ -27,6 +27,8 @@ struct BackroomApp: App {
                 Button("Actual Size") { textZoom = 1 }
                     .keyboardShortcut("0", modifiers: .command)
                 Divider()
+                Button(store.sideChatOpen ? "Close Side Chat" : "Side Chat") { store.toggleSideChat() }
+                    .keyboardShortcut(";", modifiers: .command)
             }
             CommandGroup(replacing: .newItem) {
                 Button("New") { store.startNew(in: store.page) }

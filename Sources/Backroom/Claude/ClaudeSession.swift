@@ -189,6 +189,10 @@ final class ClaudeSession: ObservableObject {
     var reportsTasks = false
     /// Side chat: questions about this conversation that do not become part of it.
     @Published var side: [SideQuestion] = []
+    /// Key of the saved side-chat thread; nil = not saved (e.g. an incognito session).
+    var sideThreadKey: String?
+    /// Saves the finished answers of `side` (set by AppStore for conversations and tasks).
+    var saveSide: (([SideQuestion]) -> Void)?
     var onSessionID: ((String) -> Void)?
     /// A turn was handed to Claude Code. Its end calls onTurnEnd, or onBroken when the process dies.
     var onTurnStart: (() -> Void)?
@@ -758,6 +762,13 @@ final class ClaudeSession: ObservableObject {
         guard let i = side.firstIndex(where: { $0.id == id }) else { return }
         side[i].answer = answer
         if answer == nil { side[i].error = error ?? "No answer." }
+        if answer != nil { saveSide?(side) }
+    }
+
+    /// Clears the finished questions of this side chat, also from the saved thread.
+    func clearSide() {
+        side.removeAll { !$0.waiting }
+        saveSide?(side)
     }
 
     // MARK: Queue

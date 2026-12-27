@@ -73,7 +73,14 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   is not touched) and merging: `git merge-tree` combines both sides without a checkout, the result
   becomes one commit, and `git merge --ff-only` brings it into the project folder, which git refuses
   when it would overwrite uncommitted work. `ChangesView.swift`: the page for both.
-- `SideChat.swift`: questions next to a conversation, over the control request `side_question`.
+- `SideChat.swift`: one side-chat thread per conversation (`session:<id>`) and per task (`task:<id>`), kept in
+  `~/.claude-ds/backroom-side-chats.json` (only answered questions; self-test isolated; a file that cannot be read is
+  moved aside and never overwritten). It uses the control request `side_question`, so answers come only from the
+  conversation's known context, with no tools, and never enter the main conversation. `AppStore` loads the thread
+  into `ClaudeSession.side` when a session is attached and saves answers back; deleting a conversation or forgetting
+  a task removes its thread; an incognito session keeps its side chat in memory only. The sidebar has a bubble on
+  every conversation and task row; the thread opens in its own column beside the info panel, and ⌘; and `/btw` act on
+  the current conversation.
 - `TaskStore.swift`: the task record (`~/.claude-ds/backroom-tasks.json`), its states and the
   worktree rules given to the agent. Worktrees are in `~/.backroom/worktrees/<project>/<MMdd-xxxx>`
   on the branch `backroom/<MMdd-xxxx>`.
@@ -132,5 +139,4 @@ turn uses the new setting without losing the conversation.
   charges only what is new. Cost is an estimate. A turn that is cut off because Backroom quits is not charged.
 - Subagent activity shows as ↳ tool rows of the main conversation.
 - General runs in the home folder; moving a conversation moves its transcript file.
-- Side chats are kept until Backroom quits.
 - Tasks need a git repository with a commit and without submodules.

@@ -73,6 +73,9 @@ extension AppStore {
         guard incognito.contains(token) else { return nil }
         let s = ClaudeSession(project: Self.general)
         s.incognito = IncognitoFiles()
+        // Nothing about an incognito session is kept, its side chat included.
+        s.sideThreadKey = nil
+        s.saveSide = nil
         s.effort = effort
         connect(s)
         s.judgeDepth = { [weak self, weak s] text in

@@ -115,6 +115,7 @@ struct SidebarView: View {
     /// The conversation about this project, where all work begins.
     private func chatRow(_ p: Project) -> some View {
         let sel = store.triageSelection(p.id)
+        let onTriage = store.selection.map { $0.projectID == p.id && store.isTriage($0) } ?? false
         let selected = store.selection.map { $0 == sel || $0.projectID == p.id && store.isTriage($0) } ?? false
         return HStack(spacing: 7) {
             Image(systemName: "bubble.left").ui(12).foregroundStyle(selected ? theme.accent : theme.secondary).frame(width: 16)
@@ -123,6 +124,7 @@ struct SidebarView: View {
             if let state = sel.flatMap({ store.chatState($0) }) { TaskDot(state: state).help(state.label) }
             else if store.triageUnread.contains(p.id) { TaskDot(state: .ready, unread: true).help("Something new from Triage") }
             else if store.teamDrafts[p.id] != nil { TaskDot(state: .needsYou).help("Setup to review") }
+            SideBubble(active: onTriage && store.sideChatOpen) { store.openSideChat(of: p.id); focused = true }
         }
         .modifier(RowChrome(selected: selected, look: look, leading: 10))
         .onTapGesture { store.openChat(p.id); focused = true }
@@ -167,6 +169,7 @@ struct SidebarView: View {
             Image(systemName: "eye.slash").ui(11).foregroundStyle(theme.secondary)
             Text(store.incognitoTitle(token)).ui(13).foregroundStyle(theme.text).lineLimit(1)
             Spacer(minLength: 0)
+            SideBubble(active: store.selection == sel && store.sideChatOpen) { store.openSideChat(sel); focused = true }
             Button { store.endIncognito(token) } label: { Image(systemName: "xmark").ui(10, .medium) }
                 .buttonStyle(.plain).foregroundStyle(theme.secondary)
                 .help("End this session. Its messages cannot be brought back.")
@@ -200,6 +203,7 @@ struct SidebarView: View {
             TaskDot(state: state, unread: t.unread).frame(width: 16)
             Text(t.title).ui(13).foregroundStyle(theme.text).lineLimit(1)
             Spacer(minLength: 0)
+            SideBubble(active: store.selection == sel && store.sideChatOpen) { store.openSideChat(sel); focused = true }
         }
         .modifier(RowChrome(selected: store.selection == sel, look: look, leading: 10))
         .onTapGesture { store.selection = sel; focused = true }
@@ -285,6 +289,7 @@ struct SidebarView: View {
                 }
                 if store.titling.contains(s.id) { ProgressView().controlSize(.mini) }
                 Spacer(minLength: 0)
+                SideBubble(active: store.selection == sel && store.sideChatOpen) { store.openSideChat(sel); focused = true }
             }
             Text(s.date, format: .relative(presentation: .named))
                 .ui(11).foregroundStyle(theme.secondary)
@@ -508,6 +513,25 @@ private struct BalanceLine: View {
                     try? await Task.sleep(nanoseconds: 180_000_000_000)
                 }
             }
+    }
+}
+
+/// The bubble on a conversation or task row that opens its own side chat.
+private struct SideBubble: View {
+    let active: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: active ? "text.bubble.fill" : "text.bubble")
+                .ui(11, .medium)
+                .foregroundStyle(active ? Color.accentColor : Color.secondary)
+                .frame(width: 22, height: 18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(active ? "Close side chat (⌘;)" : "Side chat about this conversation (⌘;)")
+        .accessibilityLabel("Side chat")
     }
 }
 

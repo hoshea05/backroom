@@ -1,12 +1,93 @@
 import SwiftUI
 
 /// One question of the side chat and its answer.
-struct SideQuestion: Identifiable, Equatable {
-    let id = UUID().uuidString.lowercased()
+struct SideQuestion: Identifiable, Codable, Equatable {
+    let id: String
     let question: String
     var answer: String?
     var error: String?
     var waiting: Bool { answer == nil && error == nil }
+
+    init(id: String = UUID().uuidString.lowercased(), question: String, answer: String? = nil, error: String? = nil) {
+        self.id = id
+        self.question = question
+        self.answer = answer
+        self.error = error
+    }
+}
+
+/// Where a side-chat thread belongs: one per conversation (by Claude Code session id) and one per task.
+enum SideChatKey {
+    static func conversation(_ id: String) -> String { "session:" + id }
+    static func task(_ id: UUID) -> String { "task:" + id.uuidString }
+}
+
+/// The saved side-chat threads: `~/.claude-ds/backroom-side-chats.json` (self-tests use their own folder).
+/// Only answered questions are kept.
+enum SideChatStore {
+    private static let testDir = ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_DIR"]
+    static var file: String { (testDir ?? Paths.configDir) + "/backroom-side-chats.json" }
+
+    static func load() -> [String: [SideQuestion]] {
+        let path = file
+        guard let data = FileManager.default.contents(atPath: path) else { return [:] }
+        guard let all = try? JSONDecoder().decode([String: [SideQuestion]].self, from: data) else {
+            // What cannot be read is kept aside, never overwritten: the next save writes a new file.
+            let stamp = Int(Date().timeIntervalSince1970)
+            var aside = path + ".unreadable-\(stamp)"
+            var n = 1
+            while FileManager.default.fileExists(atPath: aside) {
+                aside = path + ".unreadable-\(stamp)-\(n)"
+                n += 1
+            }
+            try? FileManager.default.moveItem(atPath: path, toPath: aside)
+            return [:]
+        }
+        return clean(all)
+    }
+
+    static func save(_ threads: [String: [SideQuestion]]) {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? enc.encode(clean(threads)) { SafeFile.write(data, to: file) }
+    }
+
+    private static func clean(_ all: [String: [SideQuestion]]) -> [String: [SideQuestion]] {
+        all.compactMapValues { entries in
+            let done = entries.filter { $0.answer != nil }
+            return done.isEmpty ? nil : done
+        }
+    }
+}
+
+extension AppStore {
+    /// Loads the thread kept for `key` into the session and saves its answers back to it.
+    func attachSide(_ s: ClaudeSession, key: String) {
+        s.sideThreadKey = key
+        s.side = sideChats[key] ?? []
+        s.saveSide = { [weak self] entries in self?.storeSide(entries, for: key) }
+    }
+
+    /// Keeps the answered questions of one conversation or task; an empty thread is removed.
+    func storeSide(_ entries: [SideQuestion], for key: String) {
+        let done = entries.filter { $0.answer != nil }
+        if done.isEmpty {
+            guard sideChats[key] != nil else { return }
+            sideChats[key] = nil
+        } else {
+            guard sideChats[key] != done else { return }
+            sideChats[key] = done
+        }
+        SideChatStore.save(sideChats)
+    }
+
+    /// The conversation or task is gone: its side-chat thread goes too.
+    func removeSideThread(_ key: String) {
+        for s in sessions.values where s.sideThreadKey == key { s.side = [] }
+        guard sideChats[key] != nil else { return }
+        sideChats[key] = nil
+        SideChatStore.save(sideChats)
+    }
 }
 
 /// A second, small conversation about the first one. Claude sees everything said so far, and
@@ -27,7 +108,7 @@ struct SideChatView: View {
                 Text("Side chat").ui(13, .semibold)
                 Spacer()
                 if session.side.contains(where: { !$0.waiting }) {
-                    Button("Clear") { session.side.removeAll { !$0.waiting } }.buttonStyle(.borderless)
+                    Button("Clear") { session.clearSide() }.buttonStyle(.borderless)
                 }
                 Button(action: onClose) { Image(systemName: "xmark").ui(11, .medium) }
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Close (⌘;)")

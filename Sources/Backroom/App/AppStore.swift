@@ -63,6 +63,11 @@ final class AppStore: ObservableObject {
     @Published var activity = 0
     /// Open incognito sessions, oldest first (see Incognito.swift).
     @Published var incognito: [UUID] = []
+    /// Side-chat threads of conversations and tasks, by key (see SideChatKey), saved in
+    /// ~/.claude-ds/backroom-side-chats.json.
+    @Published var sideChats: [String: [SideQuestion]] = SideChatStore.load()
+    /// The side-chat column is open for the conversation on screen.
+    @Published var sideChatOpen = false
 
     // Tasks (see TaskActions.swift).
     @Published var allTasks: [WorkTask] = TaskStore.load()
@@ -151,6 +156,43 @@ final class AppStore: ObservableObject {
     /// General first, then the owner's projects.
     var allProjects: [Project] { [Self.general] + projects }
     func project(_ id: UUID) -> Project? { id == Self.general.id ? Self.general : projects.first { $0.id == id } }
+
+    // MARK: Side chat
+
+    /// Whether a selection is a conversation with a side chat (not a project page or board).
+    func hasSideChat(_ sel: Selection?) -> Bool {
+        switch sel {
+        case .session, .claude, .task, .newTask, .incognito: return true
+        default: return false
+        }
+    }
+
+    /// ⌘;: opens or closes the side chat of the current conversation.
+    func toggleSideChat() {
+        guard hasSideChat(selection) else { return }
+        sideChatOpen.toggle()
+    }
+
+    /// Sidebar bubble: turns to that conversation and opens its side chat, or closes it if it is open.
+    func openSideChat(_ sel: Selection) {
+        if selection == sel && sideChatOpen {
+            sideChatOpen = false
+        } else {
+            selection = sel
+            sideChatOpen = true
+        }
+    }
+
+    /// The project's chat row: same as `openSideChat`, for Triage.
+    func openSideChat(of projectID: UUID) {
+        let here = selection.map { $0.projectID == projectID && isTriage($0) } ?? false
+        if here && sideChatOpen {
+            sideChatOpen = false
+        } else {
+            openChat(projectID)
+            sideChatOpen = true
+        }
+    }
 
     /// Conversations and tasks in which an agent is at work.
     var workingCount: Int {

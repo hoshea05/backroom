@@ -14,6 +14,7 @@ enum SelfTest {
         "MANUAL": { _ in runManualTest() }, "MARKDOWN": { _ in runMarkdownTest() }, "MERGE": runMergeTest,
         "PERF": runPerfTest, "PLAN": runPlanTest, "PROJECTS": runProjectsTest, "QUEUE": runQueueTest,
         "SAFETY": runSafetyTest, "SCROLL": { dir in Task { await runScrollTest(dir) } }, "SESSION": runSessionTest,
+        "SIDE_CHAT": runSideChatTest,
         "STREAM": runStreamTest, "TASKS": runTasksTest, "TEAM": runTeamTest, "TEXT": runTextTest,
         "WEEK": runWeekTest,
     ]

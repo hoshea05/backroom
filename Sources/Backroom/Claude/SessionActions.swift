@@ -16,10 +16,13 @@ extension AppStore {
         case .incognito(let token): return incognitoSession(token)
         case .home, .board: return nil
         case .newTask: s = ClaudeSession(project: project)
-        case .session(_, let id): s = ClaudeSession(project: project, resume: saved(id, in: project))
+        case .session(_, let id):
+            s = ClaudeSession(project: project, resume: saved(id, in: project))
+            attachSide(s, key: SideChatKey.conversation(id))
         case .claude(_, let file):
             guard let info = claudeLists[project.id]?.first(where: { $0.file == file }) else { return nil }
             s = ClaudeSession(project: project, resume: info)   // read-only until continued
+            attachSide(s, key: SideChatKey.conversation(info.id))
         }
         // Each conversation remembers its own way of working.
         s.effort = s.sessionID.flatMap { SessionIndex.efforts()[$0] }.flatMap(Effort.init(rawValue:)) ?? effort
@@ -120,7 +123,8 @@ extension AppStore {
             projects[i].triageSession = id
             ProjectStore.save(projects)
         }
-        // From now on it has one row, under its own name.
+        // From now on it has one row, under its own name, and its own side-chat thread.
+        if s.sideThreadKey == nil { attachSide(s, key: SideChatKey.conversation(id)) }
         let before = sessions.filter { $0.value === s }.map(\.key)
         sessions[key] = s
         if let selection, before.contains(selection) { self.selection = key }
@@ -313,6 +317,7 @@ extension AppStore {
     /// Backroom conversations go to the Trash; Claude Code ones are only hidden (never deleted).
     func delete(_ s: SessionInfo, in projectID: UUID) {
         guard !isTriage(s, in: projectID) else { return }
+        removeSideThread(SideChatKey.conversation(s.id))
         if s.fromClaude {
             ClaudeImport.setOverride(file: s.file, project: nil)
             claudeLists[projectID]?.removeAll { $0.file == s.file }

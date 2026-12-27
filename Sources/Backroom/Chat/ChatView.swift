@@ -16,7 +16,6 @@ struct ChatView: View {
     @State private var composing = false
     @State private var follow = ScrollFollow()
     @State private var showChanges = false
-    @State private var showSide = false
     /// Off until asked for: the numbers are not needed to work. (Not the old "showInspector", which was on.)
     @AppStorage("showDetails") private var showInspector = false
     /// The project's chat, which hands out the work.
@@ -25,44 +24,40 @@ struct ChatView: View {
     private var theme: AppTheme { .of(colorScheme) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let taskID, let task = store.task(taskID) {
-                TaskHeader(task: task, showChanges: $showChanges)
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                if let taskID, let task = store.task(taskID) {
+                    TaskHeader(task: task, showChanges: $showChanges)
+                    Divider()
+                } else if isMain {
+                    SetupBar(project: project)
+                } else if session.incognito != nil {
+                    IncognitoHeader()
+                    Divider()
+                }
+                if showChanges, let taskID, let task = store.task(taskID) {
+                    ChangesView(task: task) { showChanges = false }
+                } else {
+                    conversation
+                }
+                if let taskID, let task = store.task(taskID), task.plan != nil, session.pending.isEmpty {
+                    PlanCard(task: task, session: session, showChanges: $showChanges)
+                }
+                // Also while looking at the changes: the agent waits for the answer.
+                PendingRequest(session: session)
+                if isMain, session.pending.isEmpty { TaskQuestions(projectID: project.id) }
+                if !showChanges { composer }
+            }
+            if store.sideChatOpen {
                 Divider()
-            } else if isMain {
-                SetupBar(project: project)
-            } else if session.incognito != nil {
-                IncognitoHeader()
-                Divider()
+                SideChatView(session: session) { store.sideChatOpen = false }
+                    .frame(width: 300)
             }
-            if showChanges, let taskID, let task = store.task(taskID) {
-                ChangesView(task: task) { showChanges = false }
-            } else {
-                conversation
-            }
-            if let taskID, let task = store.task(taskID), task.plan != nil, session.pending.isEmpty {
-                PlanCard(task: task, session: session, showChanges: $showChanges)
-            }
-            // Also while looking at the changes: the agent waits for the answer.
-            PendingRequest(session: session)
-            if isMain, session.pending.isEmpty { TaskQuestions(projectID: project.id) }
-            if !showChanges { composer }
         }
         .background(ThemedBackground(theme: theme))
         .inspector(isPresented: $showInspector) {
-            Group {
-                if showSide {
-                    SideChatView(session: session) { showSide = false }
-                } else {
-                    InspectorView(session: session, project: project)
-                }
-            }
-            .inspectorColumnWidth(min: 220, ideal: 260, max: 480)
-        }
-        .background {
-            // A shortcut inside the menu only works while the menu is open.
-            Button("Side chat") { openSide(!(showSide && showInspector)) }.keyboardShortcut(";", modifiers: .command)
-                .opacity(0).accessibilityHidden(true)
+            InspectorView(session: session, project: project)
+                .inspectorColumnWidth(min: 220, ideal: 260, max: 480)
         }
         .sheet(isPresented: Binding(get: { isMain && store.mergingTask != nil }, set: { if !$0 { store.mergingTask = nil } })) {
             if let task = store.mergingTask.flatMap(store.task) { MergeSheet(task: task) }
@@ -110,12 +105,10 @@ struct ChatView: View {
             .pickerStyle(.menu)
             .help(session.mode.help)
             Divider()
-            Button("Side Chat  ⌘;") { openSide(!(showSide && showInspector)) }
-                .help("Ask something on the side, without adding to this conversation")
-            Button(showInspector && !showSide ? "Hide Details" : "Show Details") {
-                if showSide, showInspector { showSide = false } else { showInspector.toggle() }
-            }
-            .help("What runs, what it costs, and how full the conversation is")
+            Button(store.sideChatOpen ? "Close Side Chat  ⌘;" : "Side Chat  ⌘;") { store.toggleSideChat() }
+                .help("Ask something on the side, without adding to this conversation. Each conversation keeps its own thread (⌘;).")
+            Button(showInspector ? "Hide Details" : "Show Details") { showInspector.toggle() }
+                .help("What runs, what it costs, and how full the conversation is")
             // Triage is the one to talk to; the project's menu still has this.
             if session.incognito == nil, !isMain {
                 Button("New Separate Chat") { store.newTask(in: project.id) }
@@ -326,11 +319,6 @@ struct ChatView: View {
         return true
     }
 
-    private func openSide(_ open: Bool) {
-        showSide = open
-        if open { showInspector = true }
-    }
-
     private func sendNow() {
         send()
         if session.busy, !session.queue.isEmpty { session.sendQueuedNow() }
@@ -361,8 +349,14 @@ struct ChatView: View {
         }
         if text == "/btw" || text.hasPrefix("/btw ") {
             draft = ""
-            openSide(true)
-            session.askSide(String(text.dropFirst(4)), provider: store.activeProvider)
+            store.sideChatOpen = true
+            let question = String(text.dropFirst(4))
+            guard !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            guard let provider = store.usableProvider() else {
+                store.notice = store.noKeyMessage
+                return
+            }
+            session.askSide(question, provider: provider)
             return
         }
         guard !text.isEmpty || !attachments.isEmpty, !session.loading else { return }

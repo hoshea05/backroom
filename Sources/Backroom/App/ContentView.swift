@@ -38,8 +38,15 @@ struct ContentView: View {
             } else if let sel = store.selection, let project = store.project(sel.projectID),
                let session = store.session(for: sel) {
                 if case .claude = sel, let info = store.info(for: sel) {
-                    ImportedView(session: session, info: info, project: project) {
-                        alert = store.continueClaude(info, in: project.id)
+                    HStack(spacing: 0) {
+                        ImportedView(session: session, info: info, project: project) {
+                            alert = store.continueClaude(info, in: project.id)
+                        }
+                        if store.sideChatOpen {
+                            Divider()
+                            SideChatView(session: session) { store.sideChatOpen = false }
+                                .frame(width: 300)
+                        }
                     }
                     .id(sel)
                 } else {

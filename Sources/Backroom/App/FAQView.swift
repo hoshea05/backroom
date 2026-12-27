@@ -89,8 +89,11 @@ struct FAQView: View {
         pushed. **Discard** closes the task without merging and keeps its branch.
 
         ## What is the side chat?
-        Questions about a conversation that do not become part of it (⌘;, or `/btw` and your
-        question). Claude answers from what it already knows, also while it works.
+        A small thread of its own for each conversation and task, opened from the bubble on its row
+        in the sidebar, with ⌘;, or with `/btw` and your question. It shows beside the info panel,
+        which stays visible. Claude answers from what the conversation already knows, with no tools,
+        also while it works, and nothing asked there becomes part of the conversation. Each thread keeps
+        its own saved history and goes away with its conversation or task.
 
         ## Approvals
         When the model wants to run a command or change a file, an orange bar appears:
