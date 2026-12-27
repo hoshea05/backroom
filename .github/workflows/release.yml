@@ -45,7 +45,28 @@ jobs:
           path: dist/Backroom-*-mac.dmg
           if-no-files-found: error
 
+  winversion:
+    runs-on: ubuntu-latest
+    outputs:
+      match: ${{ steps.check.outputs.match }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: win/dev
+      - id: check
+        run: |
+          V="${TAG#v}"
+          P="$(python3 -c "import json;print(json.load(open('windows/package.json'))['version'])")"
+          if [ "$P" = "$V" ]; then
+            echo "match=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "match=false" >> "$GITHUB_OUTPUT"
+            echo "win/dev is $P, tag is v$V: Windows is left out of this release."
+          fi
+
   windows:
+    needs: winversion
+    if: needs.winversion.outputs.match == 'true'
     runs-on: windows-latest
     defaults:
       run:
@@ -80,7 +101,8 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [macos, windows]
+    needs: [winversion, macos, windows]
+    if: ${{ !cancelled() && needs.macos.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -94,6 +116,7 @@ jobs:
           name: backroom-macos
           path: release-assets/macos
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: backroom-windows
           path: release-assets/windows
@@ -126,7 +149,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION="${TAG#v}"
-          gh release create "$TAG" --verify-tag \
-            release-assets/macos/* release-assets/windows/* \
+          files=(release-assets/macos/*)
+          if compgen -G "release-assets/windows/*" > /dev/null; then
+            files+=(release-assets/windows/*)
+          fi
+          gh release create "$TAG" --verify-tag "${files[@]}" \
             --title "Backroom v$VERSION" \
             --notes-file release-notes.md

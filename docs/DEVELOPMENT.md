@@ -68,13 +68,16 @@ built and tested on GitHub, with an installer to download from the run. The Mac 
   Change `Y` only when the owner asks for it.
 - Changes collect under `## [Unreleased]` and ship together; nothing is installed after
   every change.
-- **Both platforms release the same version number**, and every release lives on `main`:
+- **Both platforms release the same version number when they release together**, and every release lives on `main`.
+  A macOS-only release is allowed when the Windows line does not match the tag: the Windows job is skipped and the release
+  has no Windows installer:
   1. On `mac/dev`, make the release commit `Release vX.Y.Z` (one commit): move the
      Unreleased entries under `## [X.Y.Z] - YYYY-MM-DD` (headings `Added`, `Changed`,
      `Fixed`, `Removed`, in that order; released headings are never rewritten), set
      `VERSION` in `scripts/build-app.sh`, and push `mac/dev`. On `win/dev`, make the
      matching `Release vX.Y.Z` commit with its own changelog and `version` in
-     `windows/package.json`. Both lines must have the same version before tagging.
+     `windows/package.json` when Windows ships in the same release. If `win/dev` has a different version, leave it and
+     release macOS alone; the workflow skips Windows and publishes the macOS installer only.
      Check `README.md` and `docs/` on `main` against both changelogs in every release, and update
      what is out of date there. App code never goes to `main`, and no pull request may bring it.
   2. On `main`, tag the current commit and push the tag:
@@ -82,11 +85,11 @@ built and tested on GitHub, with an installer to download from the run. The Mac 
      explicit go-ahead. "Release X.Y.Z" covers all of it: the version commits on both lines,
      their pushes and the tag.
   3. The `Release` workflow on `main` (`.github/workflows/release.yml`) builds the macOS app
-     from `mac/dev` and the Windows installer from `win/dev`, then publishes **one GitHub
-     Release** `vX.Y.Z` titled `Backroom vX.Y.Z` with one installer per platform
-     (`Backroom-X.Y.Z-mac.dmg`, `Backroom.Setup.X.Y.Z.exe`). It fails if either line's version
-     does not match the tag. (GitHub also lists automatic Source code zip/tar.gz links on
-     every release; they are not installers.)
+     from `mac/dev` and, when `win/dev` has the same version, the Windows installer from `win/dev`, then publishes
+     **one GitHub Release** `vX.Y.Z` titled `Backroom vX.Y.Z` with the installers
+     (`Backroom-X.Y.Z-mac.dmg`, and `Backroom.Setup.X.Y.Z.exe` when Windows is included). The macOS job fails if
+     `mac/dev`'s version does not match the tag; without a matching `win/dev` version the Windows job is skipped.
+     (GitHub also lists automatic Source code zip/tar.gz links on every release; they are not installers.)
 - Tags are `vX.Y.Z` only (no `mac-v…` / `win-v…` tags; the old `win-v0.2.2` release is the
   one historical exception). On the Releases page, anyone can pick the version and platform
   installer they want; each installer is standalone.

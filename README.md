@@ -19,7 +19,7 @@ part of Backroom, from installing to merging a task, in Chinese. It also opens i
 ## Download
 Get the newest version from [Releases](https://github.com/hoshea05/backroom/releases/latest):
 - **macOS 14+:** `Backroom-<version>-mac.dmg`
-- **Windows:** `Backroom.Setup.<version>.exe`
+- **Windows:** `Backroom.Setup.<version>.exe` (included in a release when the Windows line has the same version)
 
 Each installer is standalone, so any older version can be installed too. The installers are not
 signed by a registered developer, so the system may warn on first start (macOS: System Settings →
@@ -50,18 +50,27 @@ Both apps do the same.
 - **Triage is the only one you talk to:** say what you want done. It splits the work into tasks, decides who does
   each (coder, researcher, reviewer or tester), and speaks up by itself when there is progress, when something is stuck and when
   it is finished. You answer when it matters and click **Merge**.
-- **Board:** each project's list of what needs you, is under way, comes next, was left for later and is done. A timeline
-  appears only for dates you have named yourself.
+- **Board:** a kanban work tracker with **Needs you**, **Working**, **Next**, **Later** and **Done** side by side, the same
+  lanes as the sidebar; cards open their task when clicked and Later/Done items can be dragged. A timeline appears only for
+  dates you have named yourself.
 - **Tasks:** an agent works in its own git worktree and branch; your project folder stays as it is.
   **Changes** shows the result file by file, a click on a line leaves a comment for the agent, and
-  **Merge** puts it on your branch as one commit (needs git 2.38 or later; nothing is pushed).
+  **Merge** puts it on your branch as one commit (needs git 2.38 or later; nothing is pushed) and removes the task's branch.
+  The Triage chat keeps at most one card, for the task that most needs you; other open tasks live in the sidebar with their
+  state and one line of progress.
 - **Asks only when it matters:** small decisions are its own. After 8 minutes or 150 changed lines
   it compares its work with your request before it goes on, and after 30 minutes without you it waits. Larger tasks
   run in parts, and Backroom runs the project's check after each. **Stops → After every part** waits for you instead.
 - **Effort** is how deep the model thinks: **Auto** rates each message and part, or pick Low, High or Max.
+- **Model choice:** each task and conversation can use **Auto**, **Main** or **Pro** (DeepSeek's `deepseek-v4-pro`). Auto sends
+  clearly hard work to Pro and ordinary work to the main model; Triage assigns Pro to complex tasks and an agent can move
+  the same conversation to Pro for a hard step and back. Other providers and providers without a Pro model never switch.
+- **Project page:** the accepted setup and notes are easy to scan (rules as a list, commands on one line with copy), and a
+  **Progress** tracker keeps your notes with what each task did.
 - **Incognito:** a conversation in General that is not saved and uses no memory. Files it changes
   stay changed, and its cost counts as usual.
-- **Side chat:** ask about a conversation without adding to it.
+- **Side chat:** each conversation and task has its own small side chat with its own saved history, opened from its row in
+  the sidebar (or ⌘; / `/btw`); it sits beside the info panel and never enters the conversation.
 - **Messages while it works** are read after the current step; **Send now** does not wait.
 - **Conversations:** move them between projects, get short AI titles, and
   continue the ones you started in Claude Code (the original is never changed).
@@ -69,7 +78,7 @@ Both apps do the same.
   the project and anything unclear are asked), **Plan**, and **Bypass** (turned on in Settings).
 - **Streaming replies** that fold tool calls into one line, with approval and question cards.
 - **Attachments:** paste, drop or pick images, files and folders.
-- **Info panel:** balance and when it runs out, tokens, cache hits, cost, context with **Compact**,
+- **Info panel:** balance and when it runs out (reacts to today's spending pace as well as the recent average), tokens, cache hits, cost, context with **Compact**,
   running commands with a stop button, and changed files.
 - **Costs and Bill:** every turn with its tokens and cost. Import DeepSeek's monthly export to compare them hour by hour, the
   finest the bill has.
