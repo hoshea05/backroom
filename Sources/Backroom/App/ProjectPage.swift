@@ -472,7 +472,11 @@ private struct ProgressSection: View {
     let project: Project
 
     @State private var notes = ""
-    @State private var loaded = false
+    /// The project whose notes are in `notes`; nil until the first load.
+    @State private var loadedID: UUID?
+    /// Writes typed notes after a short pause instead of on every keystroke.
+    @State private var saveTask: Task<Void, Never>?
+    @FocusState private var typingNotes: Bool
 
     private var theme: AppTheme { .of(colorScheme) }
     private var progress: ProjectProgress { store.progress[project.id] ?? ProjectProgress() }
@@ -489,8 +493,13 @@ private struct ProgressSection: View {
                 Text("Notes").ui(11, .semibold).foregroundStyle(theme.secondary)
                 TextField("What you are working on, what is next…", text: $notes, axis: .vertical)
                     .textFieldStyle(.roundedBorder).lineLimit(3...10).ui(13)
+                    .focused($typingNotes)
                     .onChange(of: notes) { _, new in
-                        if loaded, new != progress.notes { store.saveProgressNotes(new, in: project.id) }
+                        guard loadedID == project.id, new != progress.notes else { return }
+                        scheduleNotesSave(new)
+                    }
+                    .onChange(of: typingNotes) { _, typing in
+                        if !typing { saveNotesNow() }
                     }
             }
             .modifier(PageCard(theme: theme))
@@ -516,9 +525,44 @@ private struct ProgressSection: View {
             }
         }
         .task(id: project.id) {
+            // A project change keeps what was typed for the project shown before.
+            if let old = loadedID, old != project.id { flushNotes(notes, for: old) }
+            saveTask?.cancel()
+            saveTask = nil
             notes = progress.notes
-            loaded = true
+            loadedID = project.id
         }
+        .onDisappear {
+            if let id = loadedID {
+                saveTask?.cancel()
+                saveTask = nil
+                flushNotes(notes, for: id)
+            }
+        }
+    }
+
+    /// Writes the typed notes after a short pause; every keystroke only resets the pause.
+    private func scheduleNotesSave(_ text: String) {
+        saveTask?.cancel()
+        let id = project.id
+        saveTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled else { return }
+            flushNotes(text, for: id)
+        }
+    }
+
+    /// Leaving the field (or the page) writes at once.
+    private func saveNotesNow() {
+        saveTask?.cancel()
+        saveTask = nil
+        guard loadedID == project.id else { return }
+        flushNotes(notes, for: project.id)
+    }
+
+    private func flushNotes(_ text: String, for id: UUID) {
+        let saved = store.progress[id]?.notes ?? ProgressStore.load(id).notes
+        if text != saved { store.saveProgressNotes(text, in: id) }
     }
 
     private func laneHeading(_ text: String, _ count: Int) -> some View {
@@ -530,13 +574,13 @@ private struct ProgressSection: View {
 
     private func taskRow(_ t: WorkTask, entry: ProgressEntry?) -> some View {
         let state = store.taskStates[t.id] ?? store.taskState(t)
-        let what = entry?.what ?? (t.isOpen ? "" : t.request)
+        let what = entry?.what ?? ""
         return Button { store.selection = .task(project: project.id, id: t.id) } label: {
             rowBody(title: t.title, role: store.activeRole(t), dot: state, unread: t.unread,
                     label: state.label, what: what)
         }
         .buttonStyle(.plain)
-        .help("\(state.label)\n\(t.request)")
+        .help("\(state.label) · \(TooltipText.short(t.title, fallback: t.title))")
     }
 
     private func entryRow(_ e: ProgressEntry) -> some View {

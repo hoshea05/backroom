@@ -100,11 +100,15 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   notes and Progress tracker (`Selection.home`). `Sidebar.swift`: project picker and the project's list.
 - `ProjectProgress.swift`: a project's Progress / Notes tracker in `~/.backroom/projects/<id>/progress.json`:
   the owner's notes and one summary per task. `onTurnEnd` gives a `TurnSummary` (`ClaudeSession.swift`,
-  `SessionEvents.turnEnded`): `completed` is false for a stopped, failed, redirected or compacting turn, and
-  `answer` is the last assistant text of that turn alone (Backroom's own blocks stripped). Only a completed turn
-  with a non-empty answer replaces the task's entry (`AppStore.recordProgress`). Every task prompt asks for a
-  short summary in `TaskContext.prompt`. The page lists open tasks by `TaskState.lane` and finished tasks beside
-  the recorded entries; `AppStore.taskLanes` is shared with the sidebar.
+  `SessionEvents.turnEnded`): `completed` is true only for a normally finished turn (not stopped, failed,
+  redirected, compacting, out of limit or wrapped up), `selfStarted` marks a turn Claude Code started itself
+  for background work (not a reply to a handed-over message), and `answer` is only the final assistant reply of
+  that turn (Backroom's own blocks stripped, empty when the final reply is plan-only). Only a completed,
+  non-self-started turn with a non-empty answer replaces the task's entry (`AppStore.recordProgress`);
+  `AppStore.renameProgress` keeps the entry's title in step when the task is renamed or forgotten. Every task
+  prompt asks for a short summary in `TaskContext.prompt`. The page lists open tasks by `TaskState.lane` and
+  finished tasks beside the recorded entries; `AppStore.taskLanes` is shared with the sidebar. Typed notes stay
+  in view state and are written after a short pause or when the field is left.
 - `Dispatch.swift`, `DispatchActions.swift`, `TaskCards.swift`: the project's chat, a `ClaudeSession` with the
   role `triage` (`Project.triageSession`), which hands out work. It ends a turn with a `backroom-work` block:
   new tasks, messages to open tasks, notes. New tasks wait (`WorkTask.queued`) until there is room

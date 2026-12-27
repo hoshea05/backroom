@@ -438,8 +438,9 @@ extension AppStore {
                 $0.unread = self.selection != key
             }
             if let sid = s?.sessionID { self.nameTask(id, session: sid) }
-            // Only a clean turn's own reply: never a stopped, failed, redirected or compacting one.
-            if end.completed, !end.answer.isEmpty {
+            // Only a normally completed, owner-facing turn's own final reply: never a stopped,
+            // failed, redirected, compacting, wrapped-up or background turn.
+            if end.completed, !end.selfStarted, !end.answer.isEmpty {
                 self.recordProgress(taskID: id, title: self.task(id)?.title ?? t.title,
                                     role: self.task(id)?.agentRole ?? t.agentRole, what: end.answer, in: t.projectID)
             }
@@ -464,6 +465,7 @@ extension AppStore {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
         updateTask(id) { $0.title = title; $0.draftTitle = false }
+        if let t = task(id) { renameProgress(taskID: id, title: title, in: t.projectID) }
     }
 
     /// Changes the task's model choice (Auto / Main / Pro). A live idle conversation picks it
@@ -621,6 +623,8 @@ extension AppStore {
     /// Takes a closed task off the list. Its branch and transcript stay.
     func forgetTask(_ id: UUID) {
         guard let t = task(id), !t.isOpen, !taskBusy.contains(id) else { return }
+        // Its progress entry stays; keep the title it has now.
+        renameProgress(taskID: id, title: t.title, in: t.projectID)
         removeSideThread(SideChatKey.task(id))
         allTasks.removeAll { $0.id == id }
         taskStates[id] = nil

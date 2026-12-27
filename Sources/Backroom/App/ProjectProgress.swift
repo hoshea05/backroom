@@ -78,4 +78,15 @@ extension AppStore {
         progress[id] = p
         ProgressStore.save(p, for: id)
     }
+
+    /// Keeps a task's progress entry title in step when the task is renamed or forgotten.
+    func renameProgress(taskID: UUID, title: String, in id: UUID) {
+        guard id != Self.general.id, project(id) != nil else { return }
+        var p = progress[id] ?? ProgressStore.load(id)
+        guard let i = p.entries.firstIndex(where: { $0.taskID == taskID }),
+              p.entries[i].title != title else { return }
+        p.entries[i].title = title
+        progress[id] = p
+        ProgressStore.save(p, for: id)
+    }
 }

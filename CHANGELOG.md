@@ -14,9 +14,9 @@ never rewritten.
   (the mark is hidden from the chat and the session restarts where it was). Other providers and providers without a
   Pro model never change models, and the info panel shows the model in use.
 - Project page: a **Progress** tracker beside **Notes**. Your own progress notes are kept with the project, and open and
-  finished tasks are grouped by lane (Needs you, Working, Next, Finished) with what each did, taken from the agent's last
-  answer after a turn that ended cleanly. A stopped, failed, redirected or compacting turn never replaces it. Every task agent
-  is asked to end with a short summary.
+  finished tasks are grouped by lane (Needs you, Working, Next, Finished) with what each did, taken from the agent's final
+  reply after a turn that ended normally. A stopped, failed, redirected, compacting, wrapped-up, background or notification
+  turn never replaces it, and a plan-only final reply leaves it as it was. Every task agent is asked to end with a short summary.
 ### Changed
 - The Board is a kanban: **Needs you**, **Working**, **Next**, **Later** and **Done** side by side, the same lanes as the
   sidebar, with compact cards (title, role, state and one line of progress) that open the task when clicked. Things on the
@@ -45,6 +45,9 @@ never rewritten.
 - Project page: clearing **Base branch** (in the setup editor or by accepting a setup with none) returns the project to the
   repository's checked-out branch instead of keeping the old one.
 - Hovering a task, a queued message or a board date shows a short one-line tip instead of the whole request or message.
+- Project page **Progress**: notes are saved after a short pause or when you leave the field instead of on every keystroke;
+  a finished task with no summary shows no request text; renaming a task (or Backroom naming it after its first answer)
+  updates its progress entry title.
 - One-line progress skips fenced code blocks and strips `__bold__` and `*italic*` marks. Closed tasks show no progress line.
 
 ## [0.5.0] - 2026-12-25

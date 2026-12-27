@@ -45,7 +45,10 @@ extension ClaudeSession {
     /// A session begins, its history was compacted, or something runs in the background.
     private func noticed(_ o: [String: Any]) {
         // A turn Claude Code starts itself: a message it still had, or background work that ended.
-        if o["subtype"] as? String == "init", !busy, !replaying { beginTurn() }
+        // Only a handed-over message is the owner's; otherwise it is a background turn.
+        if o["subtype"] as? String == "init", !busy, !replaying {
+            beginTurn(selfStarted: !queue.contains(where: \.handedOver))
+        }
         if let sub = o["subtype"] as? String { taskEvent(sub, o) }
         if o["subtype"] as? String == "init", let sid = o["session_id"] as? String {
             sessionID = sid
@@ -284,8 +287,12 @@ extension ClaudeSession {
             else { turnOutcome = wrapUpAt == nil ? .finished : .wrappedUp }
         }
         let failed = (o["is_error"] as? Bool) == true
-        let completed = !wasCompacting && !wasInterrupted && !redirected && !failed && limitReason == nil
-        onTurnEnd?(TurnSummary(completed: completed, answer: completed ? answerInTurn() : ""))
+        // Only a turn that ended normally: not stopped, redirected, failed, compacted, out of
+        // limit or wrapped up.
+        let completed = !wasCompacting && !wasInterrupted && !redirected && !failed
+            && limitReason == nil && turnOutcome == .finished
+        onTurnEnd?(TurnSummary(completed: completed, selfStarted: turnSelfStarted,
+                               answer: completed ? answerInTurn() : ""))
         if let mu = o["modelUsage"] as? [String: [String: Any]] {
             addCost(o, began: began)
             let w = mu.values.compactMap { $0["contextWindow"] as? Int }.max() ?? 0

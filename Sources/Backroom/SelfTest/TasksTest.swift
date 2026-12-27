@@ -89,6 +89,27 @@ extension SelfTest {
           *quiet-fail*)
             echo '{"type":"result","subtype":"error_during_execution","is_error":true,"modelUsage":{}}'
             continue;;
+          *silent-turn*)
+            echo '{"type":"result","subtype":"success","is_error":false,"modelUsage":{}}'
+            continue;;
+          *narration-plan*)
+            printf '%s\n' '{"type":"assistant","message":{"id":"m'"$n"'-n","content":[{"type":"text","text":"Looking at the code first."}],"usage":{"input_tokens":1}}}'
+            printf '%s\n' '{"type":"assistant","message":{"id":"m'"$n"'-p","content":[{"type":"text","text":"```backroom-plan\n{\"parts\":[{\"title\":\"Only\",\"files\":[\"a.txt\"]}]}\n```"}],"usage":{"input_tokens":1}}}'
+            echo '{"type":"result","subtype":"success","is_error":false,"modelUsage":{}}'
+            continue;;
+          *wrap-turn*)
+            sleep 0.5
+            printf '%s\n' '{"type":"assistant","message":{"id":"m'"$n"'-w","content":[{"type":"text","text":"Wrapped up early."}],"usage":{"input_tokens":1}}}'
+            echo '{"type":"result","subtype":"success","is_error":false,"modelUsage":{}}'
+            continue;;
+          *background-turn*)
+            printf '%s\n' '{"type":"assistant","message":{"id":"m'"$n"'-b1","content":[{"type":"text","text":"Done on the request."}],"usage":{"input_tokens":1}}}'
+            echo '{"type":"result","subtype":"success","is_error":false,"modelUsage":{}}'
+            sleep 0.3
+            echo '{"type":"system","subtype":"init","session_id":"SESSION-'$(basename "$PWD")'","slash_commands":[]}'
+            printf '%s\n' '{"type":"assistant","message":{"id":"m'"$n"'-b2","content":[{"type":"text","text":"Background job finished."}],"usage":{"input_tokens":1}}}'
+            echo '{"type":"result","subtype":"success","is_error":false,"modelUsage":{}}'
+            continue;;
           *interrupt*)
             echo '{"type":"assistant","message":{"id":"m'"$n"'-cut","content":[{"type":"text","text":"cut off"}],"usage":{"input_tokens":1}}}'
             if [ "$redir" = 1 ]; then redir=0
@@ -209,19 +230,45 @@ extension SelfTest {
             threeSession.send("quiet-fail", effort: .steps, provider: provider)
             await wait("an error without a reply ends") { !threeSession.busy && store.task(three)?.wasRunning == false }
             check("an error without a reply does not re-record an earlier answer", entry(three) == clean, "\(String(describing: entry(three)))")
+            threeSession.send("silent-turn", effort: .steps, provider: provider)
+            await wait("a clean turn without a reply ends") { !threeSession.busy && store.task(three)?.wasRunning == false }
+            check("a clean turn without a reply does not reuse an earlier answer", entry(three) == clean, "\(String(describing: entry(three)))")
+            threeSession.send("narration-plan", effort: .steps, provider: provider)
+            await wait("a plan-only turn ends") { !threeSession.busy && store.task(three)?.wasRunning == false
+                && threeSession.items.contains { if case .assistant(_, let t) = $0 { return t.contains("backroom-plan") }; return false } }
+            check("a plan-only final reply does not reuse earlier narration", entry(three) == clean, "\(String(describing: entry(three)))")
             threeSession.send("/compact", effort: .steps, provider: provider)
             await wait("the compacting turn ends") { !threeSession.busy && store.task(three)?.wasRunning == false
                 && threeSession.items.last.map { if case .assistant(_, let t) = $0 { return t.contains("compacted answer") }; return false } == true }
             check("a compacting turn leaves progress as it was", entry(three) == clean, "\(String(describing: entry(three)))")
+            threeSession.send("wrap-turn", effort: .steps, provider: provider)
+            threeSession.wrapUpAt = Date()
+            await wait("the wrap-up turn ends") { !threeSession.busy && threeSession.turnOutcome == .wrappedUp }
+            check("a wrap-up turn leaves progress as it was", threeSession.turnOutcome == .wrappedUp && entry(three) == clean,
+                  "\(String(describing: entry(three)))")
+            threeSession.send("background-turn", effort: .steps, provider: provider)
+            await wait("the background turn ends") { !threeSession.busy && store.task(three)?.wasRunning == false
+                && threeSession.items.contains { if case .assistant(_, let t) = $0 { return t.contains("Background job finished.") }; return false } }
+            let latest = entry(three)
+            check("the owner turn records its reply", latest?.what == "Done on the request.", "\(String(describing: latest))")
+            check("a turn Claude Code started itself does not replace it", latest?.what != "Background job finished."
+                  && latest?.what == "Done on the request.", "\(String(describing: latest))")
             threeSession.send("hold-turn", effort: .steps, provider: provider)
             await wait("the redirected turn holds") { threeSession.busy }
             threeSession.send("redirect-me", effort: .steps, provider: provider)
             threeSession.sendQueuedNow()
             await wait("the redirected turn ends") { !threeSession.busy && store.task(three)?.wasRunning == false
                 && threeSession.queue.contains { $0.text == "redirect-me" } }
-            check("a redirected turn leaves progress as it was", entry(three) == clean, "\(String(describing: entry(three)))")
+            check("a redirected turn leaves progress as it was", entry(three) == latest, "\(String(describing: entry(three)))")
+            store.renameTask(three, to: "Renamed task")
+            check("renaming the task updates its progress entry title", entry(three)?.title == "Renamed task"
+                  && entry(three)?.what == "Done on the request.", "\(String(describing: entry(three)))")
             await store.discardTask(three)
-            check("the recorded summary stays with a closed task", entry(three)?.what == "Finished: cleaned the code.")
+            check("the recorded summary stays with a closed task", entry(three)?.what == "Done on the request."
+                  && entry(three)?.title == "Renamed task")
+            store.forgetTask(three)
+            check("forgetting the task keeps its progress entry with the new title", entry(three)?.title == "Renamed task"
+                  && entry(three)?.what == "Done on the request.", "\(String(describing: entry(three)))")
 
             // Closing while the setup command still runs stops it.
             store.projects[0].setupCommand = "sleep 60; echo late > late.txt"

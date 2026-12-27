@@ -48,11 +48,13 @@ struct BackgroundTask {
     var steps: [String] = []
 }
 
-/// How a turn ended, given to `onTurnEnd`: `completed` is false when the turn was stopped,
-/// redirected, failed or was a compaction; `answer` is the last text the agent wrote in that
-/// turn alone, never an earlier turn's.
+/// How a turn ended, given to `onTurnEnd`: `completed` is true only when the turn ended normally
+/// (not stopped, redirected, failed, wrapped up, or a compaction); `selfStarted` is true for a
+/// turn Claude Code started itself (background work that ended) rather than a reply to a message;
+/// `answer` is the last text the agent wrote in that turn alone, never an earlier turn's.
 struct TurnSummary: Equatable {
     let completed: Bool
+    let selfStarted: Bool
     let answer: String
 }
 
@@ -153,6 +155,9 @@ final class ClaudeSession: ObservableObject {
     var turnStart: Date?
     /// First item of the running turn, so its answer never comes from an earlier turn.
     private var turnFirstItem = 0
+    /// The running turn was started by Claude Code itself (background work that ended), not by
+    /// a message from the owner or Backroom.
+    private(set) var turnSelfStarted = false
     /// Model steps (main-thread calls) in this turn, and a running average for Auto compact.
     var stepIDs: Set<String> = []
     var stepsPerTurn = 15.0
@@ -725,8 +730,9 @@ final class ClaudeSession: ObservableObject {
         }
     }
 
-    func beginTurn() {
+    func beginTurn(selfStarted: Bool = false) {
         busy = true
+        turnSelfStarted = selfStarted
         turnStart = Date()
         turnFirstItem = items.count
         lastUsed = Date()
@@ -738,17 +744,16 @@ final class ClaudeSession: ObservableObject {
         watchLimit()
     }
 
-    /// The last text the agent wrote in the turn that just ended, never an earlier turn's.
-    /// Backroom's own blocks (e.g. a plan) are left out.
+    /// The final assistant reply of the turn that just ended, never an earlier turn's and never an
+    /// earlier message in the same turn. Backroom's own blocks (e.g. a plan) are left out; a
+    /// plan-only final reply has no answer.
     func answerInTurn() -> String {
         guard turnFirstItem < items.count else { return "" }
-        for item in items[turnFirstItem...].reversed() {
-            if case .assistant(_, let text) = item {
-                let shown = TaskPlan.visible(text).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !shown.isEmpty { return shown }
-            }
-        }
-        return ""
+        guard let last = items[turnFirstItem...].last(where: {
+            if case .assistant(_, _) = $0 { return true }
+            return false
+        }), case .assistant(_, let text) = last else { return "" }
+        return TaskPlan.visible(text).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// The plan in the last turn's text, handed out once.
