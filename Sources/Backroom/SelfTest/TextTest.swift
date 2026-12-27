@@ -37,6 +37,18 @@ extension SelfTest {
         check("a role with something missing", team?.roles.count == 1 && team?.roles.first?.tools == ["Read", "Grep"]
               && team?.roles.first?.description == "Check the rules.")
 
+        // One line of progress for a task row or card.
+        let long = AppStore.oneLine(String(repeating: "x", count: 200))
+        check("a long progress line is cut short", long.count == 141 && long.hasSuffix("…"), long)
+        check("a fenced code block is skipped",
+              AppStore.oneLine("```swift\nlet road = 1\n```\nDone: fixed the road.") == "Done: fixed the road.",
+              AppStore.oneLine("```swift\nlet road = 1\n```\nDone: fixed the road."))
+        check("an unclosed fence skips the rest", AppStore.oneLine("```swift\nlet road = 1").isEmpty)
+        check("a quoted fence is skipped too", AppStore.oneLine("> ```\n> code\n> ```\nReal line") == "Real line")
+        check("bold and italic marks are removed",
+              AppStore.oneLine("__Done__ and *fixed* the road.") == "Done and fixed the road.",
+              AppStore.oneLine("__Done__ and *fixed* the road."))
+        check("a line that is only marks gives nothing", AppStore.oneLine("** **\nReal line") == "Real line")
         // Tooltips hold one short plain line, never a whole request.
         check("a tooltip is one plain line", TooltipText.short("# Fix **the** [login](x) bug\n\nMore text\nAgain") == "Fix the login bug")
         check("list and quote marks go too", TooltipText.short("  \n> - [x] `one` _two_ three") == "one two three")

@@ -100,10 +100,9 @@ struct SidebarView: View {
                 .help("What is done, under way and still to do")
             row("Project", icon: "folder", selected: store.selection == .home(project: p.id)) { store.selection = .home(project: p.id) }
             let lanes = store.taskLanes(in: p.id)
-            group("Needs you", lanes.needsYou)
-            group("Working", lanes.working)
-            // The one that starts first on top.
-            group("Next", lanes.next)
+            lane("Needs you", lanes.needsYou)
+            lane("Working", lanes.working)
+            lane("Next", lanes.next)
         } else {
             newButton(p)
             row("New Incognito Session", icon: "eye.slash", selected: false) { store.newIncognito() }
@@ -132,10 +131,10 @@ struct SidebarView: View {
     }
 
     @ViewBuilder
-    private func group(_ title: String, _ list: [WorkTask]) -> some View {
-        if !list.isEmpty {
+    private func lane(_ title: String, _ tasks: [WorkTask]) -> some View {
+        if !tasks.isEmpty {
             label(title)
-            ForEach(list) { taskRow($0) }
+            ForEach(tasks) { taskRow($0) }
         }
     }
 
@@ -199,11 +198,26 @@ struct SidebarView: View {
     private func taskRow(_ t: WorkTask) -> some View {
         let sel = Selection.task(project: t.projectID, id: t.id)
         let state = store.taskStates[t.id] ?? store.taskState(t)
-        return HStack(spacing: 7) {
-            TaskDot(state: state, unread: t.unread).frame(width: 16)
-            Text(t.title).ui(13).foregroundStyle(theme.text).lineLimit(1)
-            Spacer(minLength: 0)
-            SideBubble(active: store.selection == sel && store.sideChatOpen) { store.openSideChat(sel); focused = true }
+        let role = store.activeRole(t)
+        let progress = store.taskRowLine(t)
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 7) {
+                TaskDot(state: state, unread: t.unread).frame(width: 16)
+                Text(t.title).ui(13).foregroundStyle(theme.text).lineLimit(1)
+                Spacer(minLength: 0)
+                SideBubble(active: store.selection == sel && store.sideChatOpen) { store.openSideChat(sel); focused = true }
+            }
+            HStack(spacing: 5) {
+                RoleTag(role: role)
+                Text(state.label).ui(11)
+                    .foregroundStyle(state == .waiting ? theme.secondary : TaskDot.color(state, theme: theme))
+                    .lineLimit(1)
+            }
+            .padding(.leading, 23)
+            if !progress.isEmpty {
+                Text(progress).ui(11).foregroundStyle(theme.secondary).lineLimit(1)
+                    .padding(.leading, 23)
+            }
         }
         .modifier(RowChrome(selected: store.selection == sel, look: look, leading: 10))
         .onTapGesture { store.selection = sel; focused = true }
@@ -316,7 +330,6 @@ struct SidebarView: View {
         let p = project
         var out: [Selection] = []
         if p.id != AppStore.general.id { out += [store.chatSelection(p.id), .board(project: p.id), .home(project: p.id)] }
-        // As the groups show them.
         out += store.taskLanes(in: p.id).all.map { .task(project: p.id, id: $0.id) }
         if p.id == AppStore.general.id { out += store.incognito.map { .incognito(token: $0) } }
         if let cur = store.selection, case .newTask(let pid, _) = cur, pid == p.id, !store.isTriage(cur) { out.append(cur) }
@@ -547,6 +560,7 @@ struct RoleTag: View {
         .padding(.horizontal, 5).padding(.vertical, 1)
         .background(RoundedRectangle(cornerRadius: 4).fill(role.tint.opacity(0.14)))
         .lineLimit(1)
+        .fixedSize()
     }
 }
 

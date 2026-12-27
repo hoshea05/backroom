@@ -22,7 +22,7 @@ struct TaskDot: View {
         Circle().fill(state == .ready && !unread ? theme.secondary.opacity(0.6) : Self.color(state, theme: theme))
             .overlay { if state == .discarded || state == .waiting { Circle().stroke(theme.secondary, lineWidth: 1.5) } }
             .frame(width: 7, height: 7)
-            .accessibilityLabel(state.label)
+            .accessibilityHidden(true)
     }
 }
 

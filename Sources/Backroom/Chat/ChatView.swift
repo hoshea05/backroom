@@ -46,6 +46,10 @@ struct ChatView: View {
                 // Also while looking at the changes: the agent waits for the answer.
                 PendingRequest(session: session)
                 if isMain, session.pending.isEmpty { TaskQuestions(projectID: project.id) }
+                if isMain {
+                    TriageTaskCard(projectID: project.id, follow: follow,
+                                   excluded: session.pending.isEmpty ? store.taskWithQuestion(in: project.id)?.id : nil)
+                }
                 if !showChanges { composer }
             }
             if store.sideChatOpen {

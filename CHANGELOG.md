@@ -35,10 +35,17 @@ never rewritten.
 - Info panel: **Est. runs out in** reacts to spending the same day. The estimate uses the
   faster of today's run rate (today's spend over the elapsed part of today, ignored in the
   first hour) and the recent daily average; when today's pace wins, the detail line shows both.
+- The Triage chat no longer stacks a card for every open task under the conversation. It shows at most one card above the
+  input, for the task that most needs you (a question, a stopped turn, failed setup, or ready work). Working and Next tasks
+  live in the sidebar, each row with title, state, role and one short line of the latest progress; clicking opens the task.
+- The task card shows what the task needs first (its question, a waiting plan, ready work or setup error, with a ready
+  card's file and line summary) and never duplicates the question shown above the input. **Next** in the sidebar now
+  holds ready work as well as queued tasks.
 ### Fixed
 - Project page: clearing **Base branch** (in the setup editor or by accepting a setup with none) returns the project to the
   repository's checked-out branch instead of keeping the old one.
 - Hovering a task, a queued message or a board date shows a short one-line tip instead of the whole request or message.
+- One-line progress skips fenced code blocks and strips `__bold__` and `*italic*` marks. Closed tasks show no progress line.
 
 ## [0.5.0] - 2026-12-25
 ### Added

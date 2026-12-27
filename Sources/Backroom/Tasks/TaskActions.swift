@@ -102,9 +102,11 @@ private final class OutputTail: @unchecked Sendable {
 
 /// Open tasks split into the sidebar's lanes, in the order they are shown.
 struct TaskLanes {
+    /// Tasks that block on the owner: a question, a stopped turn or a failed setup.
     var needsYou: [WorkTask] = []
+    /// Tasks an agent is working on now, including one whose copy of the code is being made.
     var working: [WorkTask] = []
-    /// Oldest first: the one that starts first is at the top.
+    /// Ready work waiting for the owner's next look, then queued tasks, oldest first.
     var next: [WorkTask] = []
     var isEmpty: Bool { needsYou.isEmpty && working.isEmpty && next.isEmpty }
     var all: [WorkTask] { needsYou + working + next }
@@ -126,19 +128,138 @@ extension AppStore {
             .sorted { ($0.closedAt ?? $0.createdAt) > ($1.closedAt ?? $1.createdAt) }
     }
 
-    /// The project's open tasks grouped by `TaskState.lane`.
+    /// The project's open tasks in the sidebar's lanes: those that need the owner, ones at work,
+    /// and ready work or queued tasks that come next.
     func taskLanes(in projectID: UUID) -> TaskLanes {
         var lanes = TaskLanes()
-        for t in tasks(in: projectID, open: true) {
-            switch (taskStates[t.id] ?? taskState(t)).lane {
+        let open = tasks(in: projectID, open: true)
+        func state(_ t: WorkTask) -> TaskState { taskStates[t.id] ?? taskState(t) }
+        for t in open {
+            let s = state(t)
+            switch s.lane {
             case .needsYou: lanes.needsYou.append(t)
             case .working: lanes.working.append(t)
-            case .next: lanes.next.append(t)
-            case nil: break
+            case .next where s == .ready: lanes.next.append(t)
+            case .next, nil: break
             }
         }
-        lanes.next.reverse()
+        // Queued tasks in the order they will start.
+        for t in open.reversed() where state(t) == .waiting { lanes.next.append(t) }
         return lanes
+    }
+
+    /// The task whose question or approval waits above Triage's input, picked the same way as
+    /// the card below it.
+    func taskWithQuestion(in projectID: UUID) -> WorkTask? {
+        ownerTask(in: projectID) { liveTaskSession($0)?.pending.isEmpty == false }
+    }
+
+    /// The one card above Triage's input: the task that most needs the owner now, leaving out
+    /// a task whose question is already shown above the input.
+    func taskNeedingOwner(in projectID: UUID, excluding excluded: UUID? = nil) -> WorkTask? {
+        ownerTask(in: projectID) { $0.id != excluded }
+    }
+
+    /// The open task that most needs the owner: a question, a stopped turn, a failed setup, then
+    /// ready work. Among equals the newest comes first, like `tasks(in:open:)`.
+    private func ownerTask(in projectID: UUID, where ok: (WorkTask) -> Bool) -> WorkTask? {
+        let order: [TaskState] = [.needsYou, .interrupted, .setupFailed, .ready]
+        var best: (task: WorkTask, rank: Int)?
+        for t in tasks(in: projectID, open: true) where ok(t) {
+            let state = taskStates[t.id] ?? taskState(t)
+            guard let rank = order.firstIndex(of: state) else { continue }
+            if best == nil || rank < best!.rank { best = (t, rank) }
+        }
+        return best?.task
+    }
+
+    /// The latest thing the agent said, as one plain line. Empty when there is none yet.
+    func taskProgressLine(_ t: WorkTask) -> String {
+        var line = Self.oneLine(liveTaskSession(t).flatMap { lastWords(of: $0) } ?? "")
+        if line.isEmpty { line = Self.oneLine(progress[t.projectID]?.entries.first { $0.taskID == t.id }?.what ?? "") }
+        if line.isEmpty { line = Self.oneLine(t.lastWords ?? "") }
+        if line.isEmpty, let plan = t.plan, plan.parts.count > 1, let part = plan.part {
+            let title = Self.oneLine(part.title)
+            if !title.isEmpty { line = "Part \(plan.current + 1) of \(plan.parts.count): \(title)" }
+        }
+        return line
+    }
+
+    /// The progress line under a sidebar task row; closed tasks show none.
+    func taskRowLine(_ t: WorkTask) -> String {
+        t.isOpen ? taskProgressLine(t) : ""
+    }
+
+    /// What Triage's task card says under the title. What the task asks of the owner comes
+    /// first (its question, a waiting plan, a failed setup's error, a stopped turn); ready work
+    /// shows its latest progress and change summary.
+    func taskCardLine(_ t: WorkTask, state: TaskState) -> String {
+        switch state {
+        case .needsYou:
+            return "It has a question for you."
+        case .ready:
+            if let waits = t.plan?.waitsFor, !waits.isEmpty { return waits }
+            let lines = [taskProgressLine(t), taskChangesLine(t)].filter { !$0.isEmpty }
+            return lines.isEmpty ? "Its work is ready for you." : lines.joined(separator: "\n")
+        case .interrupted:
+            return "It was stopped in the middle of its work."
+        case .setupFailed:
+            let error = t.setupError?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return error.isEmpty ? "Setting it up failed." : error
+        default:
+            return taskProgressLine(t)
+        }
+    }
+
+    /// "3 files changed, +12 −4" for a ready task, once its changes have been read.
+    private func taskChangesLine(_ t: WorkTask) -> String {
+        guard let changes = taskChanges[t.id] else { return "" }
+        let n = changes.files.count
+        if n == 0 { return "No files changed." }
+        let lines = [changes.added > 0 ? "+\(changes.added)" : "", changes.deleted > 0 ? "−\(changes.deleted)" : ""]
+            .filter { !$0.isEmpty }.joined(separator: " ")
+        return "\(n) file\(n == 1 ? "" : "s") changed" + (lines.isEmpty ? "" : ", " + lines)
+    }
+
+    /// The first real line of a text, without Markdown marks, cut to `limit`. Fenced code
+    /// blocks are skipped.
+    static func oneLine(_ text: String, limit: Int = 140) -> String {
+        var inFence = false
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            let probe = Self.unquoted(line)
+            if probe.hasPrefix("```") || probe.hasPrefix("~~~") {
+                inFence.toggle()
+                continue
+            }
+            if inFence { continue }
+            var clean = line
+            while let c = clean.first, "#*>-•` _".contains(c) { clean.removeFirst() }
+            clean = Self.stripMarks(clean).trimmingCharacters(in: .whitespaces)
+            guard !clean.isEmpty else { continue }
+            return clean.count > limit
+                ? String(clean.prefix(limit)).trimmingCharacters(in: .whitespaces) + "…"
+                : clean
+        }
+        return ""
+    }
+
+    /// A line without leading blockquote marks, so `> ```swift` is seen as a fence.
+    private static func unquoted(_ line: String) -> String {
+        var s = line
+        while s.hasPrefix(">") {
+            s.removeFirst()
+            s = s.trimmingCharacters(in: .whitespaces)
+        }
+        return s
+    }
+
+    /// Drops the Markdown emphasis and code marks from one line of text.
+    private static func stripMarks(_ line: String) -> String {
+        line.replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "__", with: "")
+            .replacingOccurrences(of: "*", with: "")
+            .replacingOccurrences(of: "`", with: "")
     }
 
     func updateTask(_ id: UUID, _ change: (inout WorkTask) -> Void) {

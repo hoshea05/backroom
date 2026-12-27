@@ -1,21 +1,31 @@
 import SwiftUI
 
-/// Under the project's chat: every open task, how far it is, and what the owner can do with it.
-struct TaskCards: View {
+/// Above Triage's input: the one task that most needs the owner now — a question, a stopped turn,
+/// a failed setup, or else ready work. Working and Next tasks stay in the sidebar; the
+/// conversation never stacks a card for each task.
+struct TriageTaskCard: View {
     @EnvironmentObject var store: AppStore
     let projectID: UUID
     let follow: ScrollFollow
+    /// The task whose question is already shown above the input, so its card is left out.
+    var excluded: UUID? = nil
 
     var body: some View {
-        // In the order they were handed out, like the chat itself.
-        let tasks = Array(store.tasks(in: projectID, open: true).reversed())
-        let cards = tasks.map { TaskCard(store: store, task: $0, state: store.taskStates[$0.id] ?? store.taskState($0), facts: facts($0)) }
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(cards, id: \.task.id) { $0.equatable() }
+        if let task = store.taskNeedingOwner(in: projectID, excluding: excluded) {
+            let state = store.taskStates[task.id] ?? store.taskState(task)
+            let facts = facts(task)
+            let card = TaskCard(store: store, task: task, state: state, facts: facts)
+            card
+                .id(task.id)
+                // The card sits outside the transcript: when it appears, changes task or grows,
+                // keep the newest message in view if the reader is at the bottom.
+                .onAppear { follow.pin() }
+                .onChange(of: signature(task, state: state, card: card, facts: facts)) { follow.pin() }
+                .task(id: task.id) { await store.loadChanges(task.id) }
+                .frame(maxWidth: ChatLayout.width)
+                .padding(.horizontal, 28).padding(.top, 6)
+                .frame(maxWidth: .infinity)
         }
-        // Follows a card that appears or grows, as long as the reader is at the bottom.
-        .onChange(of: cards.map(\.height)) { follow.pin() }
-        .task(id: tasks.map(\.id)) { for t in tasks { await store.loadChanges(t.id) } }
     }
 
     private func facts(_ t: WorkTask) -> TaskCard.Facts {
@@ -23,6 +33,12 @@ struct TaskCards: View {
         return .init(files: changes?.files.count, added: changes?.added ?? 0, deleted: changes?.deleted ?? 0,
                      blockers: store.blockers(t).map(\.title), away: store.ownerIsAway(projectID), busy: store.taskBusy.contains(t.id),
                      role: store.activeRole(t))
+    }
+
+    /// Changes when the card gets another height: another task, detail or button.
+    private func signature(_ t: WorkTask, state: TaskState, card: TaskCard, facts: TaskCard.Facts) -> String {
+        "\(t.id)|\(t.title)|\(state.label)|\(card.detail)|\(facts.files ?? -1)|\(facts.added)|\(facts.deleted)|"
+            + "\(facts.busy)|\(facts.role.rawValue)|\(t.unread)|\(t.plan?.waitsFor ?? "")"
     }
 }
 
@@ -48,9 +64,6 @@ struct TaskCard: View, Equatable {
         a.task == b.task && a.state == b.state && a.facts == b.facts
     }
 
-    /// Changes when the card gets another height.
-    var height: String { "\(task.id)\(state)\(facts.files ?? 0 > 0)\(task.lastWords?.count ?? 0)\(task.plan?.waitsFor ?? "")" }
-
     private var theme: AppTheme { .of(colorScheme) }
     private var changed: Bool { (facts.files ?? 0) > 0 }
     private var atWork: Bool { state == .working || state == .settingUp }
@@ -58,11 +71,13 @@ struct TaskCard: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                TaskDot(state: state, unread: true)
+                TaskDot(state: state, unread: task.unread)
                 Text(task.title).ui(14, .semibold).foregroundStyle(theme.text).lineLimit(1)
                 Spacer(minLength: 8)
+                RoleTag(role: facts.role)
                 Text(facts.busy ? "One moment…" : state.label).ui(12)
                     .foregroundStyle(state == .waiting ? theme.secondary : atWork ? theme.accent : TaskDot.color(state, theme: theme))
+                    .fixedSize()
             }
             if !detail.isEmpty {
                 Text(detail).ui(13).foregroundStyle(theme.secondary).lineSpacing(3).lineLimit(3)
@@ -78,7 +93,7 @@ struct TaskCard: View, Equatable {
         .help("Click to see its work")
     }
 
-    private var detail: String {
+    var detail: String {
         switch state {
         case .waiting:
             if !facts.blockers.isEmpty { return "Starts after " + facts.blockers.map { "\u{201C}\($0)\u{201D}" }.joined(separator: " and ") + " is merged." }
@@ -87,22 +102,10 @@ struct TaskCard: View, Equatable {
         case .working:
             var out = facts.role == task.agentRole ? "" : "\(facts.role.label) is looking at it. "
             if let plan = task.plan, plan.parts.count > 1, let part = plan.part { out += "Part \(plan.current + 1) of \(plan.parts.count): \(part.title)" }
-            return out.isEmpty ? words : out
-        case .needsYou: return "It has a question, see below."
-        case .interrupted: return "It was stopped in the middle of its work."
-        case .setupFailed: return task.setupError ?? ""
-        case .ready where task.plan?.waitsFor != nil: return task.plan?.waitsFor ?? ""
-        case .ready:
-            let n = facts.files ?? 0
-            let lines = [facts.added > 0 ? "+\(facts.added)" : "", facts.deleted > 0 ? "−\(facts.deleted)" : ""].filter { !$0.isEmpty }.joined(separator: " ")
-            let files = n == 0 ? "No files changed." : "\(n) file\(n == 1 ? "" : "s") changed" + (lines.isEmpty ? "" : ", " + lines)
-            return (words.isEmpty ? "" : words + "\n") + files
-        case .discarded, .done, .merged: return ""
+            return out
+        default: return store.taskCardLine(task, state: state)
         }
     }
-
-    /// What was asked, until the agent has said something itself; one paragraph at most.
-    private var words: String { task.summary }
 
     private var hasButtons: Bool {
         switch state {
@@ -144,8 +147,7 @@ struct TaskQuestions: View {
     let projectID: UUID
 
     var body: some View {
-        if let t = store.tasks(in: projectID, open: true).last(where: { store.liveTaskSession($0)?.pending.isEmpty == false }),
-           let session = store.liveTaskSession(t) {
+        if let t = store.taskWithQuestion(in: projectID), let session = store.liveTaskSession(t) {
             PendingRequest(session: session, title: t.title).id(t.id)
         }
     }

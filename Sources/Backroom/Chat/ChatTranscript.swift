@@ -62,7 +62,6 @@ struct ChatTranscript: View {
                             Text("Working…").ui(13).foregroundStyle(.secondary)
                         }
                     }
-                    if session.role == .triage, !session.loading { TaskCards(projectID: project.id, follow: follow) }
                 }
                 Color.clear.frame(height: 20).id("bottom")   // the margin below the newest message
                 }

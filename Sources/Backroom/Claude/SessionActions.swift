@@ -106,7 +106,12 @@ extension AppStore {
                 s.watchScheduled = false
                 if case .task(_, let id) = sel { self?.refreshTaskState(id) }
                 // The sidebar only hears about what it shows.
-                let now = "\(s.pending.isEmpty)|\(s.isThinking)|\(s.activeRole ?? "")"
+                var now = "\(s.pending.isEmpty)|\(s.isThinking)|\(s.activeRole ?? "")"
+                if case .task(_, let id) = sel, let self, let t = self.task(id) {
+                    // The row's progress line follows the task's last words while it streams.
+                    let live = self.lastWords(of: s) ?? ""
+                    now += "|\(t.lastWords ?? "")|\(live.count):\(live.hashValue)"
+                }
                 if s.shownActivity != now { s.shownActivity = now; self?.activity += 1 }
             }
         }

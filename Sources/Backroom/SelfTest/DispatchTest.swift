@@ -106,6 +106,90 @@ extension SelfTest {
         }
 
         Task { @MainActor in
+            // Lanes, the one card above the input and the one-line progress of a row.
+            func laneTask(_ title: String, _ request: String) -> WorkTask {
+                WorkTask(projectID: id, title: title, request: request, projectPath: main, repo: main, subdir: "",
+                         baseBranch: "trunk", branch: "backroom/" + UUID().uuidString.prefix(6).lowercased(),
+                         worktree: root + "/wt-" + UUID().uuidString, effort: Effort.natural.rawValue)
+            }
+            var needTask = laneTask("Fix the road", "Fix the north road")
+            let readyTask = laneTask("Build the map", "Build the map"),
+                workingTask = laneTask("Draft", "Draft"),
+                queuedTask = laneTask("Later work", "Later work")
+            var closedTask = laneTask("Merged road", "Merged road\nsecond line")
+            closedTask.phase = .merged
+            closedTask.lastWords = "**Done**: merged the road."
+            needTask.lastWords = "**Done**: fixed the north road.\nA second line."
+            store.allTasks += [needTask, readyTask, workingTask, queuedTask, closedTask]
+            store.taskStates[needTask.id] = .needsYou
+            store.taskStates[readyTask.id] = .ready
+            store.taskStates[workingTask.id] = .working
+            store.taskStates[queuedTask.id] = .waiting
+            let lanes = store.taskLanes(in: id)
+            check("tasks split into needs-you, working and next lanes",
+                  Set(lanes.needsYou.map(\.id)) == [needTask.id]
+                  && Set(lanes.working.map(\.id)) == [workingTask.id]
+                  && Set(lanes.next.map(\.id)) == [readyTask.id, queuedTask.id],
+                  "\(lanes.needsYou.map(\.title)) / \(lanes.working.map(\.title)) / \(lanes.next.map(\.title))")
+            check("ready and queued work both have a real Next lane",
+                  lanes.next.contains { $0.id == readyTask.id } && lanes.next.contains { $0.id == queuedTask.id })
+            check("only the most urgent task needs the owner above the input",
+                  store.taskNeedingOwner(in: id)?.id == needTask.id, store.taskNeedingOwner(in: id)?.title ?? "nil")
+            check("a task already shown by its question is left out of the card",
+                  store.taskNeedingOwner(in: id, excluding: needTask.id)?.id == readyTask.id)
+            check("no task with a live question yet", store.taskWithQuestion(in: id) == nil)
+            store.taskStates[needTask.id] = .interrupted
+            check("a stopped task is still the one that needs the owner",
+                  store.taskNeedingOwner(in: id)?.id == needTask.id)
+            store.taskStates[needTask.id] = .needsYou
+            check("a row shows one plain line of the latest progress",
+                  store.taskRowLine(needTask) == "Done: fixed the north road.", store.taskRowLine(needTask))
+            check("without progress the row shows no line", store.taskRowLine(workingTask).isEmpty, store.taskRowLine(workingTask))
+            check("a closed task's row shows no progress line", store.taskRowLine(closedTask).isEmpty, store.taskRowLine(closedTask))
+            check("the card shows what the task needs when it has no progress yet",
+                  store.taskCardLine(workingTask, state: .needsYou) == "It has a question for you."
+                  && store.taskCardLine(workingTask, state: .ready) == "Its work is ready for you."
+                  && store.taskCardLine(workingTask, state: .interrupted) == "It was stopped in the middle of its work."
+                  && store.taskCardLine(workingTask, state: .setupFailed) == "Setting it up failed.",
+                  store.taskCardLine(workingTask, state: .needsYou))
+            check("the task's question wins over old progress on the card",
+                  store.taskCardLine(needTask, state: .needsYou) == "It has a question for you.", store.taskCardLine(needTask, state: .needsYou))
+            check("a stopped turn wins over old progress on the card",
+                  store.taskCardLine(needTask, state: .interrupted) == "It was stopped in the middle of its work.")
+            var failedTask = workingTask
+            failedTask.lastWords = "Old progress."
+            failedTask.setupError = "The setup command failed (exit 1): npm ci"
+            check("a failed setup shows its error before old progress",
+                  store.taskCardLine(failedTask, state: .setupFailed) == "The setup command failed (exit 1): npm ci",
+                  store.taskCardLine(failedTask, state: .setupFailed))
+            failedTask.setupError = nil
+            check("without the error the card says setup failed",
+                  store.taskCardLine(failedTask, state: .setupFailed) == "Setting it up failed.")
+            var planTask = laneTask("Plan road", "Plan road")
+            planTask.lastWords = "Old progress."
+            planTask.plan = TaskPlan(parts: [.init(title: "a"), .init(title: "b")])
+            check("a waiting plan wins over old progress on the card",
+                  store.taskCardLine(planTask, state: .ready) == "Its plan waits for you.",
+                  store.taskCardLine(planTask, state: .ready))
+            var changedTask = laneTask("Changed road", "Changed road")
+            store.taskChanges[changedTask.id] = TaskChanges(files: [.init(path: "a.txt", added: 3, deleted: 1),
+                                                                     .init(path: "b.txt", added: 2, deleted: 0)])
+            check("a ready card shows the change summary",
+                  store.taskCardLine(changedTask, state: .ready) == "2 files changed, +5 −1",
+                  store.taskCardLine(changedTask, state: .ready))
+            changedTask.lastWords = "Done: changed the road."
+            check("a ready card shows progress and the change summary",
+                  store.taskCardLine(changedTask, state: .ready) == "Done: changed the road.\n2 files changed, +5 −1",
+                  store.taskCardLine(changedTask, state: .ready))
+            store.taskChanges[changedTask.id] = TaskChanges()
+            check("a ready card with no changed files says so",
+                  store.taskCardLine(changedTask, state: .ready) == "Done: changed the road.\nNo files changed.",
+                  store.taskCardLine(changedTask, state: .ready))
+            let made = [needTask.id, readyTask.id, workingTask.id, queuedTask.id, closedTask.id]
+            store.allTasks.removeAll { made.contains($0.id) }
+            for t in made { store.taskStates[t] = nil }
+            store.taskChanges[changedTask.id] = nil
+
             store.openChat(id)
             draw("1-empty")
             store.openChat(id, message: "先把项目设置那块做好，再加上笔记，你去负责一下吧。")
