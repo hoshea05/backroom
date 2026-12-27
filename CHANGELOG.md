@@ -5,6 +5,10 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Changed
+- Info panel: **Est. runs out in** reacts to spending the same day. The estimate uses the
+  faster of today's run rate (today's spend over the elapsed part of today, ignored in the
+  first hour) and the recent daily average; when today's pace wins, the detail line shows both.
 ### Fixed
 - Hovering a task, a queued message or a board date shows a short one-line tip instead of the whole request or message.
 

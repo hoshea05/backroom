@@ -62,11 +62,61 @@ extension SelfTest {
         p.mainPrice = .init(cacheHit: 1, input: 10, output: 100)
         let used = ProviderCall.usage(["input_tokens": 500_000, "cache_creation_input_tokens": 500_000, "cache_read_input_tokens": 1_000_000, "output_tokens": 100_000])
         check("helper calls have a price", abs(p.charge(["x": used], for: ChargeSource(kind: .title)) - 21) < 0.001, "\(p.charge(["x": used], for: ChargeSource(kind: .title)))")
-        for (name, cost, active, pace, want) in [("today", 0.4, 180, (2.0, 1), "~6d 6h"), ("this session", 0.4, 180, nil, "~1h 33m active"),
-                                                 ("nothing known", 0, 0, nil, nil)] as [(String, Double, Double, (perDay: Double, days: Int)?, String?)] {
-            let eta = UsageLog.eta(balance: 12.5, sessionCost: cost, activeSeconds: active, pace: pace)?.text
-            check("the balance lasts: \(name)", eta == want, eta ?? "nil")
+        // Balance ETA: the faster of today's pace and the window average, else the session pace.
+        let etaCases: [(String, Double, Double, Double, UsageLog.Pace?, String?, String?)] = [
+            ("today", 12.5, 0.4, 180.0, UsageLog.Pace(perDay: 2.0, days: 1), "~6d 6h", "at ¥2.00/day (today's pace)"),
+            ("average", 12.5, 0.4, 180.0, UsageLog.Pace(perDay: 1.5, days: 4, averagePerDay: 1.5),
+             "~8d 8h", "at ¥1.50/day (4-day avg)"),
+            ("burst day", 12.5, 0.4, 180.0,
+             UsageLog.Pace(perDay: 4.0, days: 6, todayPerDay: 4.0, averagePerDay: 1.5, usesToday: true),
+             "~3d 3h", "at ¥4.00/day (today's pace) · ¥1.50/day 6-day avg"),
+            ("this session", 12.5, 0.4, 180.0, nil as UsageLog.Pace?, "~1h 33m active", "at this session's pace (¥8.00/h active)"),
+            ("nothing known", 12.5, 0.0, 0.0, nil as UsageLog.Pace?, nil as String?, nil as String?),
+            ("small balance", 0.3, 0.4, 180.0, UsageLog.Pace(perDay: 2.0, days: 1), "~3h 36m", "at ¥2.00/day (today's pace)"),
+        ]
+        for (name, balance, cost, active, pace, wantText, wantDetail) in etaCases {
+            let eta = UsageLog.eta(balance: balance, sessionCost: cost, activeSeconds: active, pace: pace)
+            check("the balance lasts: \(name)", eta?.text == wantText && eta?.detail == wantDetail,
+                  "\(eta?.text ?? "nil") | \(eta?.detail ?? "nil")")
         }
+        // Daily pace: a burst today outruns the window average; the first hour skips today's
+        // rate; zero or out-of-window data gives no pace.
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "yyyy-MM-dd HH:mm"
+        let noon = df.date(from: "2026-12-18 12:00") ?? Date()
+        let early = df.date(from: "2026-12-18 00:20") ?? Date()
+        var burstDays: [String: Double] = ["2026-12-18": 5.0]
+        for d in 12...17 { burstDays["2026-12-\(d)"] = 1.0 }
+        let burst = UsageLog.pace(now: noon, window: 7, days: burstDays)
+        let burstAvg = 11.0 / 6.5
+        check("burst day uses today's pace", burst?.days == 7 && burst?.usesToday == true
+              && abs((burst?.perDay ?? 0) - 10.0) < 1e-9
+              && abs((burst?.todayPerDay ?? 0) - 10.0) < 1e-9
+              && abs((burst?.averagePerDay ?? 0) - burstAvg) < 1e-9, "\(String(describing: burst))")
+        let burstETA = UsageLog.eta(balance: 12.5, sessionCost: 0, activeSeconds: 0, pace: burst)
+        check("burst day detail names both rates", burstETA?.text == "~1d 6h"
+              && burstETA?.detail == "at ¥10.00/day (today's pace) · ¥1.69/day 7-day avg",
+              "\(burstETA?.text ?? "nil") | \(burstETA?.detail ?? "nil")")
+        var earlierDays = burstDays
+        earlierDays.removeValue(forKey: "2026-12-18")
+        let steady = UsageLog.pace(now: noon, window: 7, days: earlierDays)
+        let steadyAvg = 6.0 / 6.5
+        check("when today is slower the window average answers", steady?.usesToday == false
+              && steady?.todayPerDay == 0 && abs((steady?.perDay ?? 0) - steadyAvg) < 1e-9,
+              "\(String(describing: steady))")
+        let floorPace = UsageLog.pace(now: early, window: 7, days: burstDays)
+        let floorAvg = 11.0 / (6.0 + 20.0 / 1440.0)
+        check("first hour skips today's rate", floorPace?.usesToday == false && floorPace?.todayPerDay == nil
+              && abs((floorPace?.perDay ?? 0) - floorAvg) < 1e-9, "\(String(describing: floorPace))")
+        let floorETA = UsageLog.eta(balance: 12.5, sessionCost: 0, activeSeconds: 0, pace: floorPace)
+        check("first hour explains the window average", floorETA?.detail == "at ¥1.83/day (7-day avg)",
+              floorETA?.detail ?? "nil")
+        check("first day in the first hour falls back to the session",
+              UsageLog.pace(now: early, window: 7, days: ["2026-12-18": 2.0]) == nil)
+        check("zero data gives no pace", UsageLog.pace(now: noon, window: 7, days: [:]) == nil
+              && UsageLog.pace(now: noon, window: 7, days: ["2026-12-18": 0]) == nil
+              && UsageLog.pace(now: noon, window: 7, days: ["2026-11-01": 9]) == nil)
 
         // Paths.
         let text = Data("/x/foobar /x/foo-2 /x/foo/a \"/x/foo\" 在/x/foo里".utf8)

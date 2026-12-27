@@ -60,7 +60,7 @@ struct InspectorView: View {
                             .ui(13)
                             .help(eta == nil
                                   ? "Shows after the first completed task (needs a little spend history)."
-                                  : "Estimated time until the balance runs out at your recent spend. Display only — no limit is enforced.")
+                                  : "Estimated time until the balance runs out, at whichever is faster: today's spending pace or your recent daily average. Display only — no limit is enforced.")
                         }
                     }
                     if session.tokensIn + session.tokensCached + session.tokensOut > 0 {

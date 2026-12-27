@@ -57,7 +57,7 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   re-joins `parentUuid` links over dropped lines, and replaces block types the DeepSeek
   endpoint rejects (e.g. `tool_reference`) with a text note.
 - `SettingsView.swift`: General and Providers tabs.
-- `UsageLog.swift`: daily spend history and the balance ETA. `Provider.charge` adds both turns and the small calls of `ProviderCall`.
+- `UsageLog.swift`: daily spend history and the balance ETA (the faster of today's run rate, skipped in the first hour, and the recent daily average). `Provider.charge` adds both turns and the small calls of `ProviderCall`.
 - `TurnLog.swift`: every charge as one line in `~/.claude-ds/backroom-turns/<month>.jsonl`: time, kind, project and session id,
   tokens per model, cost; no text. `Bill.swift`: reads DeepSeek's export (`amount-*.csv` and `cost-*.csv`, one row per hour, model
   and key; no single requests), keeps it as `bill-<month>.json` beside it, and `BillCheck` compares both. A turn's `start` to
