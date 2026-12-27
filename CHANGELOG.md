@@ -5,6 +5,8 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+
+## [0.5.1] - 2026-12-27
 ### Added
 - **Hard work runs on the Pro model** on DeepSeek when a Pro model is set (different from the main model): every task and
   conversation has a **Model** choice (**Auto** / **Main** / **Pro**) — Triage can assign it per task and it can be changed on
