@@ -18,11 +18,15 @@ never rewritten.
 ### Changed
 - Projects now switch through a row of tabs across the top of the window (General first, then each
   project): one click turns the whole window to it, the active tab is a white pill with a blue
-  underline, and a tab shows an orange dot when its project has something for you. The **+** button at
-  the right adds a project folder, right-clicking a tab opens its actions, and the tabs scroll
-  horizontally when the window is narrow or there are many projects. The old top-left sidebar picker
-  is gone; the quick-switch list stays behind ⇧⌘P (and ⌘1–⌘9), where projects can still be reordered.
-  The chosen look is archived in `docs/design/project-switcher.html`.
+  underline, and a tab shows an orange dot when its project has something for you. A **☰** button on
+  the far left opens a vertical dropdown of every project — badge, name, shortened path, needs-you
+  dot, a checkmark on the current one, and an **Add a project folder…** row at the bottom; clicking
+  a row switches the window to it, right-clicking opens its actions, and Esc or an outside click
+  closes it. The **+** button at the right adds a project folder, right-clicking a tab opens its
+  actions, and the tabs scroll horizontally when the window is narrow or there are many projects. The
+  old top-left sidebar picker is gone; the quick-switch list stays behind ⇧⌘P (and ⌘1–⌘9), where
+  projects can still be reordered. The chosen look is archived in `docs/design/project-tabs.html`
+  (and the earlier `docs/design/project-switcher.html`).
 
 ### Added
 - Every board card can have an owner's note, written inline from a small pencil button (multi-line, Return/blur saves, Escape cancels); it shows on the card and is kept in `board.json`.
