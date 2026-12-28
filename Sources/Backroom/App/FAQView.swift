@@ -77,8 +77,8 @@ struct FAQView: View {
         The original is never changed. Ones that touched a blocked folder are never shown.
 
         ## General vs. a project
-        General runs in your home folder. Pick a project at the top left (⇧⌘P) to turn the whole
-        window to it. Right-click a conversation → Move to, to file it in another project.
+        General runs in your home folder. Click a project in the tab bar across the top (⇧⌘P)
+        to turn the whole window to it. Right-click a conversation → Move to, to file it in another project.
 
         ## What does incognito keep?
         **New Incognito Session** in General (⌥⌘N) saves no conversation and uses no memory. It is gone

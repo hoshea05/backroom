@@ -25,7 +25,7 @@ Backroom 让 Claude Code 用更便宜的模型（默认 DeepSeek）替你干活�
 ## 五分钟上手
 
 1. 按[安装和第一次使用](install.md)装好，填上 API key。
-2. 点左上角的项目名，选 **Add a project folder…**，挑一个你的项目文件夹。
+2. 点窗口顶部标签右边的 **+**（或按 ⇧⌘P），选 **Add a project folder…**，挑一个你的项目文件夹。
 3. 告诉 Triage 你想做的事，按 Return。问问题也在这里。
 4. 等它做。有进展、要你拿主意或者做完了，它会主动告诉你。
 5. 卡片变成 **Ready for you** 后，点 **Merge** 收下。想先看改了什么，点 **See changes**。

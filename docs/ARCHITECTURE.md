@@ -97,7 +97,9 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   `--agents`, so the repository gets no files and every worktree has it.
 - `TeamActions.swift`: AppStore's pages, history and roles at work; the Triage prompt gets the active
   provider so it can assign Pro to complex tasks when available. `ProjectPage.swift`: a project's setup,
-  notes and Progress tracker (`Selection.home`). `Sidebar.swift`: project picker and the project's list.
+  notes and Progress tracker (`Selection.home`). `Sidebar.swift`: the project's list (Triage, board, page,
+  tasks). `ProjectTabs.swift`: the row of project tabs above the window; the ⇧⌘P quick-switch list is in
+  `Sidebar.swift` (`ProjectList`).
 - `ProjectProgress.swift`: a project's Progress / Notes tracker in `~/.backroom/projects/<id>/progress.json`:
   the owner's notes and one summary per task. `onTurnEnd` gives a `TurnSummary` (`ClaudeSession.swift`,
   `SessionEvents.turnEnded`): `completed` is true only for a normally finished turn (not stopped, failed,

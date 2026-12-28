@@ -11,11 +11,12 @@ subagents), and DeepSeek officially supports it through an Anthropic-compatible 
 Backroom reuses it instead of reinventing it.
 
 ## Features
-- **Projects are pages:** the project picker in the top left corner (⇧⌘P, or ⌘1–⌘9) turns the
-  whole window to a project: Triage, its board, its page, its tasks. Old conversations are folded
-  under **History**. General holds conversations not tied to a project; right-click one → Move to.
-  Its incognito sessions (⌥⌘N) are not saved. Drag projects in the picker to reorder them;
-  Delete key removes a conversation (Backroom ones go to the Trash, Claude ones are hidden).
+- **Projects are pages:** a row of project tabs across the top of the window (⇧⌘P, or ⌘1–⌘9)
+  turns the whole window to a project with one click: Triage, its board, its page, its tasks. Old
+  conversations are folded under **History**. General holds conversations not tied to a project;
+  right-click one → Move to. Its incognito sessions (⌥⌘N) are not saved. Drag projects in the
+  ⇧⌘P list to reorder them; Delete key removes a conversation (Backroom ones go to the Trash,
+  Claude ones are hidden).
 - **Triage is the only one you talk to:** say what you want done. It splits the work into tasks, decides who does each
   (coder, researcher, reviewer, tester, or the project's own specialists), and speaks up by itself when there is
   progress, when something is stuck, and when it is finished. You answer when it matters and click **Merge**.

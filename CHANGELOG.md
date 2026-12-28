@@ -5,6 +5,14 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Changed
+- Projects now switch through a row of tabs across the top of the window (General first, then each
+  project): one click turns the whole window to it, the active tab is a white pill with a blue
+  underline, and a tab shows an orange dot when its project has something for you. The **+** button at
+  the right adds a project folder, right-clicking a tab opens its actions, and the tabs scroll
+  horizontally when the window is narrow or there are many projects. The old top-left sidebar picker
+  is gone; the quick-switch list stays behind ⇧⌘P (and ⌘1–⌘9), where projects can still be reordered.
+  The chosen look is archived in `docs/design/project-switcher.html`.
 
 ## [0.5.1] - 2026-12-27
 ### Added

@@ -91,7 +91,7 @@ final class AppStore: ObservableObject {
     var showChangesOf: UUID?
 
     // Projects as pages (see TeamActions.swift).
-    /// The project picker at the top of the sidebar is open.
+    /// The quick-switch list (⇧⌘P) is open as a sheet.
     @Published var pickingProject = false
     @Published var teams: [UUID: ProjectTeam] = [:]
     @Published var teamDrafts: [UUID: TeamDraft] = [:]

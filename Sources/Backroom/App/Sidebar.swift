@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The left sidebar: the project picker in the top left corner, and below it the project the
-/// window shows: Triage, its board and page, and its tasks by what they need. Picking a project turns the whole window.
+/// The left sidebar: the project the window shows — Triage, its board and page, and its tasks by
+/// what they need. The project itself is chosen in the tab bar above the window.
 /// Drawn by hand to match `design/ui/type-scale.html`. (The system List drew old and new rows
 /// over each other while expanding or collapsing.)
 struct SidebarView: View {
@@ -22,8 +22,6 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            picker.padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 8)
-            Rectangle().fill(look.line).frame(height: 1)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) { content(project) }
                     .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 12)
@@ -40,54 +38,6 @@ struct SidebarView: View {
         .onKeyPress(.downArrow) { step(1) }
         .onKeyPress(keys: [.delete, .deleteForward]) { _ in deleteSelected() }
         .modifier(DiscardTaskDialog(task: $discarding))
-    }
-
-    // MARK: Projects
-
-    /// Like IntelliJ: the project's badge and name, with all projects behind a click.
-    private var picker: some View {
-        let elsewhere = store.allProjects.contains { p in
-            guard p.id != project.id, let s = store.projectState(p.id) else { return false }
-            return s.unread || ![.working, .settingUp].contains(s.state)
-        }
-        return Button { store.pickingProject.toggle() } label: {
-            HStack(spacing: 8) {
-                ProjectBadge(project: project, size: 24, look: look, theme: theme)
-                Text(project.name).ui(14, .semibold).foregroundStyle(theme.text).lineLimit(1)
-                Image(systemName: "chevron.down").ui(9, .semibold).foregroundStyle(theme.secondary)
-                Spacer(minLength: 0)
-                if elsewhere {
-                    Circle().fill(.orange).frame(width: 7, height: 7).help("Another project has something for you")
-                }
-            }
-            .padding(.horizontal, 8).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 8).fill(store.pickingProject ? look.sel : look.field))
-            .contentShape(RoundedRectangle(cornerRadius: 8))
-        }
-        .buttonStyle(.plain)
-        .help(project.path + "\nSwitch project (⇧⌘P)")
-        .accessibilityLabel("Project: " + project.name)
-        .contextMenu { projectMenu(project) }
-        .popover(isPresented: $store.pickingProject, arrowEdge: .bottom) {
-            ProjectList(current: project.id, look: look, theme: theme, menu: { projectMenu($0) }) {
-                store.pickingProject = false
-                // The folder panel cannot open while the popover closes.
-                DispatchQueue.main.async { alert = store.addProject() }
-            }
-            .environmentObject(store)
-        }
-    }
-
-    @ViewBuilder
-    private func projectMenu(_ p: Project) -> some View {
-        Button(p.id == AppStore.general.id ? "New Session" : "New Separate Chat") { store.newTask(in: p.id) }
-        Button("Summarize All Titles") { store.summarizeAll(in: p.id) }
-        if p.id != AppStore.general.id {
-            Button("Rename…") { renameText = p.name; renaming = .project(p.id) }
-            Button("Show in Finder") { store.showInFinder(p.path) }
-            Divider()
-            Button("Remove from list", role: .destructive) { store.removeProject(p.id) }
-        }
     }
 
     // MARK: The project
@@ -422,8 +372,8 @@ struct ProjectBadge: View {
     }
 }
 
-/// What the picker opens: type to find a project, ↑↓ and Return or a click to turn the window to
-/// it. Rows can be dragged into another order.
+/// The quick-switch list (⇧⌘P): type to find a project, ↑↓ and Return or a click to turn the
+/// window to it. Rows can be dragged into another order.
 struct ProjectList<Menu: View>: View {
     @EnvironmentObject var store: AppStore
     let current: UUID

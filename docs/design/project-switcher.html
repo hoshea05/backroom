@@ -1,0 +1,946 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Backroom — Project switcher options</title>
+<style>
+  :root{
+    --bg:#e8e8ec; --sidebar:#F3F3F1; --win:#ffffff; --text:#1D1D1F; --secondary:#86868B; --faint:#A0A0A8;
+    --line:rgba(0,0,0,.10); --line-soft:rgba(0,0,0,.07); --field:rgba(0,0,0,.04); --sel:rgba(0,0,0,.07); --hover:rgba(0,0,0,.04);
+    --blue:#2F7DF6; --orange:#E8852A;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;min-height:100%}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Helvetica,Arial,sans-serif;
+    background:radial-gradient(1100px 560px at 50% -8%,#f5f5f7,#e7e7eb 58%,#e1e1e6);
+    color:var(--text);-webkit-font-smoothing:antialiased;font-size:13px;line-height:1.35;
+  }
+  button{font-family:inherit}
+  .page{max-width:1160px;margin:0 auto;padding:16px 20px 24px}
+  .page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap}
+  .page-head h1{margin:0;font-size:20px;font-weight:700;letter-spacing:-.01em}
+  .page-head .sub{margin:4px 0 0;font-size:12.5px;color:#6b6b70}
+  .tabtrack{display:inline-flex;gap:3px;padding:3px;background:#d6d6db;border-radius:11px;flex-wrap:wrap}
+  .tabbtn{border:none;background:transparent;font-size:12.5px;font-weight:500;color:#48484d;padding:6px 11px;border-radius:8px;cursor:pointer;white-space:nowrap;transition:background .12s,color .12s}
+  .tabbtn:hover{color:#1D1D1F}
+  .tabbtn.active{background:#fff;color:#1D1D1F;font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.14),0 0 0 .5px rgba(0,0,0,.06)}
+  .note{background:#fff;border:1px solid rgba(0,0,0,.07);border-radius:11px;padding:9px 14px;font-size:12.5px;line-height:1.6;color:#3c3c40;margin:12px 0 13px;box-shadow:0 1px 2px rgba(0,0,0,.03)}
+  .note b{color:var(--text);font-weight:600}
+  .plus{color:#1F8A4C;font-weight:600}.minus{color:#B45309;font-weight:600}
+
+  /* ---------- mock window ---------- */
+  .stage{position:relative;display:flex;justify-content:center}
+  .window{
+    width:100%;height:clamp(540px,calc(100vh - 245px),680px);min-height:540px;background:var(--win);border-radius:12px;
+    box-shadow:0 0 0 .5px rgba(0,0,0,.14),0 20px 50px rgba(0,0,0,.18),0 4px 12px rgba(0,0,0,.08);
+    display:flex;flex-direction:column;overflow:hidden;position:relative;
+  }
+  .titlebar{height:38px;flex:none;display:flex;align-items:center;padding:0 14px;background:linear-gradient(#f6f6f5,#eeeeec);border-bottom:1px solid rgba(0,0,0,.08);position:relative}
+  .lights{display:flex;gap:8px}
+  .light{width:12px;height:12px;border-radius:50%;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.12)}
+  .light.red{background:#FF5F57}.light.yellow{background:#FEBC2E}.light.green{background:#28C840}
+  .win-title{position:absolute;left:0;right:0;text-align:center;font-size:13px;font-weight:600;color:#3a3a3c;pointer-events:none}
+  #topTabsSlot{flex:none;display:none}
+  #winBody{flex:1;min-height:0;display:flex}
+
+  /* ---------- badges & dots ---------- */
+  .badge{display:inline-flex;align-items:center;justify-content:center;border-radius:6px;color:#fff;font-weight:600;letter-spacing:.02em;flex:none;line-height:1;user-select:none}
+  .badge.general{background:rgba(0,0,0,.06);color:var(--text)}
+  .badge svg{display:block;width:100%;height:100%}
+  .dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
+  .dot.unread{background:var(--orange)}
+  .dot.working{background:#3B82F6;position:relative}
+  .dot.working::after{content:'';position:absolute;inset:-3px;border-radius:50%;border:1.5px solid rgba(59,130,246,.42);animation:pulse 1.8s ease-out infinite}
+  .dot.next{background:#C7C7CC}
+  @keyframes pulse{0%{transform:scale(.65);opacity:.9}100%{transform:scale(1.55);opacity:0}}
+  .spacer{flex:1;min-width:0}
+  .ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .chev{display:inline-flex;color:var(--secondary);flex:none}
+  .chev svg{width:11px;height:11px;display:block}
+
+  /* ---------- rail (option A) ---------- */
+  .rail{width:58px;flex:none;background:#ECECEA;border-right:1px solid var(--line-soft);display:flex;flex-direction:column;align-items:center;padding:10px 0;gap:6px;overflow-y:auto}
+  .rail-item{position:relative;border:none;background:transparent;padding:5px;border-radius:11px;cursor:pointer;display:flex;flex:none;transition:background .12s}
+  .rail-item:hover{background:rgba(0,0,0,.05)}
+  .rail-item.active{background:rgba(0,0,0,.08)}
+  .rail-item.active::before{content:'';position:absolute;left:-7px;top:8px;bottom:8px;width:3px;border-radius:2px;background:var(--blue)}
+  .rail-dot{position:absolute;top:3px;right:3px;width:9px;height:9px;box-shadow:0 0 0 2px #ECECEA}
+  .rail-sep{width:24px;height:1px;background:var(--line);margin:2px 0;flex:none}
+  .rail-add{width:36px;height:36px;border-radius:10px;border:1px dashed rgba(0,0,0,.22);background:transparent;color:var(--secondary);display:flex;align-items:center;justify-content:center;cursor:pointer;flex:none}
+  .rail-add:hover{background:rgba(0,0,0,.04);color:var(--text)}
+  .rail-add svg{width:14px;height:14px}
+
+  /* ---------- top tabs (option D) ---------- */
+  .top-tabs{display:flex;align-items:center;gap:6px;padding:5px 10px;background:#ECECEA;border-bottom:1px solid var(--line-soft)}
+  .top-tabs-scroll{display:flex;align-items:center;gap:3px;overflow-x:auto;flex:1;min-width:0;scrollbar-width:none}
+  .top-tabs-scroll::-webkit-scrollbar{display:none}
+  .top-tab{position:relative;flex:none;display:flex;align-items:center;gap:7px;border:none;background:transparent;padding:6px 12px;height:30px;border-radius:8px;font-size:12.5px;font-weight:500;color:#4a4a4f;cursor:pointer;transition:background .12s,color .12s}
+  .top-tab:hover{background:rgba(0,0,0,.05);color:var(--text)}
+  .top-tab.active{background:#fff;color:var(--text);font-weight:600;box-shadow:0 0 0 .5px rgba(0,0,0,.10),0 1px 2px rgba(0,0,0,.07)}
+  .top-tab.active::after{content:'';position:absolute;left:10px;right:10px;bottom:0;height:2px;border-radius:2px;background:var(--blue)}
+  .top-tab-name{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .top-tab-add{width:26px;height:26px;flex:none;border:none;background:transparent;border-radius:7px;color:var(--secondary);display:flex;align-items:center;justify-content:center;cursor:pointer}
+  .top-tab-add:hover{background:rgba(0,0,0,.06);color:var(--text)}
+  .top-tab-add svg{width:12px;height:12px}
+
+  /* ---------- sidebar ---------- */
+  .sidebar{width:248px;flex:none;background:var(--sidebar);display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line-soft)}
+  .sb-head-wrap{position:relative;padding:8px 8px 6px}
+  .sb-head{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px}
+  .picker{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border:none;border-radius:8px;background:var(--field);color:var(--text);font-size:14px;font-weight:600;cursor:pointer;text-align:left;transition:background .12s;position:relative}
+  .picker:hover{background:rgba(0,0,0,.07)}
+  .picker.open{background:var(--sel);box-shadow:0 0 0 2px rgba(47,125,246,.35)}
+  .picker-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .kbd-chip{font-size:10.5px;font-weight:500;color:var(--secondary);background:rgba(0,0,0,.05);border:1px solid rgba(0,0,0,.08);border-radius:5px;padding:1px 5px;flex:none;line-height:1.4}
+  .sb-line{height:1px;background:var(--line);flex:none}
+  .sb-scroll{flex:1;min-height:0;overflow-y:auto;padding:8px 8px 12px}
+  .sb-scroll::-webkit-scrollbar{width:8px}
+  .sb-scroll::-webkit-scrollbar-thumb{background:rgba(0,0,0,.14);border-radius:4px;border:2px solid transparent;background-clip:padding-box}
+  .balance{flex:none;height:38px;display:flex;align-items:center;padding:0 18px;border-top:1px solid var(--line-soft);font-size:12px;color:var(--secondary)}
+
+  .row{display:flex;align-items:center;gap:7px;padding:5px 8px 5px 10px;border-radius:7px;font-size:13px;color:var(--text);cursor:pointer;user-select:none}
+  .row:hover{background:var(--hover)}
+  .row.sel{background:var(--sel)}
+  .row .ric{width:16px;display:inline-flex;justify-content:center;color:var(--secondary);flex:none}
+  .row .ric svg{width:13px;height:13px;display:block}
+  .row.sel .ric{color:var(--blue)}
+  .row .grow{flex:1;min-width:0}
+  .row .muted{color:var(--secondary)}
+  .sb-label{font-size:11px;font-weight:600;color:var(--secondary);padding:14px 10px 4px;letter-spacing:.01em}
+  .row.task{align-items:flex-start;padding-top:6px;padding-bottom:6px}
+  .row.task .dotwrap{width:16px;display:flex;justify-content:center;padding-top:5px;flex:none}
+  .row.task .dot{width:7px;height:7px}
+  .task-main{min-width:0;flex:1}
+  .task-title{font-size:13px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .task-title.unread{font-weight:600}
+  .task-sub{display:flex;align-items:center;gap:5px;margin-top:3px;font-size:11px;color:var(--secondary)}
+  .task-prog{font-size:11px;color:var(--secondary);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .role{font-size:10px;font-weight:600;padding:1px 5px;border-radius:4px;line-height:1.35;letter-spacing:.01em;flex:none}
+  .role.build{background:#E6EFFE;color:#2B5FC7}
+  .role.review{background:#EFE9FB;color:#6B45B8}
+  .role.design{background:#FDEFDD;color:#A45A12}
+  .role.plan{background:#E6F4EC;color:#23744A}
+  .state-text.needs{color:#C26A12}.state-text.working{color:#2B6FD6}.state-text.next{color:var(--secondary)}
+  .fold{display:flex;align-items:center;gap:6px;padding:6px 8px 6px 10px;border-radius:7px;font-size:12px;color:var(--secondary);cursor:pointer;user-select:none}
+  .fold:hover{background:var(--hover)}
+  .fold .chev svg{width:9px;height:9px;color:var(--faint)}
+  .newbtn{display:flex;align-items:center;gap:6px;width:100%;padding:6px 10px;border-radius:7px;border:1px solid var(--line);background:var(--field);color:var(--text);font-size:13px;cursor:pointer;text-align:left}
+  .newbtn:hover{background:rgba(0,0,0,.06)}
+  .newbtn svg{width:12px;height:12px;color:var(--secondary)}
+
+  /* option C: projects section inside sidebar */
+  .c-projects{padding-top:2px}
+  .c-projects-head{display:flex;align-items:center;gap:6px;padding:5px 8px 5px 10px;font-size:11px;font-weight:600;color:var(--secondary);letter-spacing:.03em;text-transform:uppercase;cursor:pointer;border-radius:7px;user-select:none}
+  .c-projects-head:hover{background:var(--hover)}
+  .c-projects-head .chev svg{width:9px;height:9px;color:var(--faint)}
+  .c-projects-count{font-size:10.5px;color:var(--faint)}
+  .c-proj-row{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:7px;cursor:pointer;user-select:none}
+  .c-proj-row:hover{background:var(--hover)}
+  .c-proj-row.active{background:var(--sel)}
+  .c-proj-row .nm{font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .c-proj-row.active .nm{font-weight:600}
+  .c-proj-check{color:var(--blue);display:inline-flex;flex:none}
+  .c-proj-check svg{width:11px;height:11px}
+  .sb-divider{height:1px;background:var(--line);margin:8px 2px 6px}
+
+  /* ---------- today popover ---------- */
+  .popover{position:absolute;top:calc(100% + 6px);left:8px;width:312px;z-index:40;background:#fff;border-radius:11px;box-shadow:0 0 0 .5px rgba(0,0,0,.14),0 12px 34px rgba(0,0,0,.22),0 2px 6px rgba(0,0,0,.08);padding:10px}
+  .popover::before{content:'';position:absolute;top:-5px;left:26px;width:12px;height:12px;background:#fff;transform:rotate(45deg);border-radius:2px;box-shadow:-.5px -.5px 0 rgba(0,0,0,.10)}
+  .field{position:relative;width:100%;border:1px solid #D4D4D8;border-radius:6px;padding:5px 8px;font-family:inherit;font-size:13px;outline:none;background:#fff;color:var(--text)}
+  .field:focus{border-color:rgba(47,125,246,.75);box-shadow:0 0 0 3px rgba(47,125,246,.16)}
+  .pop-divider{height:1px;background:var(--line-soft);margin:8px 0 6px}
+  .pop-add{display:flex;align-items:center;gap:8px;width:100%;padding:5px 8px;border:none;background:transparent;border-radius:7px;font-size:13px;color:var(--text);cursor:pointer;text-align:left}
+  .pop-add:hover{background:var(--hover)}
+  .pop-add svg{width:13px;height:13px;color:var(--secondary)}
+  .popover .pal-list{max-height:300px;padding:6px 0 0}
+
+  /* ---------- quick switcher palette (option B) ---------- */
+  .palette-backdrop{position:absolute;inset:0;z-index:60;display:flex;justify-content:center;align-items:flex-start;padding-top:92px;background:rgba(242,242,245,.5);backdrop-filter:blur(5px) saturate(1.1);-webkit-backdrop-filter:blur(5px) saturate(1.1);border-radius:12px}
+  .palette-backdrop[hidden]{display:none}
+  .palette{width:min(470px,calc(100% - 32px));background:rgba(255,255,255,.97);border-radius:14px;box-shadow:0 0 0 .5px rgba(0,0,0,.14),0 24px 70px rgba(0,0,0,.28),0 4px 14px rgba(0,0,0,.10);overflow:hidden;animation:pop .12s ease-out}
+  @keyframes pop{from{transform:scale(.97) translateY(-4px);opacity:0}to{transform:none;opacity:1}}
+  .pal-search{display:flex;align-items:center;gap:9px;padding:13px 14px;border-bottom:1px solid var(--line-soft)}
+  .pal-search .sic{color:var(--secondary);display:inline-flex;flex:none}
+  .pal-search .sic svg{width:16px;height:16px}
+  .pal-search input{flex:1;border:none;outline:none;background:transparent;font-family:inherit;font-size:15px;color:var(--text);min-width:0}
+  .pal-search input::placeholder{color:#9A9AA0}
+  kbd{font-family:inherit;font-size:10.5px;font-weight:500;color:var(--secondary);background:rgba(0,0,0,.05);border:1px solid rgba(0,0,0,.08);border-radius:4px;padding:1px 5px;line-height:1.4}
+  .pal-list{max-height:320px;overflow-y:auto;padding:6px}
+  .pal-row{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:8px;cursor:default;user-select:none}
+  .pal-row.compact{gap:9px;padding:5px 8px;border-radius:7px}
+  .pal-row.sel{background:rgba(47,125,246,.13)}
+  .pal-row.current .pal-name{font-weight:600}
+  .pal-main{min-width:0;flex:1}
+  .pal-name{font-size:13px;font-weight:500;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pal-path{font-size:11px;color:var(--secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+  .pal-check{display:inline-flex;color:var(--blue);flex:none}
+  .pal-check svg{width:12px;height:12px}
+  .pal-label{font-size:10.5px;font-weight:600;color:var(--faint);letter-spacing:.04em;text-transform:uppercase;padding:4px 10px}
+  .pal-empty{font-size:12px;color:var(--secondary);padding:10px}
+  .pal-foot{display:flex;align-items:center;gap:14px;padding:8px 14px;border-top:1px solid var(--line-soft);background:rgba(0,0,0,.02);font-size:11px;color:var(--secondary)}
+  .pal-foot span{display:inline-flex;align-items:center;gap:4px}
+  .pal-foot-note{margin-left:auto}
+  mark{background:rgba(255,214,102,.65);color:inherit;border-radius:2px;padding:0 1px}
+
+  /* ---------- content ---------- */
+  .content{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--win)}
+  .content-head{flex:none;display:flex;align-items:center;gap:10px;padding:14px 20px 10px}
+  .content-head .who{min-width:0;flex:1}
+  .ch-name{font-size:15px;font-weight:600;line-height:1.2}
+  .ch-path{font-size:11px;color:var(--secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}
+  .btn-soft{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);background:#fff;border-radius:7px;padding:5px 10px;font-size:12px;color:var(--text);cursor:pointer}
+  .btn-soft:hover{background:rgba(0,0,0,.03)}
+  .btn-soft svg{width:11px;height:11px}
+  .board{flex:1;min-height:0;display:flex;gap:10px;padding:4px 16px 16px;overflow:auto;align-items:stretch}
+  .col{flex:1 1 150px;min-width:150px;background:rgba(0,0,0,.028);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:7px;overflow-y:auto}
+  .col-head{display:flex;align-items:center;gap:6px;padding:2px 4px 3px;font-size:11px;font-weight:600;color:var(--secondary);letter-spacing:.03em;text-transform:uppercase}
+  .col-count{font-weight:600;background:rgba(0,0,0,.06);color:var(--secondary);border-radius:6px;padding:0 5px;font-size:10.5px;line-height:16px}
+  .card{background:#fff;border:1px solid rgba(0,0,0,.08);border-radius:10px;padding:9px 10px;box-shadow:0 1px 2px rgba(0,0,0,.04);transition:box-shadow .12s,border-color .12s,transform .12s}
+  .card:hover{border-color:rgba(0,0,0,.16);box-shadow:0 3px 8px rgba(0,0,0,.07);transform:translateY(-1px)}
+  .card-title{font-size:12.5px;font-weight:500;line-height:1.3;display:flex;gap:6px;align-items:flex-start}
+  .card-title .dot{margin-top:4px;width:7px;height:7px}
+  .card-meta{display:flex;align-items:center;gap:6px;margin-top:6px;flex-wrap:wrap}
+  .card-state{display:inline-flex;align-items:center;gap:4px;font-size:11px}
+  .card-state .dot{width:7px;height:7px}
+  .card-prog{font-size:11px;color:var(--secondary);margin-top:4px;line-height:1.3}
+  .card.done{background:transparent;box-shadow:none;border-color:rgba(0,0,0,.07)}
+  .card.done .card-title{font-weight:400;color:var(--secondary);text-decoration:line-through;text-decoration-color:rgba(0,0,0,.25)}
+  .col-empty{font-size:11px;color:var(--faint);padding:9px 6px;border:1px dashed rgba(0,0,0,.13);border-radius:9px;text-align:center;margin-top:2px}
+
+  .chat{flex:1;min-height:0;display:flex;flex-direction:column}
+  .chat-scroll{flex:1;min-height:0;overflow-y:auto;padding:6px 20px 12px;display:flex;flex-direction:column;gap:10px}
+  .msg{display:flex;gap:8px;max-width:680px;align-items:flex-start}
+  .msg.you{align-self:flex-end}
+  .bubble{padding:8px 11px;border-radius:12px;font-size:13px;line-height:1.45}
+  .msg.you .bubble{background:#EDF2F9;border:1px solid #DFE7F2;border-bottom-right-radius:5px}
+  .msg.triage .bubble{background:#F5F5F7;border:1px solid rgba(0,0,0,.05);border-bottom-left-radius:5px}
+  .msg.triage .badge{margin-top:1px}
+  .composer-wrap{flex:none;padding:8px 20px 16px}
+  .composer{display:flex;align-items:center;gap:8px;border:1px solid #DCDCDA;border-radius:12px;background:#fff;padding:6px 7px 6px 12px;max-width:740px;margin:0 auto;width:100%}
+  .composer:focus-within{border-color:rgba(47,125,246,.6);box-shadow:0 0 0 3px rgba(47,125,246,.14)}
+  .composer input{flex:1;border:none;outline:none;font-family:inherit;font-size:13px;background:transparent;min-width:0;color:var(--text)}
+  .composer input::placeholder{color:#9A9A9E}
+  .send{width:28px;height:28px;border-radius:50%;border:none;background:var(--blue);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex:none;padding:0}
+  .send:hover{filter:brightness(.94)}
+  .send svg{width:14px;height:14px}
+
+  .proj-scroll{flex:1;min-height:0;overflow:auto;padding:2px 20px 20px}
+  .proj-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;max-width:920px}
+  .panel{background:#FBFBFA;border:1px solid var(--line-soft);border-radius:10px;padding:12px 14px}
+  .panel h4{margin:0 0 9px;font-size:11px;font-weight:600;color:var(--secondary);text-transform:uppercase;letter-spacing:.03em}
+  .panel ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}
+  .panel li{font-size:12.5px;line-height:1.45;display:flex;gap:8px;align-items:flex-start}
+  .lane-tag{font-size:10px;font-weight:600;padding:1px 6px;border-radius:5px;flex:none;margin-top:1px;white-space:nowrap}
+  .lane-finished{background:#E6F4EC;color:#23744A}
+  .lane-working{background:#E6EFFE;color:#2B5FC7}
+  .lane-next{background:rgba(0,0,0,.05);color:var(--secondary)}
+  .lane-needs{background:#FDEFDD;color:#A45A12}
+
+  .general{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;gap:4px;text-align:center}
+  .g-name{font-size:20px;font-weight:700;margin-top:8px}
+  .g-sub{font-size:13px;color:var(--secondary);max-width:420px;line-height:1.45}
+  .g-chips{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:14px;max-width:560px}
+  .g-chip{border:1px solid var(--line-soft);background:rgba(0,0,0,.025);color:#4a4a4f;font-size:12px;padding:5px 10px;border-radius:999px;cursor:pointer}
+  .g-chip:hover{background:rgba(0,0,0,.05);color:var(--text)}
+
+  /* ---------- toast & tooltip ---------- */
+  .toast{position:absolute;left:50%;bottom:22px;transform:translate(-50%,10px);background:rgba(29,29,31,.93);color:#fff;font-size:12px;padding:7px 13px;border-radius:9px;opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;z-index:80;white-space:nowrap;box-shadow:0 8px 24px rgba(0,0,0,.22)}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  .tip{position:fixed;z-index:300;background:rgba(29,29,31,.95);color:#fff;border-radius:8px;padding:7px 10px;font-size:12px;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,.25);opacity:0;transition:opacity .1s;max-width:300px}
+  .tip.show{opacity:1}
+  .tip b{display:block;font-weight:600;margin-bottom:1px}
+  .tip span{color:rgba(255,255,255,.65);font-size:11px;word-break:break-all}
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="page-head">
+    <div>
+      <h1>Backroom — switching projects</h1>
+      <div class="sub">交互原型：点上方选项切换方案，在窗口里实际切项目。当前项目与「最近使用」顺序在各选项之间共享。</div>
+    </div>
+    <div class="tabtrack" id="tabs" role="tablist"></div>
+  </div>
+  <div class="note" id="note"></div>
+  <div class="stage">
+    <div class="window" id="win">
+      <div class="titlebar">
+        <div class="lights"><span class="light red"></span><span class="light yellow"></span><span class="light green"></span></div>
+        <div class="win-title">Backroom</div>
+      </div>
+      <div id="topTabsSlot"></div>
+      <div id="winBody"></div>
+    </div>
+    <div class="palette-backdrop" id="palette" hidden>
+      <div class="palette" role="dialog" aria-label="Switch project">
+        <div class="pal-search">
+          <span class="sic" id="palSearchIcon"></span>
+          <input id="palQuery" placeholder="Switch to project…" autocomplete="off" spellcheck="false">
+          <kbd>esc</kbd>
+        </div>
+        <div class="pal-list" id="palList"></div>
+        <div class="pal-foot">
+          <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
+          <span><kbd>↵</kbd> open</span>
+          <span class="pal-foot-note">Sorted by recent use</span>
+        </div>
+      </div>
+    </div>
+    <div class="toast" id="toast"></div>
+  </div>
+</div>
+<div class="tip" id="tip"></div>
+
+<script>
+/* ================= icons ================= */
+const SVG = (b) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${b}</svg>`;
+const ICONS = {
+  bubbles: SVG('<path d="M7 2.6h5.4a1.7 1.7 0 0 1 1.7 1.7v2.9a1.7 1.7 0 0 1-1.7 1.7H11v1.9L8.9 8.9H7a1.7 1.7 0 0 1-1.7-1.7V4.3A1.7 1.7 0 0 1 7 2.6z"/><path d="M3.6 5.4a1.7 1.7 0 0 0-1.7 1.7v2.6a1.7 1.7 0 0 0 1.7 1.7h.5v1.7l1.9-1.7"/>'),
+  bubble: SVG('<path d="M3 3h10a1.5 1.5 0 0 1 1.5 1.5v5A1.5 1.5 0 0 1 13 11H8.5L5.5 13.6V11H3a1.5 1.5 0 0 1-1.5-1.5v-5A1.5 1.5 0 0 1 3 3z"/>'),
+  board: SVG('<rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M5 6h6M5 9h4"/>'),
+  folder: SVG('<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3L8 4.5h4.5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/>'),
+  eyeSlash: SVG('<path d="M2 8s2.3-4 6-4 6 4 6 4-2.3 4-6 4-6-4-6-4z"/><circle cx="8" cy="8" r="1.6"/><path d="M3 13L13 3"/>'),
+  chevDown: SVG('<path d="M4 6l4 4 4-4"/>'),
+  chevRight: SVG('<path d="M6 4l4 4-4 4"/>'),
+  plus: SVG('<path d="M8 3v10M3 8h10"/>'),
+  search: SVG('<circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2l3.3 3.3"/>'),
+  check: SVG('<path d="M3.5 8.5l3 3 6-7"/>'),
+  send: SVG('<path d="M8 12.5V3.5M4.5 7L8 3.5 11.5 7"/>'),
+  pencil: SVG('<path d="M10.8 2.6l2.6 2.6L6 12.6H3.4V10z"/><path d="M2.5 13.5h11"/>'),
+  sideBubble: SVG('<path d="M2.5 3.5h7A1.5 1.5 0 0 1 11 5v3a1.5 1.5 0 0 1-1.5 1.5H7.5L5.5 11.3V9.5H4.5"/>')
+};
+const ROLE_CLASS = { Builder:'build', Reviewer:'review', Designer:'design', Planner:'plan', Tester:'plan' };
+const STATE_CLASS = { 'Needs you':'needs', 'Working':'working', 'Next':'next' };
+const STATE_DOT   = { 'Needs you':'unread', 'Working':'working', 'Next':'next' };
+const LANES = [['needsYou','Needs you'],['working','Working'],['next','Next'],['later','Later'],['done','Done']];
+const OPTIONS = [
+  { id:'today', label:'Today' },
+  { id:'A', label:'A · Project rail' },
+  { id:'B', label:'B · Quick switcher' },
+  { id:'C', label:'C · Sidebar list' },
+  { id:'D', label:'D · Top tabs' }
+];
+const NOTES = {
+  today: `<b>Today（现状对照）</b> — 左上角项目按钮打开一个 popover，再点一行才切过去。<span class="plus">＋</span> 不占额外空间　<span class="minus">−</span> 藏在两步后面；在 App 里这个 plain Button + popover 还常吞掉第一次点击（窗口不在最前时第一下只激活窗口，或 popover 抢焦点），所以经常要点两次。`,
+  A: `<b>A · Project rail</b> — 窗口最左侧一条始终可见的项目竖栏。<span class="plus">＋</span> 一次点击就切换，颜色徽标好认，未读/进行中角标直接挂在徽标上，悬停出全名　<span class="minus">−</span> 多占 58px 宽，项目很多时要滚动，名字默认只显示缩写。`,
+  B: `<b>B · Quick switcher</b> — 按 <kbd>⌘K</kbd> 或 <kbd>⇧⌘P</kbd> 呼出居中的切换浮层（点左上角按钮也可以）。<span class="plus">＋</span> 键盘零鼠标、输入即筛、按最近使用排序、↑↓ + ↵ 切换　<span class="minus">−</span> 纯鼠标仍需「开浮层 + 点一行」两步；需要记住快捷键。`,
+  C: `<b>C · Sidebar list</b> — 全部项目直接列在侧栏顶部，可折叠。<span class="plus">＋</span> 一次点击、全部可见、零学习成本，未读/进行中角标就在每一行上　<span class="minus">−</span> 项目多时占侧栏高度，会把下面的任务区往下挤（折叠后只留当前项目）。`,
+  D: `<b>D · Top tabs</b> — 窗口顶部一排项目标签，像浏览器标签一样。<span class="plus">＋</span> 一次点击、横向空间足、可放较多项目并显示全名　<span class="minus">−</span> 多一条横向栏，和侧栏顶部的项目名重复；窗口窄或项目多时标签要横向滚动。`
+};
+
+/* ================= mock data ================= */
+const PROJECTS = [
+  {
+    id:'general', name:'General', general:true, path:'Conversations without a project', dot:null,
+    chats:[{title:'Rename project files to kebab-case'},{title:'Summarize the README'},{title:'Quick regex question'}],
+    history:4
+  },
+  {
+    id:'backroom', name:'Backroom', initials:'BR', color:'#6474D6', path:'~/Desktop/Backroom/backroom', dot:'unread', triageUnread:true,
+    tasks:{
+      needsYou:[
+        {title:'Review side chat edge cases', role:'Reviewer', state:'Needs you', progress:'3 findings to confirm'},
+        {title:'Fix kanban Board layout findings', role:'Builder', state:'Needs you', unread:true, progress:'Ready to merge · 4 files'}
+      ],
+      working:[{title:'Project switcher alternatives', role:'Designer', state:'Working', progress:'Building 4 HTML options…'}],
+      next:[{title:'Triage queue: quick assign to Next', role:'Builder', state:'Next', progress:''}],
+      later:[{title:'Tidy docs/manual for v0.5'}],
+      done:[{title:'Release v0.5.1'},{title:'Fix progress tracker edge cases'},{title:'Move task cards into the left sidebar'}]
+    },
+    history:6,
+    triage:[
+      {who:'you', text:'Fix the two-click project picker and look at the board layout.'},
+      {who:'triage', text:'Split into three tasks: board layout fixes (done), side chat edge cases (needs you), and project switcher exploration (working).'},
+      {who:'triage', text:'One thing needs your call: should switching projects stay a popover or become a fixed rail?'}
+    ],
+    noteLines:[
+      'Patch releases only; the owner tags on main.',
+      'One commit per finished task with a CHANGELOG bullet.',
+      'Re-implement cross-line changes by hand; never merge mac/dev and win/dev.'
+    ],
+    progressLines:[
+      {lane:'Finished', text:'Release v0.5.1, progress tracker and side chat fixes shipped.'},
+      {lane:'Working', text:'4 project switcher mockups in /tmp for review.'},
+      {lane:'Next', text:'Triage queue: quick assign a task to Next.'}
+    ]
+  },
+  {
+    id:'tidaloffer', name:'TidalOffer', initials:'TO', color:'#4E9C95', path:'~/Desktop/TidalOffer/tidaloffer', dot:'working', triageUnread:false,
+    tasks:{
+      needsYou:[{title:'Review M9 installable-app plan', role:'Reviewer', state:'Needs you', progress:'2 questions open'}],
+      working:[{title:'Polish eval:local routing table', role:'Builder', state:'Working', progress:'Running checks…'}],
+      next:[{title:'Draft remote-foreign work auth flow', role:'Builder', state:'Next', progress:''}],
+      later:[],
+      done:[{title:'Local models push paused'},{title:'Showcase video export'}]
+    },
+    history:9,
+    triage:[
+      {who:'you', text:'Where are we on the M9 installable app?'},
+      {who:'triage', text:'The routing table is being polished now. M9 waits on your call about remote-foreign work auth before M4.'}
+    ],
+    noteLines:[
+      'Local models work is paused until the work PC is repaired.',
+      'Remote-foreign work auth decision needed before M4.'
+    ],
+    progressLines:[
+      {lane:'Working', text:'eval:local routing table polish, checks running.'},
+      {lane:'Next', text:'Draft remote-foreign work auth flow.'}
+    ]
+  },
+  {
+    id:'roundabout', name:'Roundabout', initials:'R', color:'#B2755F', path:'~/Desktop/Roundabout/Roundabout', dot:null, triageUnread:false,
+    tasks:{
+      needsYou:[],
+      working:[],
+      next:[
+        {title:'Motion-capture battery budget check', role:'Builder', state:'Next', progress:''},
+        {title:'Backup UI decision notes', role:'Planner', state:'Next', progress:''}
+      ],
+      later:[{title:'Road test notes cleanup'}],
+      done:[{title:'China map gap-fill + auto jump'},{title:'Long-press delete trips'}]
+    },
+    history:4,
+    triage:[
+      {who:'triage', text:'Nothing needs you right now. Two items sit in Next for the road test.'}
+    ],
+    noteLines:[
+      'English UI; beta builds are only 0.Y.0.',
+      'Road test next, before TestFlight 0.15.'
+    ],
+    progressLines:[
+      {lane:'Finished', text:'China map gap-fill and long-press delete shipped in 0.14.0.'},
+      {lane:'Next', text:'Motion-capture battery budget check.'}
+    ]
+  },
+  {
+    id:'allerease', name:'AllerEase', initials:'AE', color:'#9B6BC2', path:'~/Archive/AllerEase', dot:null, triageUnread:false,
+    tasks:{
+      needsYou:[], working:[], next:[], later:[],
+      done:[{title:'Remove local test data'},{title:'Archive project notes'}]
+    },
+    history:2,
+    triage:[
+      {who:'triage', text:'This project ended on 2026-12-01. Everything here is archived.'}
+    ],
+    noteLines:['Project ended 2026-12-01; archived locally.'],
+    progressLines:[{lane:'Finished', text:'Local test data removed and notes archived.'}]
+  }
+];
+const proj = (id) => PROJECTS.find(p => p.id === id);
+
+/* ================= state ================= */
+const STATE = {
+  option: 'today',
+  active: 'backroom',
+  view: 'board',                 // triage | board | project (non-General)
+  recency: ['backroom','tidaloffer','roundabout','general','allerease'],
+  todayOpen: false, todayQuery:'', todaySel:0,
+  palOpen: false, palQuery:'', palSel:0,
+  cCollapsed: false,
+  doneOpen: {}
+};
+const activeProject = () => proj(STATE.active);
+
+/* ================= helpers ================= */
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function badge(p, s) {
+  const r = s >= 30 ? 8 : 6;
+  if (p.general) {
+    const ic = Math.round(s * 0.56);
+    return `<span class="badge general" style="width:${s}px;height:${s}px;border-radius:${r}px"><span style="display:inline-flex;width:${ic}px;height:${ic}px">${ICONS.bubbles}</span></span>`;
+  }
+  return `<span class="badge" style="width:${s}px;height:${s}px;border-radius:${r}px;font-size:${Math.max(9, Math.round(s * 0.4))}px;background:${p.color}">${esc(p.initials)}</span>`;
+}
+function elsewhereDot(p) {
+  const other = PROJECTS.some(x => x.id !== p.id && x.dot === 'unread');
+  return other ? `<span class="dot unread" title="Another project has something for you"></span>` : '';
+}
+function hl(text, q) {
+  const s = q.trim();
+  if (!s) return esc(text);
+  const i = text.toLowerCase().indexOf(s.toLowerCase());
+  if (i < 0) return esc(text);
+  return esc(text.slice(0,i)) + '<mark>' + esc(text.slice(i, i + s.length)) + '</mark>' + esc(text.slice(i + s.length));
+}
+
+/* ================= sidebar ================= */
+function navHTML(p) {
+  if (p.general) {
+    let h = `<div style="padding:0 0 8px"><button class="newbtn" data-act="toast" data-msg="Preview only — New Session">${ICONS.pencil}<span>New Session</span></button></div>`;
+    h += `<div class="row" data-act="toast" data-msg="Preview only — Incognito session"><span class="ric">${ICONS.eyeSlash}</span><span class="grow ellipsis">New Incognito Session</span></div>`;
+    h += `<div class="sb-label">Chats</div>`;
+    h += p.chats.map(c => `<div class="row" data-act="toast" data-msg="Preview only"><span class="ric">${ICONS.bubble}</span><span class="grow ellipsis">${esc(c.title)}</span></div>`).join('');
+    h += `<div class="fold" data-act="toast" data-msg="Preview only"><span class="chev">${ICONS.chevRight}</span><span>History (${p.history})</span></div>`;
+    return h;
+  }
+  let h = '';
+  h += rowHTML({view:'triage', icon:ICONS.bubble, title:'Triage', selected: STATE.view === 'triage', dot: p.triageUnread ? 'unread' : (p.dot === 'working' ? 'working' : null)});
+  h += rowHTML({view:'board', icon:ICONS.board, title:'Board', selected: STATE.view === 'board'});
+  h += rowHTML({view:'project', icon:ICONS.folder, title:'Project', selected: STATE.view === 'project'});
+  for (const [key, label] of [['needsYou','Needs you'],['working','Working'],['next','Next']]) {
+    const arr = p.tasks[key] || [];
+    if (!arr.length) continue;
+    h += `<div class="sb-label">${label}</div>` + arr.map(taskRowHTML).join('');
+  }
+  const doneKey = p.id + ':done';
+  h += `<div class="fold" data-act="toggle-done" data-key="${doneKey}"><span class="chev">${STATE.doneOpen[doneKey] ? ICONS.chevDown : ICONS.chevRight}</span><span>Done (${p.tasks.done.length})</span></div>`;
+  if (STATE.doneOpen[doneKey]) {
+    h += p.tasks.done.map(t => `<div class="row" data-act="view" data-view="board"><span class="ric">${ICONS.check}</span><span class="grow ellipsis muted">${esc(t.title)}</span></div>`).join('');
+  }
+  if (p.history) h += `<div class="fold" data-act="toast" data-msg="Preview only"><span class="chev">${ICONS.chevRight}</span><span>History (${p.history})</span></div>`;
+  return h;
+}
+function rowHTML({view, icon, title, selected, dot}) {
+  return `<div class="row ${selected ? 'sel' : ''}" data-act="view" data-view="${view}">
+    <span class="ric">${icon}</span>
+    <span class="grow ellipsis">${esc(title)}</span>
+    ${dot ? `<span class="dot ${dot}"></span>` : ''}
+  </div>`;
+}
+function taskRowHTML(t) {
+  return `<div class="row task" data-act="view" data-view="board">
+    <span class="dotwrap"><span class="dot ${STATE_DOT[t.state] || 'next'}"></span></span>
+    <div class="task-main">
+      <div class="task-title ${t.unread ? 'unread' : ''}">${esc(t.title)}</div>
+      <div class="task-sub"><span class="role ${ROLE_CLASS[t.role] || 'build'}">${esc(t.role)}</span><span class="state-text ${STATE_CLASS[t.state] || 'next'}">${esc(t.state)}</span></div>
+      ${t.progress ? `<div class="task-prog">${esc(t.progress)}</div>` : ''}
+    </div>
+  </div>`;
+}
+function cProjRow(p) {
+  return `<div class="c-proj-row ${p.id === STATE.active ? 'active' : ''}" data-act="switch" data-id="${p.id}">
+    ${badge(p, 22)}
+    <span class="nm">${esc(p.name)}</span>
+    <span class="spacer"></span>
+    ${p.dot ? `<span class="dot ${p.dot}"></span>` : ''}
+    ${p.id === STATE.active ? `<span class="c-proj-check">${ICONS.check}</span>` : ''}
+  </div>`;
+}
+function projectsSectionHTML() {
+  const chev = STATE.cCollapsed ? ICONS.chevRight : ICONS.chevDown;
+  const rows = STATE.cCollapsed ? cProjRow(activeProject()) : PROJECTS.map(cProjRow).join('');
+  return `<div class="c-projects">
+    <div class="c-projects-head" data-act="toggle-c-projects"><span class="chev">${chev}</span><span>Projects</span><span class="spacer"></span><span class="c-projects-count">${PROJECTS.length}</span></div>
+    ${rows}
+  </div>`;
+}
+function todayFound() {
+  const q = STATE.todayQuery.trim().toLowerCase();
+  return PROJECTS.filter(p => !q || p.name.toLowerCase().includes(q) || (p.general ? 'conversations without a project' : p.path).toLowerCase().includes(q));
+}
+function todayRowsHTML(found) {
+  if (!found.length) return `<div class="pal-empty">No project with that name</div>`;
+  return found.map((p, i) => palRowHTML(p, i, i === STATE.todaySel, STATE.todayQuery, true, 'today-pick')).join('');
+}
+function todayPopHTML() {
+  return `<div class="popover" id="todayPop">
+    <input id="todayQuery" class="field" placeholder="Find a project" value="${esc(STATE.todayQuery)}" autocomplete="off" spellcheck="false">
+    <div class="pal-list" id="todayList">${todayRowsHTML(todayFound())}</div>
+    <div class="pop-divider"></div>
+    <button class="pop-add" data-act="toast" data-msg="Preview only — Add a project folder…">${ICONS.plus}<span>Add a project folder…</span></button>
+  </div>`;
+}
+function renderSidebar() {
+  const el = document.getElementById('sidebar');
+  const p = activeProject();
+  let head = '', line = true, body = '';
+  if (STATE.option === 'today') {
+    head = `<div class="sb-head-wrap">
+      <button class="picker ${STATE.todayOpen ? 'open' : ''}" data-act="open-today" title="${esc(p.path)}&#10;Switch project (⇧⌘P)">
+        ${badge(p, 24)}<span class="picker-name">${esc(p.name)}</span><span class="chev">${ICONS.chevDown}</span><span class="spacer"></span>${elsewhereDot(p)}
+      </button>
+      ${STATE.todayOpen ? todayPopHTML() : ''}
+    </div>`;
+  } else if (STATE.option === 'B') {
+    head = `<div class="sb-head-wrap">
+      <button class="picker" data-act="open-palette" title="${esc(p.path)}&#10;Switch project (⌘K / ⇧⌘P)">
+        ${badge(p, 24)}<span class="picker-name">${esc(p.name)}</span><span class="spacer"></span>${elsewhereDot(p)}<span class="kbd-chip">⌘K</span>
+      </button>
+    </div>`;
+  } else {
+    head = `<div class="sb-head-wrap"><div class="sb-head">${badge(p, 24)}<span class="picker-name">${esc(p.name)}</span><span class="spacer"></span>${elsewhereDot(p)}</div></div>`;
+  }
+  if (STATE.option === 'C') {
+    line = false;
+    body = projectsSectionHTML() + `<div class="sb-divider"></div>` + navHTML(p);
+  } else {
+    body = navHTML(p);
+  }
+  el.innerHTML = `${head}${line ? '<div class="sb-line"></div>' : ''}<div class="sb-scroll" ${STATE.option === 'C' ? 'style="padding-top:6px"' : ''}>${body}</div><div class="balance">Balance $12.40</div>`;
+}
+
+/* ================= content ================= */
+function boardHTML(p) {
+  const cols = LANES.map(([key, label]) => {
+    const arr = p.tasks[key] || [];
+    const cards = arr.map(t => {
+      if (key === 'done' || key === 'later') return `<div class="card done"><div class="card-title"><span>${esc(t.title)}</span></div></div>`;
+      return `<div class="card">
+        <div class="card-title">${t.unread ? `<span class="dot unread"></span>` : ''}<span>${esc(t.title)}</span></div>
+        <div class="card-meta">
+          <span class="role ${ROLE_CLASS[t.role] || 'build'}">${esc(t.role)}</span>
+          <span class="card-state state-text ${STATE_CLASS[t.state] || 'next'}"><span class="dot ${STATE_DOT[t.state] || 'next'}"></span>${esc(t.state)}</span>
+        </div>
+        ${t.progress ? `<div class="card-prog">${esc(t.progress)}</div>` : ''}
+      </div>`;
+    }).join('');
+    const empty = key === 'later' ? 'Drop a task here to park it' : 'Nothing here';
+    return `<div class="col">
+      <div class="col-head"><span>${label}</span><span class="spacer"></span><span class="col-count">${arr.length}</span></div>
+      ${cards || `<div class="col-empty">${empty}</div>`}
+    </div>`;
+  }).join('');
+  return `<div class="content-head">
+      ${badge(p, 26)}
+      <div class="who"><div class="ch-name">${esc(p.name)}</div><div class="ch-path">${esc(p.path)}</div></div>
+      <button class="btn-soft" data-act="toast" data-msg="Preview only — New task">${ICONS.plus}<span>New task</span></button>
+    </div>
+    <div class="board">${cols}</div>`;
+}
+function triageHTML(p) {
+  const msgs = p.triage.map(m => {
+    if (m.who === 'you') return `<div class="msg you"><div class="bubble">${esc(m.text)}</div></div>`;
+    return `<div class="msg triage">${badge(p, 22)}<div class="bubble">${esc(m.text)}</div></div>`;
+  }).join('');
+  return `<div class="content-head">
+      ${badge(p, 26)}
+      <div class="who"><div class="ch-name">Triage</div><div class="ch-path">${esc(p.name)} · Tell Triage what you want done. It hands out the work and keeps you posted.</div></div>
+    </div>
+    <div class="chat">
+      <div class="chat-scroll" id="chatScroll">${msgs}</div>
+      <div class="composer-wrap"><div class="composer">
+        <input id="triageInput" placeholder="Tell Triage what you want done in ${esc(p.name)}…" autocomplete="off">
+        <button class="send" data-act="send-triage" title="Send">${ICONS.send}</button>
+      </div></div>
+    </div>`;
+}
+function projectHTML(p) {
+  const laneCls = { Finished:'lane-finished', Working:'lane-working', Next:'lane-next', 'Needs you':'lane-needs' };
+  const prog = p.progressLines.map(l => `<li><span class="lane-tag ${laneCls[l.lane] || 'lane-next'}">${esc(l.lane)}</span><span>${esc(l.text)}</span></li>`).join('');
+  const notes = p.noteLines.map(n => `<li><span style="color:var(--faint)">•</span><span>${esc(n)}</span></li>`).join('');
+  return `<div class="content-head">
+      ${badge(p, 26)}
+      <div class="who"><div class="ch-name">${esc(p.name)}</div><div class="ch-path">${esc(p.path)}</div></div>
+    </div>
+    <div class="proj-scroll"><div class="proj-grid">
+      <div class="panel"><h4>Progress</h4><ul>${prog}</ul></div>
+      <div class="panel"><h4>Notes</h4><ul>${notes}</ul></div>
+    </div></div>`;
+}
+function generalHTML(p) {
+  const chips = p.chats.map(c => `<span class="g-chip" data-act="toast" data-msg="Preview only">${esc(c.title)}</span>`).join('');
+  return `<div class="general">
+      ${badge(p, 46)}
+      <div class="g-name">General</div>
+      <div class="g-sub">Conversations without a project — they run in your home folder.</div>
+      <div class="composer" style="margin-top:14px;max-width:520px">
+        <input placeholder="Start a new session…" autocomplete="off" data-act="toast" data-msg="Preview only">
+        <button class="send" data-act="toast" data-msg="Preview only">${ICONS.send}</button>
+      </div>
+      <div class="g-chips">${chips}</div>
+    </div>`;
+}
+function renderContent() {
+  const el = document.getElementById('content');
+  const p = activeProject();
+  if (p.general) el.innerHTML = generalHTML(p);
+  else if (STATE.view === 'triage') el.innerHTML = triageHTML(p);
+  else if (STATE.view === 'project') el.innerHTML = projectHTML(p);
+  else el.innerHTML = boardHTML(p);
+}
+
+/* ================= rail & top tabs ================= */
+function railHTML() {
+  return `<aside class="rail" aria-label="Projects">
+    ${PROJECTS.map(p => `<button class="rail-item ${p.id === STATE.active ? 'active' : ''}" data-act="switch" data-id="${p.id}" data-tip-id="${p.id}" aria-label="${esc(p.name)}">
+      ${badge(p, 34)}
+      ${p.dot ? `<span class="dot ${p.dot} rail-dot"></span>` : ''}
+    </button>`).join('')}
+    <div class="rail-sep"></div>
+    <button class="rail-add" data-act="toast" data-msg="Preview only — Add a project folder…" data-tip-text="Add a project folder…">${ICONS.plus}</button>
+  </aside>`;
+}
+function topTabsHTML() {
+  return `<div class="top-tabs"><div class="top-tabs-scroll">
+    ${PROJECTS.map(p => `<button class="top-tab ${p.id === STATE.active ? 'active' : ''}" data-act="switch" data-id="${p.id}" title="${esc(p.path)}">
+      ${badge(p, 18)}<span class="top-tab-name">${esc(p.name)}</span>${p.dot ? `<span class="dot ${p.dot}"></span>` : ''}
+    </button>`).join('')}
+  </div><button class="top-tab-add" data-act="toast" data-msg="Preview only — Add a project folder…" title="Add a project folder…">${ICONS.plus}</button></div>`;
+}
+
+/* ================= palette & today rows ================= */
+function palRowHTML(p, idx, sel, q, compact, act) {
+  const sub = p.general ? 'Conversations without a project' : p.path;
+  return `<div class="pal-row ${compact ? 'compact' : ''} ${sel ? 'sel' : ''} ${p.id === STATE.active ? 'current' : ''}" data-act="${act}" data-idx="${idx}" data-id="${p.id}">
+    ${badge(p, compact ? 26 : 28)}
+    <div class="pal-main">
+      <div class="pal-name">${hl(p.name, q)}</div>
+      <div class="pal-path">${hl(sub, q)}</div>
+    </div>
+    ${p.dot ? `<span class="dot ${p.dot}"></span>` : ''}
+    ${p.id === STATE.active ? `<span class="pal-check">${ICONS.check}</span>` : ''}
+  </div>`;
+}
+function palFound() {
+  const q = STATE.palQuery.trim().toLowerCase();
+  return STATE.recency.map(proj).filter(p => p && (!q || p.name.toLowerCase().includes(q) || (p.general ? 'conversations without a project' : p.path).toLowerCase().includes(q)));
+}
+function renderPaletteList() {
+  const found = palFound();
+  const list = document.getElementById('palList');
+  if (!found.length) { list.innerHTML = `<div class="pal-empty">No project with that name</div>`; return; }
+  list.innerHTML = `<div class="pal-label">Recent</div>` + found.map((p, i) => palRowHTML(p, i, i === STATE.palSel, STATE.palQuery, false, 'pal-pick')).join('');
+}
+function openPalette() {
+  if (STATE.option !== 'B') return;
+  STATE.palOpen = true; STATE.palQuery = ''; STATE.todayOpen = false;
+  const found = palFound();
+  const idx = found.findIndex(p => p.id === STATE.active);
+  STATE.palSel = idx >= 0 ? idx : 0;
+  document.getElementById('palette').hidden = false;
+  const input = document.getElementById('palQuery');
+  input.value = '';
+  renderPaletteList();
+  requestAnimationFrame(() => input.focus());
+}
+function closePalette() {
+  STATE.palOpen = false;
+  document.getElementById('palette').hidden = true;
+}
+function markSel(sel, i, scroll) {
+  document.querySelectorAll(sel + ' .pal-row').forEach((r, idx) => {
+    r.classList.toggle('sel', idx === i);
+    if (idx === i && scroll) r.scrollIntoView({ block:'nearest' });
+  });
+}
+
+/* ================= actions ================= */
+function pickProject(id) {
+  if (!proj(id)) return;
+  if (id === STATE.active) {
+    STATE.todayOpen = false; STATE.todayQuery = ''; STATE.todaySel = 0;
+    closePalette(); hideTip(); render();
+    return;
+  }
+  STATE.active = id;
+  STATE.view = proj(id).general ? 'general' : 'triage';
+  STATE.recency = [id, ...STATE.recency.filter(x => x !== id)];
+  STATE.todayOpen = false; STATE.todayQuery = ''; STATE.todaySel = 0;
+  closePalette();
+  hideTip();
+  render();
+}
+function sendTriage() {
+  const input = document.getElementById('triageInput');
+  if (!input) return;
+  const text = input.value.trim();
+  if (!text) return;
+  const p = activeProject();
+  p.triage.push({ who:'you', text });
+  p.triage.push({ who:'triage', text: `On it — I'll add “${text.length > 52 ? text.slice(0, 52) + '…' : text}” to Next.` });
+  STATE.view = 'triage';
+  render();
+  const area = document.getElementById('chatScroll');
+  if (area) area.scrollTop = area.scrollHeight;
+  const input2 = document.getElementById('triageInput');
+  if (input2) input2.focus();
+}
+let toastTimer = null;
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 1900);
+}
+function focusEl(id) {
+  setTimeout(() => {
+    const el = document.getElementById(id);
+    if (el) { el.focus(); try { el.setSelectionRange(el.value.length, el.value.length); } catch (_) {} }
+  }, 0);
+}
+function hideTip() { document.getElementById('tip').classList.remove('show'); }
+
+/* ================= render ================= */
+function renderTabs() {
+  document.getElementById('tabs').innerHTML = OPTIONS.map(o =>
+    `<button class="tabbtn ${STATE.option === o.id ? 'active' : ''}" data-opt="${o.id}" role="tab" aria-selected="${STATE.option === o.id}">${o.label}</button>`
+  ).join('');
+}
+function render() {
+  renderTabs();
+  document.getElementById('note').innerHTML = NOTES[STATE.option];
+  const opt = STATE.option;
+  const slot = document.getElementById('topTabsSlot');
+  if (opt === 'D') { slot.innerHTML = topTabsHTML(); slot.style.display = 'block'; }
+  else { slot.innerHTML = ''; slot.style.display = 'none'; }
+  const rail = opt === 'A' ? railHTML() : '';
+  document.getElementById('winBody').innerHTML = `${rail}<aside class="sidebar" id="sidebar"></aside><main class="content" id="content"></main>`;
+  renderSidebar();
+  renderContent();
+  if (STATE.option !== 'B' && STATE.palOpen) closePalette();
+}
+
+/* ================= events ================= */
+document.addEventListener('click', (e) => {
+  const tabEl = e.target.closest('#tabs [data-opt]');
+  if (tabEl) {
+    STATE.option = tabEl.dataset.opt;
+    STATE.todayOpen = false; STATE.todayQuery = ''; STATE.todaySel = 0;
+    closePalette();
+    render();
+    return;
+  }
+  const actEl = e.target.closest('[data-act]');
+  const act = actEl ? actEl.dataset.act : null;
+  const id = actEl ? actEl.dataset.id : null;
+  const view = actEl ? actEl.dataset.view : null;
+  const inTodayPop = !!e.target.closest('#todayPop');
+  const shouldCloseToday = STATE.todayOpen && act !== 'today-pick' && act !== 'open-today' && !inTodayPop;
+
+  if (act === 'switch') { pickProject(id); return; }
+  if (act === 'view') {
+    STATE.view = view; STATE.todayOpen = false;
+    render();
+    return;
+  }
+  if (act === 'open-today') {
+    STATE.todayOpen = !STATE.todayOpen;
+    STATE.todayQuery = '';
+    const idx = todayFound().findIndex(p => p.id === STATE.active);
+    STATE.todaySel = idx >= 0 ? idx : 0;
+    render();
+    if (STATE.todayOpen) focusEl('todayQuery');
+    return;
+  }
+  if (act === 'today-pick') { pickProject(id); return; }
+  if (act === 'open-palette') { openPalette(); return; }
+  if (act === 'pal-pick') { pickProject(id); return; }
+  if (act === 'toggle-done') {
+    const k = actEl.dataset.key;
+    STATE.doneOpen[k] = !STATE.doneOpen[k];
+    STATE.todayOpen = false;
+    render();
+    return;
+  }
+  if (act === 'toggle-c-projects') {
+    STATE.cCollapsed = !STATE.cCollapsed;
+    render();
+    return;
+  }
+  if (act === 'send-triage') { sendTriage(); return; }
+  if (act === 'toast') {
+    showToast(actEl.dataset.msg || 'Preview only');
+    if (shouldCloseToday) { STATE.todayOpen = false; render(); }
+    return;
+  }
+  if (e.target.id === 'palette') { closePalette(); return; }
+  if (shouldCloseToday) { STATE.todayOpen = false; render(); }
+});
+
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'palQuery') {
+    STATE.palQuery = e.target.value;
+    STATE.palSel = 0;
+    renderPaletteList();
+  } else if (e.target.id === 'todayQuery') {
+    STATE.todayQuery = e.target.value;
+    STATE.todaySel = 0;
+    const list = document.getElementById('todayList');
+    if (list) list.innerHTML = todayRowsHTML(todayFound());
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  const mod = e.metaKey || e.ctrlKey;
+  if (STATE.option === 'B' && mod && !e.altKey && ((!e.shiftKey && e.code === 'KeyK') || (e.shiftKey && e.code === 'KeyP'))) {
+    e.preventDefault();
+    if (STATE.palOpen) closePalette(); else openPalette();
+    return;
+  }
+  if (STATE.option === 'today' && mod && !e.altKey && e.shiftKey && e.code === 'KeyP') {
+    e.preventDefault();
+    STATE.todayOpen = !STATE.todayOpen;
+    STATE.todayQuery = '';
+    STATE.todaySel = 0;
+    render();
+    if (STATE.todayOpen) focusEl('todayQuery');
+    return;
+  }
+  if (e.key === 'Escape') {
+    if (STATE.palOpen) { closePalette(); return; }
+    if (STATE.todayOpen) { STATE.todayOpen = false; render(); return; }
+  }
+  const tid = e.target && e.target.id;
+  if (tid === 'palQuery' && STATE.palOpen) {
+    const found = palFound();
+    if (e.key === 'ArrowDown') { e.preventDefault(); STATE.palSel = Math.min(STATE.palSel + 1, Math.max(found.length - 1, 0)); markSel('#palList', STATE.palSel, true); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); STATE.palSel = Math.max(STATE.palSel - 1, 0); markSel('#palList', STATE.palSel, true); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (found[STATE.palSel]) pickProject(found[STATE.palSel].id); }
+    return;
+  }
+  if (tid === 'todayQuery' && STATE.todayOpen) {
+    const found = todayFound();
+    if (e.key === 'ArrowDown') { e.preventDefault(); STATE.todaySel = Math.min(STATE.todaySel + 1, Math.max(found.length - 1, 0)); markSel('#todayList', STATE.todaySel, true); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); STATE.todaySel = Math.max(STATE.todaySel - 1, 0); markSel('#todayList', STATE.todaySel, true); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (found[STATE.todaySel]) pickProject(found[STATE.todaySel].id); }
+    return;
+  }
+  if (tid === 'triageInput' && e.key === 'Enter') {
+    e.preventDefault();
+    sendTriage();
+    return;
+  }
+  if (tid === 'triageInput' && e.key === 'Escape') {
+    e.target.blur();
+  }
+});
+
+document.addEventListener('mouseover', (e) => {
+  // keyboard-selection highlight follows the pointer
+  const prow = e.target.closest('#palList .pal-row');
+  if (prow) {
+    const i = +prow.dataset.idx;
+    if (STATE.palSel !== i) { STATE.palSel = i; markSel('#palList', i, false); }
+  }
+  const trow = e.target.closest('#todayList .pal-row');
+  if (trow) {
+    const i = +trow.dataset.idx;
+    if (STATE.todaySel !== i) { STATE.todaySel = i; markSel('#todayList', i, false); }
+  }
+  // tooltip
+  const tip = document.getElementById('tip');
+  const t = e.target.closest('[data-tip-id]');
+  if (t) {
+    const p = proj(t.dataset.tipId);
+    if (!p) return;
+    tip.innerHTML = `<b>${esc(p.name)}</b><span>${esc(p.general ? 'Conversations without a project' : p.path)}</span>`;
+    const r = t.getBoundingClientRect();
+    tip.style.left = (r.right + 10) + 'px';
+    tip.style.top = Math.max(8, Math.min(window.innerHeight - 56, r.top + r.height / 2 - 20)) + 'px';
+    tip.classList.add('show');
+  } else if (e.target.closest('[data-tip-text]')) {
+    const t2 = e.target.closest('[data-tip-text]');
+    tip.innerHTML = `<b>${esc(t2.dataset.tipText)}</b>`;
+    const r = t2.getBoundingClientRect();
+    tip.style.left = (r.right + 10) + 'px';
+    tip.style.top = (r.top + r.height / 2 - 16) + 'px';
+    tip.classList.add('show');
+  } else if (!e.target.closest('#tip')) {
+    tip.classList.remove('show');
+  }
+});
+document.addEventListener('mouseout', (e) => {
+  if (e.target.closest && e.target.closest('[data-tip-id],[data-tip-text]') && !(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('[data-tip-id],[data-tip-text]'))) hideTip();
+});
+document.addEventListener('scroll', hideTip, true);
+
+/* ================= init ================= */
+document.getElementById('palSearchIcon').innerHTML = ICONS.search;
+render();
+</script>
+</body>
+</html>
