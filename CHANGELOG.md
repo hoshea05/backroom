@@ -4,7 +4,7 @@ Changes collect under **Unreleased** and ship together as a patch release by def
 Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released headings are
 never rewritten.
 
-## [Unreleased]
+## [0.5.2] - 2026-12-28
 ### Added
 - The task's plan is now a progress card above the input: while a part runs it folds to one
   compact row — a segmented strip (done parts checked, the current one highlighted with a moving
