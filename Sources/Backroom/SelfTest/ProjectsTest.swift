@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 extension SelfTest {
     /// The lists of projects and conversations: naming, moving, deleting, dragging. Uses folders of
@@ -51,6 +52,17 @@ extension SelfTest {
                   && TitleBarDoubleClickAction.systemPreference("Maximize") == .zoom
                   && TitleBarDoubleClickAction.systemPreference(nil) == .zoom
                   && TitleBarDoubleClickAction.systemPreference("junk") == .zoom)
+
+            // The title-bar "…" menu: a page that goes away must not clear the menu the next
+            // page has already put there (each page owns its entry until it disappears).
+            let host = TitleBarMenuHost()
+            let ownerA = UUID(), ownerB = UUID()
+            host.show(TitleBarMenuHost.Entry(owner: ownerA, label: "A", systemImage: "ellipsis", help: "", content: AnyView(EmptyView())))
+            host.show(TitleBarMenuHost.Entry(owner: ownerB, label: "B", systemImage: "ellipsis", help: "", content: AnyView(EmptyView())))
+            host.hide(owner: ownerA)
+            check("a leaving page does not clear the next page's title-bar menu", host.entry?.owner == ownerB)
+            host.hide(owner: ownerB)
+            check("the last page to leave clears the title-bar menu", host.entry == nil)
 
             check("the project's chat is found before the lists are read", store.triageSelection(a) == .session(project: a, id: "chat"))
             store.refresh(a)

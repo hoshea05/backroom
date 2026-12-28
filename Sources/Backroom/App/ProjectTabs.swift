@@ -83,47 +83,48 @@ struct ProjectTabsBar<Menu: View>: View {
         let drag = DragGesture(minimumDistance: 6, coordinateSpace: .named(Self.scrollSpace))
             .onChanged { value in dragChanged(p, value, proxy: proxy) }
             .onEnded { value in dragEnded(p, value) }
-        return Button { store.openProject(p.id) } label: {
-            HStack(spacing: 7) {
-                ProjectBadge(project: p, size: 18, look: look, theme: theme)
-                Text(p.name)
-                    .ui(12.5, active ? .semibold : .medium)
-                    .foregroundStyle(active ? theme.text : tabs.text)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: 150, alignment: .leading)
-                if waiting {
-                    Circle().fill(.orange).frame(width: 7, height: 7)
-                        .accessibilityHidden(true)
-                }
+        // A plain view with a high-priority drag, not a Button: a Button tracks the mouse itself
+        // and never hands the drag to the gesture, and `.highPriorityGesture` wins the pointer
+        // over the ScrollView's pan, so a tab drag reorders instead of scrolling.
+        return HStack(spacing: 7) {
+            ProjectBadge(project: p, size: 18, look: look, theme: theme)
+            Text(p.name)
+                .ui(12.5, active ? .semibold : .medium)
+                .foregroundStyle(active ? theme.text : tabs.text)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: 150, alignment: .leading)
+            if waiting {
+                Circle().fill(.orange).frame(width: 7, height: 7)
+                    .accessibilityHidden(true)
             }
-            .padding(.horizontal, 12)
-            .frame(height: 30)
-            .background {
-                let shape = RoundedRectangle(cornerRadius: 8)
-                if active {
-                    shape.fill(tabs.pill)
-                        .shadow(color: tabs.pillShadow, radius: 1.5, x: 0, y: 1)
-                } else if hover {
-                    shape.fill(tabs.hover)
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if active {
-                    Capsule().fill(tabs.blue).frame(height: 2)
-                        .padding(.horizontal, 10)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 8))
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 12)
+        .frame(height: 30)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 8)
+            if active {
+                shape.fill(tabs.pill)
+                    .shadow(color: tabs.pillShadow, radius: 1.5, x: 0, y: 1)
+            } else if hover {
+                shape.fill(tabs.hover)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if active {
+                Capsule().fill(tabs.blue).frame(height: 2)
+                    .padding(.horizontal, 10)
+            }
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 8))
+        .onTapGesture { store.openProject(p.id) }
         .opacity(dragging == p.id ? 0.55 : 1)
         .modifier(TabDragGesture(enabled: draggable, drag: drag))
         .onHover { hovering = $0 ? p.id : nil }
         .help(tooltip(p))
         .accessibilityLabel("Project: " + p.name)
         .accessibilityHint(draggable ? "Drag to reorder" : "")
-        .accessibilityAddTraits(active ? [.isSelected] : [])
+        .accessibilityAddTraits(active ? [.isSelected] : [.isButton])
         .contextMenu { menu(p) }
     }
 
@@ -392,12 +393,14 @@ private struct ProjectMenuContent<Menu: View>: View {
     }
 }
 
-/// Adds the tab drag gesture only to project tabs; General stays put.
+/// Adds the tab drag gesture only to project tabs; General stays put. `.highPriorityGesture` lets
+/// the drag win over the ScrollView's own pan, so a press-and-drag reorders the tab instead of
+/// scrolling the bar.
 private struct TabDragGesture<G: Gesture>: ViewModifier {
     let enabled: Bool
     let drag: G
     func body(content: Content) -> some View {
-        if enabled { content.simultaneousGesture(drag) } else { content }
+        if enabled { content.highPriorityGesture(drag) } else { content }
     }
 }
 

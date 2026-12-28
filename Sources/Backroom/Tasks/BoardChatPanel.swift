@@ -31,25 +31,12 @@ struct BoardChatPanel: View {
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
-            Text("Board coordinator").ui(13, .semibold).lineLimit(1)
-            if clearing {
-                ProgressView().controlSize(.small)
-                Text("Clearing").ui(11).foregroundStyle(theme.secondary).lineLimit(1)
-            } else if !session.pending.isEmpty {
-                Image(systemName: "exclamationmark.circle").ui(11).foregroundStyle(.orange)
-                Text("Needs your answer").ui(11).foregroundStyle(theme.secondary).lineLimit(1)
-            } else if session.busy {
-                ProgressView().controlSize(.small)
-                Text("Coordinator is at work").ui(11).foregroundStyle(theme.secondary).lineLimit(1)
-                Button { session.interrupt() } label: { Image(systemName: "stop.circle.fill").font(.system(size: 15)) }
-                    .buttonStyle(.plain).foregroundStyle(theme.secondary)
-                    .help("Stop (Esc)")
-                    .accessibilityLabel("Stop")
-            } else if !session.loading {
-                Text("Coordinator is ready").ui(10.5).foregroundStyle(theme.secondary).lineLimit(1)
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Board coordinator").ui(13, .semibold).lineLimit(1)
+                statusLine
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: 8)
             if store.boardChatEnabled(project.id) || !session.items.isEmpty {
                 Button(action: clear) { Image(systemName: "arrow.counterclockwise").ui(11, .medium) }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
@@ -63,6 +50,33 @@ struct BoardChatPanel: View {
                 .accessibilityLabel("Close the board chat")
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+
+    /// The coordinator's state on its own line under the title, so the words never truncate at
+    /// the default pane width.
+    @ViewBuilder private var statusLine: some View {
+        if clearing {
+            HStack(spacing: 4) {
+                ProgressView().controlSize(.small)
+                Text("Clearing").ui(11).foregroundStyle(theme.secondary)
+            }
+        } else if !session.pending.isEmpty {
+            HStack(spacing: 4) {
+                Image(systemName: "exclamationmark.circle").ui(11).foregroundStyle(.orange)
+                Text("Needs your answer").ui(11).foregroundStyle(theme.secondary)
+            }
+        } else if session.busy {
+            HStack(spacing: 4) {
+                ProgressView().controlSize(.small)
+                Text("Coordinator is at work").ui(11).foregroundStyle(theme.secondary)
+                Button { session.interrupt() } label: { Image(systemName: "stop.circle.fill").font(.system(size: 15)) }
+                    .buttonStyle(.plain).foregroundStyle(theme.secondary)
+                    .help("Stop (Esc)")
+                    .accessibilityLabel("Stop")
+            }
+        } else if !session.loading {
+            Text("Coordinator is ready").ui(10.5).foregroundStyle(theme.secondary)
+        }
     }
 
     private var transcript: some View {

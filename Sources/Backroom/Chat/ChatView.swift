@@ -92,55 +92,50 @@ struct ChatView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             NSApp.dockTile.badgeLabel = nil
         }
-        .toolbar {
-            ToolbarItem { menu }
+        .titleBarMenu(label: "More", systemImage: "ellipsis",
+                      help: "Effort, permissions, details and more") {
+            menuContent
         }
     }
 
     /// Everything that is not needed every day.
-    private var menu: some View {
-        Menu {
-            Picker("Effort", selection: Binding(get: { session.fixedThinking }, set: { session.fixThinking($0) })) { ThinkingChoices() }
-                .pickerStyle(.menu)
-                .help("How deep it thinks. Auto decides for each message and part.")
-            Picker("Stops", selection: Binding(get: { session.effort }, set: { session.setEffort($0) })) {
-                ForEach(Effort.allCases) { Text($0.label).tag($0) }
+    @ViewBuilder private var menuContent: some View {
+        Picker("Effort", selection: Binding(get: { session.fixedThinking }, set: { session.fixThinking($0) })) { ThinkingChoices() }
+            .pickerStyle(.menu)
+            .help("How deep it thinks. Auto decides for each message and part.")
+        Picker("Stops", selection: Binding(get: { session.effort }, set: { session.setEffort($0) })) {
+            ForEach(Effort.allCases) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.menu)
+        .disabled(session.stopsFixed)
+        .help(session.effort.help)
+        if store.activeProvider.canUsePro {
+            Picker("Model", selection: Binding(get: { session.modelChoice }, set: { choice in
+                if let taskID { store.setTaskModel(taskID, to: choice) }
+                else { session.setModelChoice(choice, provider: store.activeProvider) }
+            })) {
+                ForEach(ModelChoice.allCases) { Text($0.label).tag($0) }
             }
             .pickerStyle(.menu)
             .disabled(session.stopsFixed)
-            .help(session.effort.help)
-            if store.activeProvider.canUsePro {
-                Picker("Model", selection: Binding(get: { session.modelChoice }, set: { choice in
-                    if let taskID { store.setTaskModel(taskID, to: choice) }
-                    else { session.setModelChoice(choice, provider: store.activeProvider) }
-                })) {
-                    ForEach(ModelChoice.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.menu)
-                .disabled(session.stopsFixed)
-                .help(session.modelChoice.help)
-            }
-            Picker("Permissions", selection: Binding(get: { session.mode }, set: { store.pick($0, for: session) })) {
-                ForEach(store.permissionModes, id: \.self) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.menu)
-            .help(session.mode.help)
-            Divider()
-            Button(store.sideChatOpen ? "Close Side Chat  ⌘;" : "Side Chat  ⌘;") { store.toggleSideChat() }
-                .help("Ask something on the side, without adding to this conversation. Each conversation keeps its own thread (⌘;).")
-            Button(showInspector ? "Hide Details" : "Show Details") { showInspector.toggle() }
-                .help("What runs, what it costs, and how full the conversation is")
-            // Triage is the one to talk to; the project's menu still has this.
-            if session.incognito == nil, !isMain {
-                Button("New Separate Chat") { store.newTask(in: project.id) }
-                    .help("A conversation of its own that works in the project folder itself")
-            }
-            CommonMenu()
-        } label: {
-            Label("More", systemImage: "ellipsis")
+            .help(session.modelChoice.help)
         }
-        .menuIndicator(.hidden)
-        .help("Effort, permissions, details and more")
+        Picker("Permissions", selection: Binding(get: { session.mode }, set: { store.pick($0, for: session) })) {
+            ForEach(store.permissionModes, id: \.self) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.menu)
+        .help(session.mode.help)
+        Divider()
+        Button(store.sideChatOpen ? "Close Side Chat  ⌘;" : "Side Chat  ⌘;") { store.toggleSideChat() }
+            .help("Ask something on the side, without adding to this conversation. Each conversation keeps its own thread (⌘;).")
+        Button(showInspector ? "Hide Details" : "Show Details") { showInspector.toggle() }
+            .help("What runs, what it costs, and how full the conversation is")
+        // Triage is the one to talk to; the project's menu still has this.
+        if session.incognito == nil, !isMain {
+            Button("New Separate Chat") { store.newTask(in: project.id) }
+                .help("A conversation of its own that works in the project folder itself")
+        }
+        CommonMenu()
     }
 
     @ViewBuilder private var conversation: some View {

@@ -936,18 +936,16 @@ private struct DraftCard: View {
     }
 }
 
-/// The toolbar items that do not belong to one conversation. The window title stays the app name.
+/// The items that do not belong to one conversation, put at the right end of the app-drawn
+/// title bar. The window title stays the app name.
 struct PageToolbar: ViewModifier {
     @EnvironmentObject var store: AppStore
     let project: Project
 
     func body(content: Content) -> some View {
         content
-            .toolbar {
-                ToolbarItem {
-                    Menu { CommonMenu() } label: { Label("More", systemImage: "ellipsis") }.menuIndicator(.hidden)
-                }
-            }
+            .titleBarMenu(label: "More", systemImage: "ellipsis",
+                          help: "Weekly report, costs and the manual") { CommonMenu() }
     }
 }
 

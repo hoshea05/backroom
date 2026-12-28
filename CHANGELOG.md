@@ -40,6 +40,19 @@ never rewritten.
   (pencil, **···**, drag handle) overlay the number instead of taking the title's space. Columns
   keep a comfortable minimum width — five fit when there is room, and scroll sideways with a short
   date chip and an icon-only *Add date* instead of squeezing into unreadable strips.
+- The **…** menu no longer floats over the middle of the title bar: it sits at the far right of
+  Backroom's own 34pt title bar (small, in the theme's text colour) on the chat, project and board
+  pages, instead of a system toolbar item the hidden title bar drew centred over the **Backroom**
+  title. It opens the same menu as before.
+- Dragging a project tab now really reorders it: the tab is a plain view whose high-priority drag
+  wins over the bar's scroll, so a press-and-drag moves it sideways (General stays first and does
+  not drag), the tab dims and the blue insertion line follows the pointer, the order settles and
+  saves on release with a short ease, the bar auto-scrolls at its edges when the tabs overflow, and
+  a plain click still switches project.
+- The Board coordinator header no longer truncates: the title and its status (**Coordinator is
+  ready / at work**, **Needs your answer**, **Clearing**) now sit on two lines, so the full words
+  show at the default and wider pane widths while the Clear and close buttons stay reachable at the
+  right.
 
 ## [0.5.2] - 2026-12-28
 ### Added

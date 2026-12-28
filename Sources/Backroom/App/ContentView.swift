@@ -4,6 +4,7 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.colorScheme) private var colorScheme
+    @StateObject private var titleBarMenu = TitleBarMenuHost()
     @State private var alert: String?
     @State private var renaming: RenameTarget?
     @State private var renameText = ""
@@ -37,7 +38,7 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TitleBar()
+            TitleBar(menu: titleBarMenu)
             ProjectTabsBar(menu: { projectMenu($0) }) {
                 store.pickingProject = true
             }
@@ -87,6 +88,7 @@ struct ContentView: View {
             }
         }
         .background(WindowTheme(theme: theme))
+        .environment(\.titleBarMenuHost, titleBarMenu)
         .ignoresSafeArea(.container, edges: .top)
         .alert(alert ?? "", isPresented: Binding(get: { alert != nil }, set: { if !$0 { alert = nil } })) {
             Button("OK") { alert = nil }

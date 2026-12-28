@@ -19,9 +19,13 @@ enum TitleBarStyle {
 
 /// The 34pt title bar drawn across the top of the main window, in place of the system title
 /// bar's material: a themed gradient with a 1pt bottom line, the real traffic lights at the
-/// left (drawn by the window), and **Backroom** centred across the whole window.
+/// left (drawn by the window), and **Backroom** centred across the whole window. Pages that have
+/// a "…" menu (a conversation, the project page, the board) put it at the far right of this row
+/// through `TitleBarMenuHost`, instead of a system toolbar item that the hidden title bar would
+/// draw over the centre.
 struct TitleBar: View {
     @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject var menu: TitleBarMenuHost
 
     private var look: TitleBarLook { TitleBarLook(dark: colorScheme == .dark) }
 
@@ -42,6 +46,102 @@ struct TitleBar: View {
             Rectangle().fill(look.line).frame(height: 1)
         }
         .overlay(WindowDragArea().frame(maxWidth: .infinity, maxHeight: .infinity))
+        .overlay(alignment: .trailing) {
+            if let entry = menu.entry {
+                TitleBarMenuButton(entry: entry, look: look)
+                    .padding(.trailing, 10)
+            }
+        }
+    }
+}
+
+/// What the page on screen puts at the right end of the app-drawn title bar. Each page registers
+/// its "…" menu while it is shown and removes it when it goes away; the owner token keeps a
+/// leaving page from clearing the menu the next page has already put there.
+final class TitleBarMenuHost: ObservableObject {
+    struct Entry {
+        let owner: UUID
+        let label: String
+        let systemImage: String
+        let help: String
+        let content: AnyView
+    }
+
+    @Published private(set) var entry: Entry?
+
+    func show(_ entry: Entry) {
+        self.entry = entry
+    }
+
+    func hide(owner: UUID) {
+        if entry?.owner == owner { entry = nil }
+    }
+}
+
+private struct TitleBarMenuHostKey: EnvironmentKey {
+    static let defaultValue: TitleBarMenuHost? = nil
+}
+
+extension EnvironmentValues {
+    var titleBarMenuHost: TitleBarMenuHost? {
+        get { self[TitleBarMenuHostKey.self] }
+        set { self[TitleBarMenuHostKey.self] = newValue }
+    }
+}
+
+private struct TitleBarMenuButton: View {
+    let entry: TitleBarMenuHost.Entry
+    let look: TitleBarLook
+    @State private var hovering = false
+
+    var body: some View {
+        Menu {
+            entry.content
+        } label: {
+            Image(systemName: entry.systemImage)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(hovering ? look.title : look.icon)
+                .frame(width: 28, height: 22)
+                .background(RoundedRectangle(cornerRadius: 6).fill(hovering ? look.hover : .clear))
+                .contentShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .onHover { hovering = $0 }
+        .help(entry.help)
+        .accessibilityLabel(entry.label)
+    }
+}
+
+/// Puts the "…" menu of a page at the right end of the app-drawn title bar while the page is on
+/// screen.
+private struct TitleBarMenuSource<MenuContent: View>: View {
+    @Environment(\.titleBarMenuHost) private var host
+    let label: String
+    let systemImage: String
+    let help: String
+    let menu: MenuContent
+    @State private var owner = UUID()
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onAppear {
+                host?.show(TitleBarMenuHost.Entry(owner: owner, label: label, systemImage: systemImage,
+                                                  help: help, content: AnyView(menu)))
+            }
+            .onDisappear { host?.hide(owner: owner) }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// Puts a "…" menu at the right end of the app-drawn title bar while this view is on screen.
+    func titleBarMenu<MenuContent: View>(label: String, systemImage: String = "ellipsis",
+                                         help: String, @ViewBuilder content: () -> MenuContent) -> some View {
+        background(TitleBarMenuSource(label: label, systemImage: systemImage, help: help, menu: content()))
     }
 }
 
@@ -52,6 +152,9 @@ private struct TitleBarLook {
     var top: Color { Color(hex: palette.top) }
     var bottom: Color { Color(hex: palette.bottom) }
     var title: Color { Color(hex: palette.title) }
+    /// The "…" icon in the theme's text colour, and its hover pill.
+    var icon: Color { dark ? Color(hex: 0xB8C3DE) : Color(hex: 0x4A4A4F) }
+    var hover: Color { dark ? .white.opacity(0.08) : .black.opacity(0.06) }
     /// `--tab-line`, the same hairline the tab strip uses.
     var line: Color { dark ? .white.opacity(0.08) : .black.opacity(0.07) }
 }
