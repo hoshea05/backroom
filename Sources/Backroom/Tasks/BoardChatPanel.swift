@@ -42,6 +42,8 @@ struct BoardChatPanel: View {
                     .buttonStyle(.plain).foregroundStyle(theme.secondary)
                     .help("Stop (Esc)")
                     .accessibilityLabel("Stop Triage")
+            } else if !session.loading {
+                Text("Triage is ready").ui(10.5).foregroundStyle(theme.secondary)
             }
             Spacer()
             Button(action: onClose) { Image(systemName: "xmark").ui(11, .medium) }

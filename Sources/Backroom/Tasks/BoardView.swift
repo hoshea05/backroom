@@ -18,46 +18,78 @@ struct BoardView: View {
     @State private var autoScrollEdge = 0
     @State private var columnFrames: [BoardRow.Column: CGRect] = [:]
     @State private var draggedID: UUID?
-    /// The board's chat panel is open; remembered across launches.
-    @AppStorage("boardChatOpen") private var boardChatOpen = false
+    /// The board's chat panel is open by default and remembered across launches.
+    @AppStorage("boardChatOpen") private var boardChatOpen = true
 
     private var theme: AppTheme { .of(colorScheme) }
 
     var body: some View {
-        HStack(spacing: 0) {
-            GeometryReader { geo in
-                boardContent(store.boardRows(project.id), size: geo.size)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if boardChatOpen, let session = store.session(for: store.chatSelection(project.id)) {
-                Divider()
-                BoardChatPanel(session: session, project: project) { boardChatOpen = false }
-                    .frame(width: 320)
+        GeometryReader { geo in
+            let below = boardChatOpen && geo.size.width < 850
+            let boardWidth = boardChatOpen && !below ? geo.size.width - chatSideWidth : geo.size.width
+            Group {
+                if below {
+                    VStack(spacing: 0) {
+                        boardContent(store.boardRows(project.id), size: CGSize(width: boardWidth, height: geo.size.height))
+                        Divider()
+                        chatBelow
+                    }
+                } else {
+                    HStack(spacing: 0) {
+                        boardContent(store.boardRows(project.id), size: CGSize(width: boardWidth, height: geo.size.height))
+                        if boardChatOpen {
+                            Divider()
+                            chatSide
+                        }
+                    }
+                }
             }
         }
         .background(ThemedBackground(theme: theme))
         .modifier(PageToolbar(project: project))
     }
 
+    /// The chat panel docks beside the board on wide windows, below it on narrow ones.
+    private let chatSideWidth: CGFloat = 320
+    private let chatBottomHeight: CGFloat = 190
+
+    @ViewBuilder private var chatSide: some View {
+        if let session = store.session(for: store.chatSelection(project.id)) {
+            BoardChatPanel(session: session, project: project) { boardChatOpen = false }
+                .frame(width: chatSideWidth)
+        }
+    }
+
+    @ViewBuilder private var chatBelow: some View {
+        if let session = store.session(for: store.chatSelection(project.id)) {
+            BoardChatPanel(session: session, project: project) { boardChatOpen = false }
+                .frame(height: chatBottomHeight)
+        }
+    }
+
+    /// The smallest width a column keeps before the board scrolls sideways instead of clipping.
+    private var minColumn: CGFloat { 118 * CGFloat(zoom) }
+
     private func boardContent(_ rows: [BoardRow], size: CGSize) -> some View {
-        // Narrow windows give the columns more of the width: side margins and gaps shrink.
-        let compact = size.width < 760
-        let side: CGFloat = compact ? 8 : 24
-        let gap: CGFloat = compact ? 6 : 12
-        let columnWidth = max(120 * zoom, (size.width - side * 2 - gap * 4) / 5)
+        let side: CGFloat = 16
+        let gap: CGFloat = 8
+        let viewport = size.width - side * 2
+        let fit = (viewport - gap * 4) / 5
+        let columnWidth = max(minColumn, fit)
+        let scrolling = columnWidth * 5 + gap * 4 > viewport
         let dated = rows.filter { $0.item?.due != nil }.count
         let timelineCap = size.height * 0.35
-        return VStack(alignment: .leading, spacing: 12) {
-            header
+        return VStack(alignment: .leading, spacing: 10) {
+            header(scrolling: scrolling)
             if let problem = store.boardProblems[project.id], !problem.isEmpty {
                 problemBanner(problem)
             }
             timeline(rows, dated: dated, cap: timelineCap)
             if rows.isEmpty { emptyBoard }
-            columns(rows, width: columnWidth, gap: gap, viewportWidth: size.width - side * 2)
+            columns(rows, width: columnWidth, gap: gap, viewportWidth: viewport)
                 .frame(maxHeight: .infinity)
         }
-        .padding(.horizontal, side).padding(.vertical, 14)
+        .padding(.horizontal, side).padding(.vertical, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
@@ -82,7 +114,7 @@ struct BoardView: View {
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(theme.dark ? Color.white.opacity(0.07) : Color.black.opacity(0.07)))
     }
 
-    private var header: some View {
+    private func header(scrolling: Bool) -> some View {
         let busy = store.triageSelection(project.id).flatMap { store.chatState($0) } == .working
         return HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
@@ -90,6 +122,11 @@ struct BoardView: View {
                 Text("Triage keeps this list from the work and from what you say.").ui(12).foregroundStyle(theme.secondary)
             }
             Spacer(minLength: 8)
+            if scrolling {
+                Label("Scroll sideways for all five columns", systemImage: "arrow.left.and.right")
+                    .labelStyle(.titleAndIcon).ui(11).foregroundStyle(theme.secondary)
+                    .help("The window is too narrow for five readable columns; the board scrolls sideways instead of clipping.")
+            }
             if busy {
                 ProgressView().controlSize(.small)
                 Text("Triage is at work").ui(12).foregroundStyle(theme.secondary)
@@ -99,9 +136,9 @@ struct BoardView: View {
             Button("Bring up to date") { store.refreshBoard(project.id) }.disabled(busy)
                 .help("Triage compares the list with your conversation, the tasks and the project's files. Costs one message.")
             Button { boardChatOpen.toggle() } label: {
-                Label(boardChatOpen ? "Hide board chat" : "Board chat", systemImage: "bubble.left.and.bubble.right")
+                Label(boardChatOpen ? "Triage chat" : "Ask Triage", systemImage: "bubble.left.and.bubble.right")
             }
-            .help("Talk to Triage about arranging the board")
+            .help(boardChatOpen ? "Hide the board chat" : "Ask Triage to arrange the board")
         }
     }
 
@@ -209,7 +246,8 @@ struct BoardView: View {
                   openDetail: { dating = nil; detail = row.id },
                   toggle: { toggle(row) },
                   setDates: { detail = nil; dating = row.id },
-                  saveNote: { saveNote($0, on: row) })
+                  saveNote: { saveNote($0, on: row) },
+                  menu: { menu(row) })
             .popover(isPresented: Binding(get: { dating == row.id }, set: { if !$0 { dating = nil } }), arrowEdge: .bottom) { dateEditor(row) }
             .popover(isPresented: Binding(get: { detail == row.id }, set: { if !$0 { detail = nil } }), arrowEdge: .bottom) {
                 BoardItemEditor(row: row, theme: theme,
@@ -322,7 +360,7 @@ private struct KanbanColumn<Content: View, Footer: View>: View {
             .frame(maxHeight: .infinity)
             footer
         }
-        .padding(10)
+        .padding(8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 12).fill(theme.dark ? Color.white.opacity(0.035) : Color.black.opacity(0.025)))
         .overlay(RoundedRectangle(cornerRadius: 12)
@@ -335,7 +373,7 @@ private struct KanbanColumn<Content: View, Footer: View>: View {
 /// progress. The whole card is one button — a task opens, a Later item opens its details — and the
 /// calendar, note affordance and drag handle are their own small buttons, so a click on them is not
 /// taken for a card click and the drag still works.
-private struct BoardCard: View {
+private struct BoardCard<MenuContent: View>: View {
     let row: BoardRow
     let theme: AppTheme
     let open: () -> Void
@@ -343,6 +381,7 @@ private struct BoardCard: View {
     let toggle: () -> Void
     let setDates: () -> Void
     let saveNote: (String) -> Void
+    @ViewBuilder let menu: () -> MenuContent
     @State private var hover = false
     @State private var editingNote = false
     @State private var noteDraft = ""
@@ -418,12 +457,12 @@ private struct BoardCard: View {
             if editingNote {
                 noteEditor
             } else if !detailText.isEmpty {
-                Text(detailText).ui(12).foregroundStyle(theme.secondary).lineLimit(3).truncationMode(.tail)
+                Text(detailText).ui(11.5).foregroundStyle(theme.secondary).lineLimit(3).truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .help(TooltipText.short(detailText))
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 8)
+        .padding(.horizontal, 8).padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -435,10 +474,28 @@ private struct BoardCard: View {
                 Image(systemName: done ? "checkmark.circle.fill" : "circle")
                     .ui(10).foregroundStyle(done ? TaskDot.color(.done, theme: theme) : theme.secondary)
             }
-            Text(row.title).ui(13, .medium).foregroundStyle(theme.text).lineLimit(2)
+            Text(row.title).ui(12.5, .medium).foregroundStyle(theme.text).lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
-            if !editingNote { noteButton }
+            if let n = row.number {
+                Text("#\(n)").ui(10, .semibold).foregroundStyle(theme.secondary)
+                    .padding(.horizontal, 4).padding(.vertical, 1)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05)))
+                    .help("Card \(row.badge)")
+            }
+            if !editingNote {
+                noteButton
+                Menu { menu() } label: {
+                    Image(systemName: "ellipsis").ui(10)
+                        .foregroundStyle(theme.secondary.opacity(hover ? 0.9 : 0.55))
+                        .frame(width: 16, height: 14)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Actions")
+                .accessibilityLabel("Actions for \(row.title)")
+            }
             if draggable {
                 Image(systemName: "line.3.horizontal").ui(9)
                     .foregroundStyle(theme.secondary.opacity(0.8))
@@ -458,22 +515,59 @@ private struct BoardCard: View {
                 Text(done ? "Done" : "Later").ui(11).lineLimit(1).fixedSize()
                     .foregroundStyle(done ? TaskDot.color(.done, theme: theme) : theme.secondary)
             }
-            if let due = row.item?.due {
-                Button(action: setDates) {
-                    Text(DayText.due(row.item?.start, due)).ui(11)
-                        .foregroundStyle(row.isLate ? .red : theme.secondary).lineLimit(1)
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                .help(TooltipText.quote(row.item?.said) ?? "Set by you")
-                .layoutValue(key: MetaTrailing.self, value: true)
-            } else if row.column != .done, hover {
-                Button(action: setDates) { Image(systemName: "calendar").ui(11).foregroundStyle(theme.secondary) }
-                    .buttonStyle(.plain)
-                    .help("Set dates").accessibilityLabel("Set dates for \(row.title)")
-                    .layoutValue(key: MetaTrailing.self, value: true)
-            }
+            dateChip
         }
+    }
+
+    /// The due date on every card that is not done: a pill with a calendar, red when late. A card
+    /// without a date shows a subtle add-date chip on hover. Done cards have none.
+    @ViewBuilder private var dateChip: some View {
+        if let due = row.item?.due, !done {
+            dueChip(due)
+        } else if row.column != .done {
+            addDateChip
+        }
+    }
+
+    private func dueChip(_ due: String) -> some View {
+        let late = row.isLate
+        let fill = late ? Color.red.opacity(theme.dark ? 0.22 : 0.12) : (theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05))
+        let stroke = late ? Color.red.opacity(0.4) : (theme.dark ? Color.white.opacity(0.12) : Color.black.opacity(0.12))
+        let tip = (late ? "Late · " : "") + (TooltipText.quote(row.item?.said) ?? "Set by you") + " · Click to change"
+        return Button(action: setDates) {
+            HStack(spacing: 4) {
+                Image(systemName: "calendar").ui(11)
+                Text(DayText.due(row.item?.start, due)).ui(11).lineLimit(1)
+            }
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .background(Capsule().fill(fill))
+            .overlay(Capsule().stroke(stroke))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(late ? Color.red : theme.secondary)
+        .fixedSize()
+        .help(tip)
+        .accessibilityLabel(DayText.due(row.item?.start, due) + (late ? ", late" : "") + ". Change dates for \(row.title)")
+        .layoutValue(key: MetaTrailing.self, value: true)
+    }
+
+    private var addDateChip: some View {
+        Button(action: setDates) {
+            HStack(spacing: 4) {
+                Image(systemName: "calendar").ui(11)
+                Text("Add date").ui(11)
+            }
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .overlay(Capsule().strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3]))
+                .foregroundColor(theme.secondary.opacity(0.6)))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(theme.secondary)
+        .fixedSize()
+        .opacity(hover ? 1 : 0)
+        .animation(.easeOut(duration: 0.12), value: hover)
+        .help("Set dates").accessibilityLabel("Set dates for \(row.title)")
+        .layoutValue(key: MetaTrailing.self, value: true)
     }
 
     private var noteButton: some View {
@@ -510,7 +604,9 @@ private struct BoardCard: View {
     }
 
     private var accessibilityText: String {
-        var parts = [row.title]
+        var parts = [String]()
+        if let n = row.number { parts.append("#\(n)") }
+        parts.append(row.title)
         if let role = row.task?.role { parts.append(role.label) }
         if let state = row.state {
             parts.append(state.label)
@@ -797,11 +893,17 @@ private struct DateEditor: View {
             Text(row.title).ui(13, .semibold).lineLimit(1)
             if let said = row.item?.said { Text("You said: “\(said)”").ui(12).foregroundStyle(.secondary).lineLimit(3) }
             DatePicker("Done by", selection: $due, displayedComponents: .date)
+            HStack(spacing: 6) {
+                quick("Today", days: 0)
+                quick("Tomorrow", days: 1)
+                quick("+1 week", days: 7)
+            }
             Toggle("Starts on a day of its own", isOn: $hasStart)
             if hasStart { DatePicker("Starts", selection: $start, in: ...due, displayedComponents: .date) }
             HStack(spacing: 8) {
-                Button("Save") { save(hasStart ? Day.text(min(start, due)) : nil, Day.text(due)) }.buttonStyle(.borderedProminent)
+                Button("Save") { save(hasStart ? Day.text(min(start, due)) : nil, Day.text(due)) }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                 if row.item?.due != nil { Button("Remove dates") { save(nil, nil) } }
+                Text("Return saves · Esc cancels").ui(10.5).foregroundStyle(.secondary)
             }
         }
         .ui(13)
@@ -812,6 +914,25 @@ private struct DateEditor: View {
             start = row.item?.start.flatMap(Day.date) ?? min(Date(), due)
         }
     }
+
+    /// A quick due-date button; it lights up when the due date matches.
+    private func quick(_ label: String, days: Int) -> some View {
+        let target = Calendar.current.date(byAdding: .day, value: days, to: Date()).map { Day.text($0) }
+        let on = target == Day.text(due)
+        return Button(label) {
+            due = Calendar.current.date(byAdding: .day, value: days, to: Date()) ?? due
+            if hasStart && start > due { start = due }
+        }
+        .buttonStyle(.plain)
+        .ui(11.5)
+        .padding(.horizontal, 9).padding(.vertical, 3)
+        .background(Capsule().fill(on ? theme.accent.opacity(0.16) : Color.clear))
+        .overlay(Capsule().stroke(on ? theme.accent : theme.dark ? Color.white.opacity(0.2) : Color.black.opacity(0.2)))
+        .foregroundStyle(on ? theme.accent : theme.text)
+    }
+
+    private var theme: AppTheme { .of(colorScheme) }
+    @Environment(\.colorScheme) private var colorScheme
 }
 
 /// Bars and deadlines on a scale the owner picks.

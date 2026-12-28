@@ -207,6 +207,8 @@ enum Coordinator {
         Tasks are on it by themselves. You keep the rest: things the owner has mentioned but nobody has started. Use the same block:
         "board": [{"title": "3 to 6 words", "note": "one sentence"}] adds something for later;
         {"item": "id or title", ...} changes it, with "done": true when you did it yourself, or "remove": true when it is not wanted any more.
+        Every card has a short number in its corner, like #12, stable for its whole life. Name a card by that number
+        ("item": "#12", or "after": "#12" for a task) when you mean a card; the owner also uses these numbers.
         - Add only what the owner said or what the project's own files list as still to do. Do not think up work.
         - When you hand out a task for something on the list, give the task the same title; it takes its place.
         - DATES: the board has a timeline only if the owner has talked about time. Never make up, estimate or suggest a date. When the

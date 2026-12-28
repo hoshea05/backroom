@@ -31,6 +31,7 @@ never rewritten.
 ### Added
 - Every board card can have an owner's note, written inline from a small pencil button (multi-line, Return/blur saves, Escape cancels); it shows on the card and is kept in `board.json`.
 - A **Board chat** panel on the Board page — a collapsible docked column to talk to Triage about arranging the board (add, move, rename, note, which task to start next), reusing the project's Triage conversation so its changes show live on the kanban.
+- The Board got a compact, always-fitting look (tighter paddings, gaps and type; five columns fill the window and scroll sideways — with a hint — only when genuinely narrow), a **due-date chip on every non-done card** (always visible, red when late; undated cards show an *Add date* chip on hover; the popover adds **Today / Tomorrow / +1 week** quick buttons), and a **stable card number** (`#12`) per project in creation order — never reused, kept in `board.json`, understood by Triage in chat. The board chat is now open by default, its header toggle reads **Triage chat** / **Ask Triage**, and it docks below the board on narrow windows instead of squeezing the columns. The look is archived in `docs/design/board-ddl-compact.html`.
 
 ### Changed
 - Board cards are readable and fully clickable: titles and notes wrap over 2-3 lines (long text truncates with a tooltip), a task card opens the task, and a Later item opens a popover with its note. **Move to Done / Move to Later** is on the card's right-click menu and popover, so a card moves without dragging.

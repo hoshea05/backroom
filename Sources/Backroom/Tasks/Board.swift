@@ -36,6 +36,10 @@ struct Board: Codable, Equatable {
     }
 
     var items: [Item] = []
+    /// The next card number to give out. Only ever grows, so a number is never used twice.
+    var nextNumber = 1
+    /// Card numbers by task or item UUID (lowercased). A task's linked item shares the task's number.
+    var numbers: [String: Int] = [:]
 
     var hasDates: Bool { items.contains { $0.due != nil } }
 
@@ -44,12 +48,21 @@ struct Board: Codable, Equatable {
     func find(_ name: String) -> Int? {
         let name = Board.trim(name)
         guard !name.isEmpty else { return nil }
+        if let n = Board.number(name), let i = items.firstIndex(where: { number(item: $0) == n }) { return i }
         return items.firstIndex { $0.shortID == name.lowercased() || $0.id.uuidString.lowercased() == name.lowercased() }
             ?? items.lastIndex { $0.title.caseInsensitiveCompare(name) == .orderedSame }
     }
 
-    /// Triage writes ids the way it was shown them: [a1b2c3].
+    /// Triage writes ids the way it was shown them: [a1b2c3]. Cards by number: #12.
     static func trim(_ name: String) -> String { name.trimmingCharacters(in: CharacterSet(charactersIn: "[] \n")) }
+
+    /// The number a card name carries, as "#12" or "12"; nil when it is not a number.
+    static func number(_ name: String) -> Int? {
+        let s = trim(name)
+        let digits = s.hasPrefix("#") ? s.dropFirst() : s[...]
+        guard !digits.isEmpty, digits.allSatisfy(\.isNumber), let n = Int(digits), n > 0 else { return nil }
+        return n
+    }
 
     /// Applies one change. `task`: the task it names, if it names one. `heard`: what the owner has said.
     /// Returns false when dates were left out because the owner has not said them.
@@ -109,6 +122,52 @@ struct Board: Codable, Equatable {
         return !words.isDisjoint(with: ["today", "tonight", "tomorrow", "week", "weeks", "weekend", "month", "months", "year", "day", "days", "end",
                                         "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "january", "february", "march",
                                         "april", "may", "june", "july", "august", "september", "october", "november", "december", "christmas"])
+    }
+}
+
+extension Board {
+    /// Reads a board file from before card numbers: it has no `nextNumber` or `numbers`.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        items = try c.decodeIfPresent([Item].self, forKey: .items) ?? []
+        nextNumber = try c.decodeIfPresent(Int.self, forKey: .nextNumber) ?? 1
+        numbers = try c.decodeIfPresent([String: Int].self, forKey: .numbers) ?? [:]
+    }
+
+    static func key(_ id: UUID) -> String { id.uuidString.lowercased() }
+
+    /// The number on a card. A task's number is kept on the task, also when its item is made later.
+    func number(task: UUID, item: Item?) -> Int? {
+        numbers[Board.key(task)] ?? item.flatMap { numbers[Board.key($0.id)] }
+    }
+
+    func number(item: Item) -> Int? {
+        item.task.flatMap { numbers[Board.key($0)] } ?? numbers[Board.key(item.id)]
+    }
+
+    /// Gives every card a number of its own: the tasks and the entries for later, in the order they
+    /// were made. An entry linked to a task shares the task's number; one that had a number before
+    /// its task existed keeps it for the task. Numbers are never given out twice.
+    mutating func assignNumbers(tasks: [WorkTask]) {
+        let known = Set(tasks.map(\.id))
+        for item in items {
+            guard let t = item.task, known.contains(t) else { continue }
+            if let n = numbers[Board.key(item.id)] { numbers[Board.key(t)] = n }
+            numbers[Board.key(item.id)] = nil
+        }
+        let highest = numbers.values.max() ?? 0
+        nextNumber = max(nextNumber, highest + 1, 1)
+        var entries: [(key: String, date: Date, item: Bool)] = tasks.map { (Board.key($0.id), $0.createdAt, false) }
+        entries += items.filter { $0.task == nil }.map { (Board.key($0.id), $0.createdAt, true) }
+        entries.sort { a, b in
+            if a.date != b.date { return a.date < b.date }
+            if a.item != b.item { return !a.item }
+            return a.key < b.key
+        }
+        for e in entries where numbers[e.key] == nil {
+            numbers[e.key] = nextNumber
+            nextNumber += 1
+        }
     }
 }
 
@@ -233,9 +292,13 @@ struct BoardRow: Identifiable, Equatable {
     var task: WorkTask?
     var state: TaskState?
     var column: Column
+    /// The card's own number (#12), kept with the project's board.
+    var number: Int?
 
     var id: UUID { task?.id ?? item?.id ?? UUID() }
     var title: String { task?.title ?? item?.title ?? "" }
+    /// As shown on the card and used in chat: "#12".
+    var badge: String { number.map { "#\($0)" } ?? "" }
     /// When it ended, or began.
     var date: Date { task.map { $0.closedAt ?? $0.createdAt } ?? item?.doneAt ?? item?.createdAt ?? Date() }
     var isLate: Bool { column != .done && (item?.due).map { $0 < Day.today } ?? false }
@@ -259,13 +322,14 @@ struct BoardRow: Identifiable, Equatable {
     static func rows(_ board: Board, tasks: [WorkTask], state: (WorkTask) -> TaskState) -> [BoardRow] {
         var out = tasks.map { t in
             let s = state(t)
-            return BoardRow(item: board.item(for: t.id), task: t, state: s, column: column(s))
+            let item = board.item(for: t.id)
+            return BoardRow(item: item, task: t, state: s, column: column(s), number: board.number(task: t.id, item: item))
         }
         let known = Set(tasks.map(\.id))
-        for i in board.items where i.task.map({ !known.contains($0) }) ?? true {
+        for i in board.items where i.task.map { !known.contains($0) } ?? true {
             // Its task was taken off the list: what is left of it is history.
             if i.task != nil { continue }
-            out.append(BoardRow(item: i, column: i.doneAt == nil ? .later : .done))
+            out.append(BoardRow(item: i, column: i.doneAt == nil ? .later : .done, number: board.number(item: i)))
         }
         return out
     }

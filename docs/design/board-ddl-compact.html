@@ -1,0 +1,2016 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Backroom Board — DDL &amp; column fit preview</title>
+<style>
+  :root {
+    --accent: #E8852A;
+    --accent-strong: #C96A14;
+    --accent-soft: rgba(232, 133, 42, 0.16);
+    --text: #1D1D1F;
+    --secondary: #86868B;
+    --line: #E5E5E2;
+    --card: #FFFFFF;
+    --col-fill: rgba(0,0,0,0.025);
+    --chip-bg: #F4F4F2;
+    --panel: #FBFBFA;
+    --red: #D43B3B;
+    --red-soft: #FDEDED;
+    --green: #2E9E4F;
+    --green-soft: #EAF6EE;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    color: var(--text);
+    background: #F1F1EF;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  button { font-family: inherit; }
+
+  /* ---------- prototype bar (not part of the app) ---------- */
+  .protobar {
+    flex: 0 0 auto;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+    padding: 9px 16px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    z-index: 60;
+  }
+  .protorow { display: flex; flex-wrap: wrap; gap: 7px 16px; align-items: center; }
+  .pbrand { font-size: 12.5px; font-weight: 600; color: #333; }
+  .pbrand-sub { font-weight: 400; color: #888; margin-left: 6px; }
+  .phint { font-size: 11.5px; color: #6E6E73; flex: 1 1 320px; min-width: 0; }
+  .pgroup { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #555; }
+  .pgroup .label { font-weight: 600; color: #3A3A3E; margin-right: 2px; white-space: nowrap; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #fff; }
+  .seg button {
+    border: 0; background: transparent; padding: 5px 10px; font-size: 12px; cursor: pointer;
+    color: #444; border-right: 1px solid var(--line); white-space: nowrap;
+  }
+  .seg button:last-child { border-right: 0; }
+  .seg button:hover:not(.on) { background: #F5F5F3; }
+  .seg button.on { background: var(--accent-soft); color: #8A4A08; font-weight: 600; }
+  .seg button:focus-visible, .pbtn:focus-visible, input[type=range]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .pbtn {
+    border: 1px solid var(--line); background: #fff; border-radius: 7px; padding: 5px 10px;
+    font-size: 12px; cursor: pointer; color: #333;
+  }
+  .pbtn:hover { border-color: #CFCFCB; background: #FAFAF9; }
+  input[type=range] { width: 110px; accent-color: var(--accent); }
+  .pval { font-size: 11.5px; color: #555; min-width: 86px; font-variant-numeric: tabular-nums; }
+  .fitpill {
+    font-size: 11.5px; padding: 5px 10px; border-radius: 999px; background: var(--green-soft);
+    color: #1F6B39; border: 1px solid rgba(46,158,79,.25); font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .fitpill.bad { background: var(--red-soft); color: var(--red); border-color: rgba(212,59,59,.3); }
+  .fitpill.scroll { background: #FFF6E8; color: #8A4A08; border-color: rgba(232,133,42,.4); }
+  .pdesc { font-size: 11.5px; color: #777; line-height: 1.35; }
+
+  /* ---------- stage + window mock ---------- */
+  .stage { flex: 1 1 auto; min-height: 0; padding: 12px 16px 16px; display: flex; justify-content: center; }
+  .win {
+    --z: 1;
+    --gap: 12px;
+    --side: 24px;
+    --colpad: 10px;
+    --cardpadx: 10px;
+    --cardpady: 8px;
+    --tl-namew: 190px;
+    --chatw: 320px;
+    width: 1280px;
+    max-width: 100%;
+    height: 100%;
+    min-height: 0;
+    background: #fff;
+    border: 1px solid #D6D6D2;
+    border-radius: 12px;
+    box-shadow: 0 18px 50px rgba(0,0,0,.14), 0 2px 8px rgba(0,0,0,.06);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+  .win.narrow { --gap: 8px; --side: 16px; --tl-namew: 140px; --chatw: 280px; }
+  .win.mode-c { --gap: 8px; --side: 18px; --colpad: 8px; --cardpadx: 9px; --cardpady: 7px; --tl-namew: 150px; }
+  .win.mode-c.narrow { --tl-namew: 120px; }
+
+  .titlebar {
+    height: 36px; flex: 0 0 auto; background: #F3F3F1; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; padding: 0 12px; position: relative;
+  }
+  .lights { display: flex; gap: 8px; }
+  .l { width: 12px; height: 12px; border-radius: 50%; }
+  .l.red { background: #FF5F57; } .l.yel { background: #FEBC2E; } .l.grn { background: #28C840; }
+  .wtitle {
+    position: absolute; left: 0; right: 0; text-align: center; font-size: 12.5px;
+    font-weight: 600; color: #4A4A4E; pointer-events: none;
+  }
+  .winbody { flex: 1 1 auto; min-height: 0; display: flex; }
+
+  /* ---------- sidebar ---------- */
+  .sidebar {
+    flex: 0 0 184px; width: 184px; background: #F6F6F4; border-right: 1px solid var(--line);
+    padding: calc(12px * var(--z)) calc(9px * var(--z));
+    display: flex; flex-direction: column; gap: calc(10px * var(--z));
+    overflow: hidden;
+  }
+  .win.sb-hidden .sidebar { display: none; }
+  .sb-project { display: flex; align-items: center; gap: calc(8px * var(--z)); padding: 0 calc(4px * var(--z)); }
+  .sb-badge {
+    width: calc(26px * var(--z)); height: calc(26px * var(--z)); border-radius: 8px;
+    background: var(--accent-soft); color: #B45309; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+    font-size: calc(13px * var(--z)); flex: 0 0 auto;
+  }
+  .sb-name { font-size: calc(13px * var(--z)); font-weight: 600; color: var(--text); line-height: 1.2; }
+  .sb-sub { font-size: calc(10.5px * var(--z)); color: var(--secondary); }
+  .sb-nav { display: flex; flex-direction: column; gap: calc(2px * var(--z)); }
+  .sb-item {
+    display: flex; align-items: center; gap: calc(7px * var(--z));
+    font-size: calc(12.5px * var(--z)); color: #55575A;
+    padding: calc(5px * var(--z)) calc(8px * var(--z)); border-radius: 7px; white-space: nowrap;
+  }
+  .sb-item svg { width: calc(13px * var(--z)); height: calc(13px * var(--z)); flex: 0 0 auto; }
+  .sb-item.on { background: var(--accent-soft); color: #8A4A08; font-weight: 600; }
+  .sb-n { margin-left: auto; font-size: calc(10.5px * var(--z)); color: var(--secondary); font-weight: 400; }
+  .sb-foot { margin-top: auto; font-size: calc(10.5px * var(--z)); color: #A0A0A5; padding: 0 calc(6px * var(--z)); }
+
+  /* ---------- main board area ---------- */
+  .main {
+    flex: 1 1 auto; min-width: 0; min-height: 0;
+    display: flex; flex-direction: row; align-items: stretch;
+  }
+  .board-col {
+    flex: 1 1 auto; min-width: 0; min-height: 0;
+    display: flex; flex-direction: column; gap: 12px;
+    padding: 13px var(--side) 14px;
+  }
+  .main.dock-bottom { flex-direction: column; }
+  .board-head { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 6px 12px; flex: 0 0 auto; }
+  .bh-text { flex: 1 1 220px; min-width: 0; }
+  .board-head h1 {
+    font-size: calc(24px * var(--z)); font-weight: 600; margin: 0; line-height: 1.15;
+    color: var(--text); letter-spacing: -0.01em;
+  }
+  .board-head .sub { font-size: calc(12px * var(--z)); color: var(--secondary); margin-top: calc(3px * var(--z)); line-height: 1.3; }
+  .bh-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding-top: calc(4px * var(--z)); }
+  .btn {
+    font-size: calc(12px * var(--z)); padding: calc(5px * var(--z)) calc(12px * var(--z));
+    border-radius: 7px; border: 1px solid var(--line); background: #fff; color: var(--text);
+    cursor: pointer; white-space: nowrap;
+  }
+  .btn:hover { border-color: #CFCFCB; background: #FAFAF9; }
+  .btn.active { background: var(--accent-soft); border-color: var(--accent); color: #8A4A08; }
+  .btn.chat-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    border-color: rgba(232,133,42,.5); background: var(--accent-soft); color: #8A4A08; font-weight: 600;
+  }
+  .btn.chat-btn:hover { background: rgba(232,133,42,.26); border-color: var(--accent); }
+  .btn.chat-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn.chat-btn svg { width: 1.15em; height: 1.15em; flex: 0 0 auto; }
+
+  /* ---------- timeline ---------- */
+  .timeline { flex: 0 0 auto; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .tl-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .tl-toggle {
+    border: 1px solid transparent; background: transparent; color: var(--secondary);
+    cursor: pointer; padding: 2px 4px; border-radius: 6px; display: inline-flex; align-items: center;
+  }
+  .tl-toggle:hover { background: rgba(0,0,0,.05); color: var(--text); }
+  .tl-toggle svg { width: calc(12px * var(--z)); height: calc(12px * var(--z)); transition: transform .15s; }
+  .tl-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+  .tl-title { font-size: calc(15px * var(--z)); font-weight: 600; color: var(--text); }
+  .tl-sub { font-size: calc(12px * var(--z)); color: var(--secondary); }
+  .tl-head .spacer { flex: 1 1 auto; }
+  .tl-span { font-size: calc(12px * var(--z)); color: var(--secondary); display: flex; align-items: center; gap: 6px; }
+  .tl-span select {
+    font: inherit; font-size: calc(12px * var(--z));
+    padding: calc(3px * var(--z)) calc(8px * var(--z)); border-radius: 7px;
+    border: 1px solid var(--line); background: #fff; color: var(--text);
+  }
+  .tl-body { display: flex; flex-direction: column; min-width: 0; }
+  .tl-row, .tl-scale-row { display: flex; align-items: center; height: 26px; min-width: 0; }
+  .tl-scale-row { height: 20px; }
+  .tl-name {
+    flex: 0 0 var(--tl-namew); width: var(--tl-namew); padding-right: 10px;
+    font-size: calc(12px * var(--z)); color: var(--text);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .tl-track { position: relative; flex: 1 1 auto; min-width: 0; height: 100%; }
+  .tl-tick {
+    position: absolute; top: 2px; font-size: calc(10px * var(--z)); color: var(--secondary);
+    white-space: nowrap; pointer-events: none;
+  }
+  .tl-today {
+    position: absolute; top: 0; bottom: 0; width: 1px; background: var(--accent);
+    opacity: .78; pointer-events: none;
+  }
+  .tl-scale .tl-today { top: 5px; }
+  .tl-bar {
+    position: absolute; top: 50%; transform: translateY(-50%);
+    height: 10px; border-radius: 4px; opacity: .82; transition: opacity .1s, box-shadow .1s;
+    cursor: pointer;
+  }
+  .tl-bar::before { content: ""; position: absolute; left: -2px; right: -2px; top: -8px; bottom: -8px; }
+  .tl-bar:hover { opacity: 1; }
+  .tl-bar.b-work { background: var(--accent); }
+  .tl-bar.b-late { background: var(--red); }
+  .tl-bar.b-later { background: var(--secondary); }
+  .tl-bar.b-done { background: var(--green); cursor: default; }
+  .tl-rows { max-height: 208px; overflow-y: auto; scrollbar-width: thin; }
+  .tl-row { cursor: pointer; border-radius: 6px; }
+  .tl-row:hover { background: rgba(0,0,0,.022); }
+  .tl-row.done-row { cursor: default; }
+  .tl-row.twin-hot .tl-bar { opacity: 1; box-shadow: 0 0 0 2px rgba(232,133,42,.32); }
+  .tl-row.flash .tl-bar { animation: barflash .9s ease-out; }
+  @keyframes barflash {
+    0% { box-shadow: 0 0 0 4px rgba(232,133,42,.55); opacity: 1; }
+    100% { box-shadow: 0 0 0 0 rgba(232,133,42,0); }
+  }
+  .tl-more { font-size: calc(12px * var(--z)); color: var(--secondary); padding: 2px 0; }
+  .tl-rows::-webkit-scrollbar, .col-cards::-webkit-scrollbar { width: 6px; }
+  .tl-rows::-webkit-scrollbar-thumb, .col-cards::-webkit-scrollbar-thumb { background: rgba(0,0,0,.15); border-radius: 3px; }
+  .tl-rows::-webkit-scrollbar-track, .col-cards::-webkit-scrollbar-track { background: transparent; }
+
+  /* ---------- board grid + columns ---------- */
+  .board-grid {
+    flex: 1 1 auto; min-height: 0; min-width: 0;
+    display: grid; gap: var(--gap);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .board-grid.scroll-x { overflow-x: auto; overflow-y: hidden; padding-bottom: 6px; }
+  .board-grid.scroll-x::-webkit-scrollbar { height: 8px; }
+  .board-grid.scroll-x::-webkit-scrollbar-thumb { background: rgba(0,0,0,.22); border-radius: 4px; }
+  .board-grid.scroll-x::-webkit-scrollbar-track { background: transparent; }
+  .col {
+    min-width: 0; min-height: 0;
+    display: flex; flex-direction: column; gap: 8px;
+    background: var(--col-fill);
+    border: 1px solid rgba(0,0,0,.07);
+    border-radius: 12px;
+    padding: var(--colpad);
+    transition: border-color .12s, box-shadow .12s, background .12s;
+  }
+  .col.drop-target {
+    border-color: var(--accent);
+    background: rgba(232,133,42,.05);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  .col.pulse { animation: colpulse .65s ease-out; }
+  @keyframes colpulse {
+    0% { box-shadow: 0 0 0 2px rgba(232,133,42,.6); border-color: var(--accent); }
+    100% { box-shadow: 0 0 0 2px rgba(232,133,42,0); }
+  }
+  .col-head { display: flex; align-items: baseline; gap: 6px; padding: 0 2px; flex: 0 0 auto; min-width: 0; }
+  .col-head h2 {
+    font-size: calc(14px * var(--z)); font-weight: 600; margin: 0; color: var(--text);
+    line-height: 1.2; white-space: nowrap;
+  }
+  .col-head .count { font-size: calc(11px * var(--z)); color: var(--secondary); }
+  .col-cards {
+    flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden;
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 1px; margin: -1px; scrollbar-width: thin;
+  }
+  .col.tight .col-cards { gap: 7px; }
+  .win.mode-c .col-head h2 { font-size: calc(13px * var(--z)); }
+  .win.mode-c .title { font-size: calc(12.5px * var(--z)); }
+  .win.mode-c .detail { font-size: calc(11.5px * var(--z)); }
+
+  /* ---------- cards ---------- */
+  .card {
+    flex: 0 0 auto;
+    background: var(--card);
+    border: 1px solid rgba(0,0,0,.09);
+    border-radius: 9px;
+    padding: var(--cardpady) var(--cardpadx);
+    position: relative;
+    outline: none;
+    transition: border-color .12s, box-shadow .12s, background .12s;
+  }
+  .card:hover { border-color: rgba(232,133,42,.55); box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+  .card:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+  .card.twin-hot { border-color: rgba(232,133,42,.75); }
+  .card[draggable="true"] { cursor: grab; }
+  .card.dragging { opacity: .38; border-style: dashed; border-color: var(--accent); }
+  .card.flash { animation: cardflash 1s ease-out; }
+  @keyframes cardflash {
+    0% { box-shadow: 0 0 0 3px rgba(232,133,42,.55); border-color: var(--accent); }
+    100% { box-shadow: 0 0 0 0 rgba(232,133,42,0); }
+  }
+  .title-row { display: flex; align-items: flex-start; gap: calc(6px * var(--z)); min-width: 0; }
+  .state-icon { flex: 0 0 auto; margin-top: calc(4px * var(--z)); display: inline-flex; }
+  .state-icon svg { width: calc(11px * var(--z)); height: calc(11px * var(--z)); display: block; }
+  .state-icon .ic-circle { color: #A8A8AD; }
+  .state-icon .ic-done { color: var(--green); }
+  .dot { width: calc(8px * var(--z)); height: calc(8px * var(--z)); border-radius: 50%; display: inline-block; }
+  .dot.s-needs { background: var(--red); }
+  .dot.s-working { background: var(--accent); }
+  .dot.s-next { background: #B0B0B5; }
+  .title {
+    flex: 1 1 auto; min-width: 0;
+    font-size: calc(13px * var(--z)); font-weight: 500; line-height: 1.28; color: var(--text);
+    overflow-wrap: anywhere; word-break: break-word;
+  }
+  .card-tools { flex: 0 0 auto; display: flex; align-items: center; gap: 1px; margin: calc(-2px * var(--z)) -2px 0 0; }
+  .grip {
+    color: #BDBDC2; font-size: calc(12px * var(--z)); line-height: 1; padding: 0 1px;
+    opacity: 0; transition: opacity .1s; user-select: none; cursor: grab;
+  }
+  .card:hover .grip, .card:focus-within .grip { opacity: .9; }
+  .menu-btn {
+    border: 0; background: transparent; color: var(--secondary); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: calc(3px * var(--z)) calc(3px * var(--z)); border-radius: 5px; opacity: .55;
+  }
+  .menu-btn svg { width: calc(13px * var(--z)); height: calc(13px * var(--z)); display: block; }
+  .card:hover .menu-btn, .menu-btn:focus-visible { opacity: 1; }
+  .menu-btn:hover { background: rgba(0,0,0,.06); color: var(--text); }
+
+  .meta {
+    display: flex; flex-wrap: wrap; align-items: center;
+    gap: calc(4px * var(--z)) calc(6px * var(--z));
+    margin-top: calc(5px * var(--z));
+    font-size: calc(11px * var(--z));
+    min-width: 0;
+  }
+  .role-tag {
+    font-size: calc(10px * var(--z)); padding: calc(1px * var(--z)) calc(6px * var(--z));
+    border-radius: 5px; background: var(--accent-soft); color: #B45309;
+    line-height: 1.4; white-space: nowrap;
+  }
+  .state-label { font-size: calc(11px * var(--z)); line-height: 1.35; white-space: nowrap; }
+  .state-label.s-needs { color: var(--red); }
+  .state-label.s-working { color: var(--accent-strong); }
+  .state-label.s-next { color: var(--secondary); }
+  .state-label.s-done { color: var(--green); }
+  .state-label.s-later { color: var(--secondary); }
+  .detail {
+    font-size: calc(12px * var(--z)); color: var(--secondary); line-height: 1.32;
+    margin-top: calc(4px * var(--z)); overflow-wrap: anywhere; word-break: break-word;
+  }
+
+  /* date chip */
+  .ddl-chip, .add-date {
+    display: inline-flex; align-items: center; gap: calc(4px * var(--z));
+    font: inherit; font-size: calc(11px * var(--z)); line-height: 1.25;
+    padding: calc(2px * var(--z)) calc(7px * var(--z)); border-radius: 999px;
+    border: 1px solid var(--line); background: var(--chip-bg); color: #4E4E53;
+    cursor: pointer; white-space: nowrap; max-width: 100%;
+    transition: border-color .1s, background .1s, color .1s, box-shadow .1s;
+  }
+  .ddl-chip svg, .add-date svg { width: 1.05em; height: 1.05em; flex: 0 0 auto; }
+  .ddl-chip:hover { border-color: var(--accent); color: var(--text); background: #fff; }
+  .ddl-chip.late { color: var(--red); background: var(--red-soft); border-color: rgba(212,59,59,.28); }
+  .ddl-chip.late:hover { border-color: var(--red); color: var(--red); background: #fff; }
+  .ddl-chip.flash { animation: chipflash .95s ease-out; }
+  @keyframes chipflash {
+    0% { box-shadow: 0 0 0 3px rgba(232,133,42,.45); border-color: var(--accent); }
+    100% { box-shadow: 0 0 0 0 rgba(232,133,42,0); }
+  }
+  .add-date {
+    display: none; border-style: dashed; background: #fff; color: var(--secondary);
+  }
+  .card:hover .add-date, .card:focus-within .add-date { display: inline-flex; }
+  .add-date:hover { border-color: var(--accent); border-style: solid; color: #B45309; }
+  .chip-short { display: none; }
+  .col.tight .chip-long, .col.ultra .chip-long { display: none; }
+  .col.tight .chip-short, .col.ultra .chip-short { display: inline; }
+  .col.tight .state-label, .col.ultra .state-label { display: none; }
+  .col.tight .add-long, .col.ultra .add-long { display: none; }
+  .col.ultra .card { padding: calc(6px * var(--z)) calc(7px * var(--z)); }
+  .col.ultra .title { font-size: calc(12.5px * var(--z)); }
+  .col.ultra .detail { font-size: calc(11.5px * var(--z)); }
+  .col.ultra .meta { gap: calc(4px * var(--z)) calc(4px * var(--z)); }
+
+  /* add for later */
+  .add-field {
+    display: flex; align-items: center; gap: 6px; flex: 0 0 auto;
+    padding: calc(6px * var(--z)) calc(8px * var(--z)); border-radius: 8px;
+    background: rgba(0,0,0,.03); border: 1px solid rgba(0,0,0,.08);
+    min-width: 0;
+  }
+  .add-field svg { flex: 0 0 auto; color: var(--secondary); width: calc(10px * var(--z)); height: calc(10px * var(--z)); }
+  .add-field input {
+    flex: 1 1 auto; min-width: 0; border: 0; background: transparent; outline: none;
+    font-family: inherit; font-size: calc(12px * var(--z)); color: var(--text); padding: 0;
+  }
+  .add-field input::placeholder { color: #9A9AA0; }
+  .add-field:focus-within { border-color: var(--accent); background: #fff; }
+
+  .drop-line { height: 3px; border-radius: 2px; background: var(--accent); flex: 0 0 auto; margin: -2px 0; pointer-events: none; }
+
+  /* ---------- board chat panel (docked, never overlays the columns) ---------- */
+  .chatpanel {
+    flex: 0 0 var(--chatw);
+    width: var(--chatw);
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    border-left: 1px solid var(--line);
+    background: var(--panel);
+  }
+  .chatpanel[hidden] { display: none; }
+  .main.dock-bottom .chatpanel {
+    flex: 0 0 190px; width: auto; height: 190px;
+    border-left: 0; border-top: 1px solid var(--line);
+  }
+  .chat-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); flex: 0 0 auto; min-width: 0; }
+  .chat-head h3 { font-size: 13px; font-weight: 600; margin: 0; color: var(--text); }
+  .chat-head .status { font-size: 10.5px; color: var(--secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chat-head .x { margin-left: auto; border: 0; background: transparent; color: var(--secondary); cursor: pointer; font-size: 12px; padding: 2px 6px; border-radius: 5px; flex: 0 0 auto; }
+  .chat-head .x:hover { background: rgba(0,0,0,.06); color: var(--text); }
+  .chat-msgs { flex: 1 1 auto; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; scrollbar-width: thin; }
+  .chat-msgs::-webkit-scrollbar { width: 6px; }
+  .chat-msgs::-webkit-scrollbar-thumb { background: rgba(0,0,0,.15); border-radius: 3px; }
+  .chat-msg { max-width: 90%; font-size: 12px; line-height: 1.42; padding: 7px 10px; border-radius: 9px; overflow-wrap: anywhere; }
+  .chat-msg.user { align-self: flex-end; background: #EDF2F9; }
+  .chat-msg.triage { align-self: flex-start; background: #fff; border: 1px solid var(--line); }
+  .chat-msg .who { font-size: 10px; color: var(--secondary); margin-bottom: 2px; }
+  .chat-msg .num { color: var(--accent-strong); font-weight: 600; }
+  .chat-empty { align-self: stretch; text-align: left; padding: 16px 6px; }
+  .chat-empty b { font-size: 13px; font-weight: 600; }
+  .chat-empty p { font-size: 12px; color: var(--secondary); margin: 6px 0 0; line-height: 1.4; }
+  .chat-composer { display: flex; gap: 8px; align-items: flex-end; padding: 10px 12px; border-top: 1px solid var(--line); flex: 0 0 auto; }
+  .chat-composer textarea { flex: 1 1 auto; min-width: 0; border: 1px solid var(--line); border-radius: 9px; font: inherit; font-size: 13px; padding: 7px 9px; resize: none; height: 34px; outline: none; color: var(--text); }
+  .chat-composer textarea:focus { border-color: var(--accent); }
+  .chat-composer .send { width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: #fff; border: none; font-size: 15px; line-height: 1; cursor: pointer; flex: 0 0 auto; }
+  .chat-composer .send:hover { background: #D9771F; }
+
+  /* ---------- card number badge ---------- */
+  .cardnum {
+    flex: 0 0 auto;
+    font-size: calc(10px * var(--z));
+    font-weight: 600;
+    color: #8A8A90;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    padding: calc(1px * var(--z)) calc(4px * var(--z));
+    border-radius: 4px;
+    background: rgba(0,0,0,.045);
+    white-space: nowrap;
+  }
+
+  /* ---------- inline note editor ---------- */
+  .card.editing { border-color: var(--accent); border-width: 2px; }
+  .note-edit { margin-top: 7px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .note-edit textarea { width: 100%; border: 1px solid var(--accent); border-radius: 7px; font: inherit; font-size: 12px; padding: 6px; resize: vertical; outline: none; color: var(--text); }
+  .note-edit .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .note-edit .save { background: var(--accent); color: #fff; border: none; border-radius: 6px; font-size: 12px; padding: 3px 10px; cursor: pointer; }
+  .note-edit .save:hover { background: #D9771F; }
+  .note-edit .move { background: #fff; border: 1px solid var(--line); border-radius: 6px; font-size: 11px; padding: 3px 8px; cursor: pointer; color: var(--text); }
+  .note-edit .move:hover { border-color: var(--accent); color: #8A4A08; }
+  .note-edit .hint { font-size: 10px; color: var(--secondary); }
+
+  /* ---------- overlays (fixed, not zoomed) ---------- */
+  .popover {
+    position: fixed; z-index: 120; width: min(304px, calc(100vw - 16px));
+    background: #fff; border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: 0 12px 34px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.08);
+    padding: 14px; color: var(--text);
+  }
+  .pop-head { position: relative; padding-right: 24px; }
+  .pop-title { font-size: 13px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+  .pop-x {
+    position: absolute; top: -4px; right: -20px; border: 0; background: transparent;
+    color: var(--secondary); cursor: pointer; font-size: 12px; padding: 3px 5px; border-radius: 5px;
+  }
+  .pop-x:hover { background: rgba(0,0,0,.06); color: var(--text); }
+  .pop-said { font-size: 12px; color: var(--secondary); margin-top: 4px; line-height: 1.35; }
+  .field { margin-top: 10px; }
+  .flabel { display: block; font-size: 11px; color: var(--secondary); font-weight: 500; margin-bottom: 4px; }
+  .dinput {
+    width: 100%; font-family: inherit; font-size: 13px; padding: 5px 8px; border-radius: 7px;
+    border: 1px solid var(--line); background: #fff; color: var(--text);
+    color-scheme: light; accent-color: var(--accent);
+  }
+  .dinput:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+  .quick { display: flex; gap: 6px; margin-top: 7px; flex-wrap: wrap; }
+  .quick button {
+    font-size: 11.5px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line);
+    background: #fff; color: #55575A; cursor: pointer;
+  }
+  .quick button:hover { border-color: var(--accent); color: #8A4A08; }
+  .quick button.on { background: var(--accent-soft); border-color: var(--accent); color: #8A4A08; font-weight: 600; }
+  .toggle { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--text); margin-top: 11px; cursor: pointer; user-select: none; }
+  .toggle input { accent-color: var(--accent); margin: 0; }
+  .pop-foot { display: flex; align-items: center; gap: 6px; margin-top: 14px; flex-wrap: wrap; }
+  .btn-save {
+    font-size: 12.5px; font-weight: 600; padding: 6px 14px; border-radius: 8px;
+    border: 0; background: var(--accent); color: #fff; cursor: pointer;
+  }
+  .btn-save:hover { background: #D9771F; }
+  .btn-remove {
+    font-size: 12.5px; padding: 6px 9px; border-radius: 8px; border: 0;
+    background: transparent; color: var(--red); cursor: pointer;
+  }
+  .btn-remove:hover { background: var(--red-soft); }
+  .pop-hint { font-size: 10.5px; color: var(--secondary); margin-left: auto; }
+
+  .ctxmenu {
+    position: fixed; z-index: 130; min-width: 196px; max-width: 260px;
+    background: #fff; border: 1px solid var(--line); border-radius: 10px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.16), 0 2px 6px rgba(0,0,0,.07);
+    padding: 5px;
+  }
+  .mi {
+    display: flex; width: 100%; text-align: left; align-items: center; gap: 8px;
+    border: 0; background: transparent; font-size: 13px; color: var(--text);
+    padding: 6px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+  }
+  .mi:hover, .mi:focus { background: var(--accent-soft); outline: none; }
+  .mi.danger { color: var(--red); }
+  .mi.danger:hover, .mi.danger:focus { background: var(--red-soft); }
+  .mdiv { height: 1px; background: var(--line); margin: 4px 6px; }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%);
+    background: #2A2A2E; color: #fff; font-size: 12.5px; padding: 8px 14px;
+    border-radius: 999px; z-index: 200; box-shadow: 0 6px 20px rgba(0,0,0,.22);
+    max-width: calc(100vw - 32px); text-align: center; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+
+  <!-- ===== prototype controls (not part of the app window) ===== -->
+  <div class="protobar">
+    <div class="protorow">
+      <div class="pbrand">Backroom Board preview <span class="pbrand-sub">DDL on cards · five columns always fit</span></div>
+      <div class="phint">Click a date chip to edit it · right-click or ··· on a card for Move to Done / Move to Later · drag items between Later and Done · Return on a focused item moves it</div>
+    </div>
+    <div class="protorow">
+      <div class="pgroup"><span class="label">Columns</span>
+        <div class="seg" id="modeSeg" role="group" aria-label="Column fit option">
+          <button type="button" data-mode="A" title="Five equal columns fill the width">A · Equal</button>
+          <button type="button" data-mode="B" title="Widths follow how busy each column is">B · Flexible</button>
+          <button type="button" data-mode="C" class="on" title="Compact sizing with a narrow-window fallback">C · Compact</button>
+        </div>
+      </div>
+      <div class="pgroup"><span class="label">Window</span>
+        <div class="seg" id="widthSeg" role="group" aria-label="Window width preset">
+          <button type="button" data-width="1440">1440</button>
+          <button type="button" data-width="1100">1100</button>
+          <button type="button" data-width="900">900</button>
+        </div>
+        <input type="range" id="widthRange" min="760" max="1440" step="10" value="1280" aria-label="Window width">
+        <span class="pval" id="winReadout">1280 px</span>
+      </div>
+      <div class="pgroup"><span class="label">Text zoom</span>
+        <div class="seg" id="zoomSeg" role="group" aria-label="Text zoom">
+          <button type="button" data-zoom="1" class="on">1×</button>
+          <button type="button" data-zoom="1.25">1.25×</button>
+          <button type="button" data-zoom="1.5">1.5×</button>
+        </div>
+      </div>
+      <div class="pgroup"><span class="label">Card ID</span>
+        <div class="seg" id="idSeg" role="group" aria-label="Card numbering scheme">
+          <button type="button" data-scheme="plain" class="on" title="Per-project sequential number, stable across moves">#12</button>
+          <button type="button" data-scheme="B" title="Project letter prefix">B-12</button>
+          <button type="button" data-scheme="col" title="Column prefix — changes when a card moves">L-5</button>
+        </div>
+      </div>
+      <div class="fitpill" id="fitPill">✓ Fits</div>
+      <button class="pbtn" id="resetBtn" type="button" title="Restore the demo cards and dates">Reset demo</button>
+    </div>
+    <div class="pdesc" id="modeDesc"></div>
+  </div>
+
+  <div class="stage">
+    <div class="win mode-c" id="win">
+      <div class="titlebar">
+        <div class="lights"><span class="l red"></span><span class="l yel"></span><span class="l grn"></span></div>
+        <div class="wtitle">Backroom</div>
+      </div>
+      <div class="winbody">
+        <aside class="sidebar">
+          <div class="sb-project">
+            <div class="sb-badge">B</div>
+            <div>
+              <div class="sb-name">Backroom</div>
+              <div class="sb-sub">project</div>
+            </div>
+          </div>
+          <nav class="sb-nav" aria-label="Project pages">
+            <div class="sb-item on">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="2" y="3" width="3.2" height="10" rx="1"/><rect x="6.4" y="3" width="3.2" height="10" rx="1"/><rect x="10.8" y="3" width="3.2" height="10" rx="1"/></svg>
+              Board
+            </div>
+            <div class="sb-item">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M3 4.5h10M3 8h10M3 11.5h6"/></svg>
+              Tasks <span class="sb-n">6</span>
+            </div>
+            <div class="sb-item">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5v6M11.5 7.5c0 2.5-3 2.5-7 3.5"/></svg>
+              Changes
+            </div>
+            <div class="sb-item">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5z"/></svg>
+              Side chat
+            </div>
+            <div class="sb-item">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M3 4h10M3 8h10M3 12h10"/><circle cx="5.5" cy="4" r="0.6" fill="currentColor"/><circle cx="10.5" cy="8" r="0.6" fill="currentColor"/><circle cx="7" cy="12" r="0.6" fill="currentColor"/></svg>
+              Plan
+            </div>
+            <div class="sb-item">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 6.5h11M5.5 2v2.5M10.5 2v2.5"/></svg>
+              Weekly Report
+            </div>
+          </nav>
+          <div class="sb-foot">mac/dev · v0.5.1</div>
+        </aside>
+
+        <main class="main" id="mainArea">
+          <div class="board-col" id="boardCol">
+            <div class="board-head">
+              <div class="bh-text">
+                <h1>Board</h1>
+                <div class="sub">Triage keeps this list from the work and from what you say.</div>
+              </div>
+              <div class="bh-actions">
+                <button class="btn" type="button" id="weeklyBtn" title="A draft of the project's week on one page">Weekly Report</button>
+                <button class="btn" type="button" id="refreshBtn" title="Triage compares the list with your conversation, the tasks and the project's files.">Bring up to date</button>
+                <button class="btn chat-btn" type="button" id="chatBtn" title="Ask Triage to arrange the board; the chat docks beside the columns, or below when the window is narrow.">Ask Triage</button>
+              </div>
+            </div>
+            <div class="timeline" id="timeline" hidden></div>
+            <div class="board-grid" id="boardGrid" aria-label="Board columns"></div>
+          </div>
+          <aside class="chatpanel" id="chatPanel" aria-label="Board chat" hidden></aside>
+        </main>
+      </div>
+    </div>
+  </div>
+
+  <div class="popover" id="datePop" role="dialog" aria-label="Edit dates" hidden></div>
+  <div class="ctxmenu" id="ctxMenu" role="menu" hidden></div>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script>
+(function () {
+  'use strict';
+
+  // ---------------------------------------------------------------- constants
+  var TODAY = '2026-12-28';
+
+  var COLUMNS = [
+    { key: 'needs',   title: 'Needs you' },
+    { key: 'working', title: 'Working' },
+    { key: 'next',    title: 'Next' },
+    { key: 'later',   title: 'Later' },
+    { key: 'done',    title: 'Done' }
+  ];
+  var COL_LABEL = { needs: 'Needs you', working: 'Working', next: 'Next', later: 'Later', done: 'Done' };
+
+  var TASK_STATE = {
+    needs:   { label: 'Needs you', cls: 's-needs' },
+    working: { label: 'Working',   cls: 's-working' },
+    next:    { label: 'Next',      cls: 's-next' }
+  };
+
+  var MODE_DESC = {
+    A: 'A · Equal: five equal columns fill the board width; titles, notes and meta wrap. No horizontal scrolling at any width or zoom.',
+    B: 'B · Flexible: widths follow how busy each column is — an empty column narrows, a busy one widens (0.72–1.95 share) — and the five still fill the window exactly.',
+    C: 'C · Compact (default): comfortable 18px side padding, 8px gaps, 8px column padding and slightly smaller type; the sidebar folds below 1020px (or below 1260px with chat open) so five columns stay readable. Below ~700px (or when zoomed) the board scrolls sideways instead of clipping.',
+  };
+
+  var CAL_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 6.5h11M5.5 2v2.5M10.5 2v2.5"/></svg>';
+  var DOTS_SVG = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.3" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.7" cy="8" r="1.3"/></svg>';
+  var CHEV_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
+  var PLUS_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>';
+  var CIRCLE_SVG = '<svg class="ic-circle" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/></svg>';
+  var DONE_SVG = '<svg class="ic-done" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="currentColor"/><path d="M5.2 8.2l1.9 1.9 3.7-4" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  // ---------------------------------------------------------------- demo data
+  function initialData() {
+    return {
+      cards: {
+        c1:  { kind: 'task', title: 'Verify the China map fix on the device build', role: 'reviewer', state: 'needs', note: 'It has a question for you.', due: '2026-12-27', num: 1 },
+        c2:  { kind: 'task', title: 'Pick the release date for 0.5.2', role: 'reviewer', state: 'needs', note: 'It has a question for you.', num: 2 },
+        c3:  { kind: 'task', title: 'Install build 3 on the phone and test', role: 'coder', state: 'working', note: 'Part 2 of 3: install and smoke-test the new build.', start: '2026-12-28', due: '2026-12-30', said: 'Can you get build 3 on the phone before Wednesday?', num: 3 },
+        c4:  { kind: 'task', title: 'Stabilize the board column layout', role: 'coder', state: 'working', note: 'Part 1 of 2: measure the columns at narrow widths.', due: '2026-12-29', num: 4 },
+        c5:  { kind: 'task', title: 'Write the release notes for the manual', state: 'next', note: 'Ready for you.', due: '2026-12-31', num: 5 },
+        c6:  { kind: 'task', title: 'Audit keyboard shortcuts on the Board', state: 'next', note: 'Ready for you.', num: 6 },
+        c7:  { kind: 'item', title: 'Dark mode polish for the settings window', note: 'After the 0.5.1 bug fixes are stable, the toggles need a lighter touch.', due: '2027-01-06', num: 7 },
+        c8:  { kind: 'item', title: 'Add a “what’s new” page to the help window', num: 8 },
+        c9:  { kind: 'item', title: 'Tidy the manual’s changelog links', note: 'Point each version at its own section.', due: '2027-01-12', num: 9 },
+        c10: { kind: 'item', title: 'Refresh the onboarding screenshots', num: 10 },
+        c11: { kind: 'item', title: 'Fix side chat edge cases', num: 11 },
+        c12: { kind: 'item', title: 'Release v0.5.1', num: 12 },
+        c13: { kind: 'item', title: 'Fix kanban Board layout findings', num: 13 }
+      },
+      order: {
+        needs:   ['c1', 'c2'],
+        working: ['c3', 'c4'],
+        next:    ['c5', 'c6'],
+        later:   ['c7', 'c8', 'c9', 'c10'],
+        done:    ['c11', 'c12', 'c13']
+      }
+    };
+  }
+
+  // ---------------------------------------------------------------- state
+  var S = initialData();
+  var newId = 0;
+  var nextNum = 14;
+  var ui = {
+    mode: 'C',
+    zoom: 1,
+    winW: 1280,
+    span: 'fit',
+    tlCollapsed: false,
+    numScheme: 'plain',
+    chatOpen: true,
+    chatAuto: true,
+    chatMsgs: null,
+    editing: null,
+    pop: null,      // { id, anchor, due, startsOn, start, hadDue }
+    menu: null,     // { id, x, y, alignRight }
+    dragId: null,
+    dropCol: null,
+    dropIdx: -1,
+    dropLine: null,
+    colScroll: {},
+    flash: null,
+    pendingAdd: false
+  };
+  var toastTimer = null;
+
+  // ---------------------------------------------------------------- helpers
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function escAttr(s) { return esc(s).replace(/\n/g, '&#10;'); }
+
+  function dateOf(day) {
+    var p = day.split('-');
+    return new Date(+p[0], +p[1] - 1, +p[2]);
+  }
+  function toDay(dt) {
+    return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+  }
+  function addDays(day, n) {
+    var dt = dateOf(day); dt.setDate(dt.getDate() + n); return toDay(dt);
+  }
+  function diffDays(a, b) {
+    return Math.round((dateOf(b).getTime() - dateOf(a).getTime()) / 86400000);
+  }
+  function validDay(s) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s || '')) return false;
+    return toDay(dateOf(s)) === s;
+  }
+  function shortDay(day) {
+    if (!validDay(day)) return day;
+    return dateOf(day).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  }
+  function dayNum(day) { return dateOf(day).getDate(); }
+  function minDay(a, b) { return a <= b ? a : b; }
+
+  function chipText(start, due, compact) {
+    var hasRange = start && start !== due;
+    if (!compact) return hasRange ? shortDay(start) + ' – ' + shortDay(due) : 'Due ' + shortDay(due);
+    if (!hasRange) return shortDay(due);
+    if (start.slice(0, 7) === due.slice(0, 7)) return shortDay(start) + '–' + dayNum(due);
+    return shortDay(start) + '–' + shortDay(due);
+  }
+  function dueText(start, due) {
+    return (start && start !== due) ? shortDay(start) + ' – ' + shortDay(due) : 'Due ' + shortDay(due);
+  }
+
+  var COL_LETTER = { needs: 'N', working: 'W', next: 'X', later: 'L', done: 'D' };
+
+  function numText(id) {
+    var c = S.cards[id];
+    var n = c ? c.num : null;
+    if (n == null) return '';
+    if (ui.numScheme === 'B') return 'B-' + n;
+    if (ui.numScheme === 'col') return (COL_LETTER[colOf(id)] || '?') + '-' + n;
+    return '#' + n;
+  }
+
+  function colOf(id) {
+    for (var i = 0; i < COLUMNS.length; i++) {
+      if (S.order[COLUMNS[i].key].indexOf(id) !== -1) return COLUMNS[i].key;
+    }
+    return null;
+  }
+
+  function toast(msg) {
+    var t = document.getElementById('toast');
+    t.textContent = msg;
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.hidden = true; }, 2200);
+  }
+
+  // ---------------------------------------------------------------- layout
+  var resizeScheduled = false;
+
+  var CHAT_MIN_OPEN = 1100;   // chat auto-opens beside the board from this window width
+  var CHAT_SIDE_MIN = 1100;   // below this, an open chat docks under the board instead
+  var SB_FOLD_CHAT = 1260;    // with chat open, the sidebar folds below this width
+
+  function syncLayout() {
+    var win = document.getElementById('win');
+    var main = document.getElementById('mainArea');
+    win.style.width = ui.winW + 'px';
+    win.style.setProperty('--z', String(ui.zoom));
+    win.classList.remove('mode-a', 'mode-b', 'mode-c');
+    win.classList.add('mode-' + ui.mode.toLowerCase());
+    var ww = win.getBoundingClientRect().width;
+
+    // Chat follows the window width automatically until the owner toggles it.
+    if (ui.chatAuto) {
+      var wantChat = ww >= CHAT_MIN_OPEN;
+      if (wantChat !== ui.chatOpen) {
+        ui.chatOpen = wantChat;
+        renderChat();
+      }
+    }
+    main.classList.toggle('dock-bottom', ui.chatOpen && ww < CHAT_SIDE_MIN);
+
+    var sbHidden = (ui.mode === 'C' && (ww < 1020 || (ui.chatOpen && ww < SB_FOLD_CHAT)));
+    win.classList.toggle('sb-hidden', sbHidden);
+
+    var boardCol = document.getElementById('boardCol');
+    var colW = boardCol.getBoundingClientRect().width;
+    win.classList.toggle('narrow', colW < 760);
+
+    var grid = document.getElementById('boardGrid');
+    var narrow = win.classList.contains('narrow');
+    var gap = (ui.mode === 'C' || narrow) ? 8 : 12;
+    var minCol = 118 * ui.zoom;
+    var avail = grid.clientWidth;
+    var need = 5 * minCol + 4 * gap;
+
+    if (avail > 0 && avail + 0.5 < need) {
+      // Too narrow for five readable columns: let the board scroll sideways, never clip.
+      grid.classList.add('scroll-x');
+      grid.style.gridTemplateColumns = 'repeat(5, minmax(' + minCol.toFixed(1) + 'px, 1fr))';
+    } else {
+      grid.classList.remove('scroll-x');
+      grid.scrollLeft = 0;
+      if (ui.mode === 'B') {
+        var weights = COLUMNS.map(function (c) {
+          var n = S.order[c.key].length;
+          return n === 0 ? 0.72 : Math.min(1.95, 0.88 + 0.22 * n);
+        });
+        grid.style.gridTemplateColumns = weights.map(function (w) { return 'minmax(0, ' + w.toFixed(3) + 'fr)'; }).join(' ');
+      } else {
+        grid.style.gridTemplateColumns = 'repeat(5, minmax(0, 1fr))';
+      }
+    }
+    applyDensity();
+    updateFitStatus(ww);
+  }
+
+  function applyDensity() {
+    var cols = document.querySelectorAll('#boardGrid .col');
+    for (var i = 0; i < cols.length; i++) {
+      var w = cols[i].getBoundingClientRect().width;
+      cols[i].classList.toggle('tight', w < 176 * ui.zoom);
+      cols[i].classList.toggle('ultra', w < 118 * ui.zoom);
+    }
+  }
+
+  function updateFitStatus(ww) {
+    var grid = document.getElementById('boardGrid');
+    var cols = Array.prototype.slice.call(grid.querySelectorAll('.col'));
+    var widths = cols.map(function (c) { return Math.round(c.getBoundingClientRect().width); });
+    var scrolling = grid.classList.contains('scroll-x');
+    var overflow = !scrolling && grid.scrollWidth > grid.clientWidth + 1;
+    cols.forEach(function (c) {
+      if (c.scrollWidth > c.clientWidth + 1) overflow = true;
+      var cardsEl = c.querySelector('.col-cards');
+      if (cardsEl && cardsEl.scrollWidth > cardsEl.clientWidth + 1) overflow = true;
+      var cards = c.querySelectorAll('.card');
+      for (var i = 0; i < cards.length; i++) {
+        if (cards[i].scrollWidth > cards[i].clientWidth + 1) overflow = true;
+      }
+    });
+    var pill = document.getElementById('fitPill');
+    pill.classList.toggle('bad', overflow);
+    pill.classList.toggle('scroll', scrolling && !overflow);
+    if (overflow) {
+      pill.textContent = '✗ Overflow · ' + widths.join(' · ') + ' px';
+      pill.title = 'Something is wider than its column.';
+    } else if (scrolling) {
+      pill.textContent = '↔ Sideways scroll on · ' + widths.join(' · ') + ' px';
+      pill.title = 'The window is below the comfortable minimum for five columns, so the board scrolls sideways instead of clipping.';
+    } else {
+      pill.textContent = '✓ No sideways scroll · ' + widths.join(' · ') + ' px';
+      pill.title = 'Five columns fill the board; nothing scrolls sideways. Column widths, left to right.';
+    }
+
+    var readout = document.getElementById('winReadout');
+    var actual = Math.round(ww);
+    readout.textContent = actual + ' px' + (actual < ui.winW - 1 ? ' (screen max)' : '');
+  }
+
+  // ---------------------------------------------------------------- render
+  function render() {
+    var scrolls = {};
+    var oldLists = document.querySelectorAll('#boardGrid .col-cards');
+    for (var i = 0; i < oldLists.length; i++) scrolls[oldLists[i].dataset.col] = oldLists[i].scrollTop;
+    ui.colScroll = scrolls;
+
+    renderTimeline();
+    renderColumns();
+    renderChat();
+
+    var lists = document.querySelectorAll('#boardGrid .col-cards');
+    for (var j = 0; j < lists.length; j++) {
+      var k = lists[j].dataset.col;
+      if (scrolls[k] != null) lists[j].scrollTop = scrolls[k];
+    }
+
+    syncLayout();
+
+    if (ui.flash) {
+      var id = ui.flash; ui.flash = null;
+      var card = document.querySelector('.card[data-id="' + id + '"]');
+      if (card) {
+        card.classList.add('flash');
+        var chip = card.querySelector('.ddl-chip');
+        if (chip) chip.classList.add('flash');
+      }
+      var row = document.querySelector('.tl-row[data-id="' + id + '"]');
+      if (row) row.classList.add('flash');
+    }
+
+    if (ui.pendingAdd) {
+      ui.pendingAdd = false;
+      var inp = document.querySelector('.col[data-col="later"] .add-field input');
+      if (inp) inp.focus();
+      var laterList = document.querySelector('.col[data-col="later"] .col-cards');
+      if (laterList) laterList.scrollTop = laterList.scrollHeight;
+    }
+  }
+
+  // ---------- board chat panel
+  var CHAT_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11v7H7l-3 2.6V10.5H2.5z"/><path d="M5.2 6.4h5.6M5.2 8.3h3.4"/></svg>';
+
+  function updateChatBtn() {
+    var btn = document.getElementById('chatBtn');
+    if (!btn) return;
+    btn.innerHTML = CHAT_ICON + '<span>' + (ui.chatOpen ? 'Triage chat' : 'Ask Triage') + '</span>';
+    btn.classList.toggle('active', ui.chatOpen);
+    btn.setAttribute('aria-pressed', ui.chatOpen ? 'true' : 'false');
+  }
+
+  function renderChat() {
+    var panel = document.getElementById('chatPanel');
+    if (!ui.chatOpen) {
+      panel.hidden = true;
+      panel.innerHTML = '';
+      updateChatBtn();
+      return;
+    }
+    if (!ui.chatMsgs) {
+      ui.chatMsgs = [
+        { who: 'user',   text: '把登录页排到 Next，深色模式记个备注「等 0.5.1 稳定后再说」。' },
+        { who: 'triage', text: '好，我把 {{c8}} 排到 Next，给 {{c7}} 记了备注。要不要先做 {{c3}}？' },
+        { who: 'user',   text: '把 {{c12}} 移到 Done 吧。' },
+        { who: 'triage', text: '已移到 Done。卡片可以拖，或点 ··· 选 Move to Done / Move to Later。' }
+      ];
+    }
+    var msgs = ui.chatMsgs.map(function (m) {
+      var body = m.text.replace(/\{\{(\w+)\}\}/g, function (all, id) { return '\u0000' + id + '\u0000'; });
+      body = esc(body).replace(/\u0000(\w+)\u0000/g, function (all, id) {
+        return '<span class="num">' + esc(numText(id)) + '</span>';
+      });
+      return '<div class="chat-msg ' + (m.who === 'user' ? 'user' : 'triage') + '">' +
+        '<div class="who">' + (m.who === 'user' ? 'You' : 'Triage') + '</div>' + body + '</div>';
+    }).join('');
+
+    panel.hidden = false;
+    panel.innerHTML =
+      '<div class="chat-head">' +
+        '<h3>Board chat</h3>' +
+        '<span class="status">Triage is ready</span>' +
+        '<button class="x" id="chatClose" type="button" aria-label="Close the board chat">✕</button>' +
+      '</div>' +
+      '<div class="chat-msgs">' + msgs + '</div>' +
+      '<div class="chat-composer">' +
+        '<textarea id="chatInput" placeholder="Arrange the board…" rows="1" autocomplete="off"></textarea>' +
+        '<button class="send" id="chatSend" type="button" aria-label="Send">↑</button>' +
+      '</div>';
+
+    document.getElementById('chatClose').addEventListener('click', function () {
+      ui.chatAuto = false;
+      ui.chatOpen = false;
+      render();
+    });
+
+    var input = document.getElementById('chatInput');
+    var msgsEl = panel.querySelector('.chat-msgs');
+    function doSend() {
+      var v = input.value.trim();
+      if (!v) return;
+      ui.chatMsgs.push({ who: 'user', text: v });
+      ui.chatMsgs.push({ who: 'triage', text: '收到。引用卡片时，用卡片角上的短编号（比如 {{c1}}）告诉我。' });
+      renderChat();
+      var el = panel.querySelector('.chat-msgs');
+      if (el) el.scrollTop = el.scrollHeight;
+    }
+    document.getElementById('chatSend').addEventListener('click', doSend);
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doSend(); }
+    });
+
+    updateChatBtn();
+  }
+
+  // ---------- timeline
+  function timelineRows() {
+    var rows = [];
+    COLUMNS.forEach(function (col) {
+      S.order[col.key].forEach(function (id) {
+        var c = S.cards[id];
+        if (c && c.due) rows.push({ id: id, col: col.key, card: c });
+      });
+    });
+    rows.sort(function (a, b) {
+      if (a.card.due !== b.card.due) return a.card.due < b.card.due ? -1 : 1;
+      return a.card.title.localeCompare(b.card.title);
+    });
+    return rows;
+  }
+
+  function spanRange(span, items) {
+    if (span === 'weeks') return { first: addDays(TODAY, -2), last: addDays(TODAY, 13) };
+    if (span === 'month') return { first: addDays(TODAY, -4), last: addDays(TODAY, 30) };
+    if (span === 'quarter') return { first: addDays(TODAY, -10), last: addDays(TODAY, 91) };
+    var days = [TODAY];
+    items.forEach(function (r) {
+      if (r.card.start) days.push(r.card.start);
+      if (r.card.due) days.push(r.card.due);
+    });
+    var first = days.reduce(function (a, b) { return a < b ? a : b; });
+    var last = days.reduce(function (a, b) { return a > b ? a : b; });
+    var room = Math.max(1, Math.floor(diffDays(first, last) / 12));
+    return { first: addDays(first, -room), last: addDays(last, room) };
+  }
+
+  function place(day, range) {
+    var days = diffDays(range.first, range.last) + 1;
+    return 100 * diffDays(range.first, day) / Math.max(1, days);
+  }
+
+  function renderTimeline() {
+    var wrap = document.getElementById('timeline');
+    var dated = timelineRows();
+    if (!dated.length) {
+      wrap.hidden = true;
+      wrap.innerHTML = '';
+      return;
+    }
+    wrap.hidden = false;
+
+    var range = spanRange(ui.span, dated);
+    var days = diffDays(range.first, range.last) + 1;
+    var shown = dated.filter(function (r) {
+      return r.card.due >= range.first && (r.card.start || r.card.due) <= range.last;
+    });
+
+    var steps = [1, 2, 3, 7, 14, 30, 60, 90, 180, 365];
+    var step = days;
+    for (var s = 0; s < steps.length; s++) {
+      if (Math.floor(days / steps[s]) <= 6) { step = steps[s]; break; }
+    }
+
+    var todayPct = place(TODAY, range);
+    var todayIn = todayPct >= 0 && todayPct <= 100;
+    var todayLine = todayIn ? '<span class="tl-today" style="left:' + todayPct.toFixed(3) + '%" title="Today"></span>' : '';
+
+    var ticks = '';
+    if (!ui.tlCollapsed) {
+      for (var n = 0; n < days; n += step) {
+        var day = addDays(range.first, n);
+        var x = place(day, range);
+        if (x <= 94) {
+          ticks += '<span class="tl-tick" style="left:' + x.toFixed(3) + '%">' + esc(shortDay(day)) + '</span>';
+        }
+      }
+    }
+
+    var rowsHTML = '';
+    if (!ui.tlCollapsed) {
+      shown.forEach(function (r) {
+        var c = r.card;
+        var due = c.due;
+        var from = (c.start && c.start < due) ? c.start : due;
+        var a = Math.max(0, Math.min(100, place(from, range)));
+        var b = Math.max(0, Math.min(100, place(addDays(due, 1), range)));
+        var left = a;
+        var width = Math.max(0.8, Math.min(b - a, 100 - left));
+        var done = r.col === 'done';
+        var late = !done && due < TODAY;
+        var cls = done ? 'b-done' : late ? 'b-late' : (r.col === 'later' || r.col === 'next') ? 'b-later' : 'b-work';
+        var tip = dueText(c.start, due) +
+          (c.said ? '\nYou said: “' + c.said + '”' : '') +
+          (done ? '\nDone' : '\nClick to change the date');
+        rowsHTML +=
+          '<div class="tl-row' + (done ? ' done-row' : '') + '" data-id="' + esc(r.id) + '" title="' + escAttr(tip) + '">' +
+            '<div class="tl-name">' + esc(c.title) + '</div>' +
+            '<div class="tl-track">' + todayLine +
+              '<div class="tl-bar ' + cls + '" style="left:' + left.toFixed(3) + '%;width:' + width.toFixed(3) + '%"></div>' +
+            '</div>' +
+          '</div>';
+      });
+      if (!shown.length) {
+        rowsHTML += '<div class="tl-more">No dates inside these days.</div>';
+      }
+    }
+
+    var collapsedSub = ' · ' + shortDay(range.first) + ' – ' + shortDay(range.last);
+    var spanPicker =
+      '<label class="tl-span">Show ' +
+        '<select id="tlSpan" aria-label="Timeline span">' +
+          '<option value="fit"' + (ui.span === 'fit' ? ' selected' : '') + '>Everything</option>' +
+          '<option value="weeks"' + (ui.span === 'weeks' ? ' selected' : '') + '>2 weeks</option>' +
+          '<option value="month"' + (ui.span === 'month' ? ' selected' : '') + '>1 month</option>' +
+          '<option value="quarter"' + (ui.span === 'quarter' ? ' selected' : '') + '>3 months</option>' +
+        '</select></label>';
+
+    wrap.innerHTML =
+      '<div class="tl-head">' +
+        '<button class="tl-toggle" id="tlToggle" type="button" aria-expanded="' + (ui.tlCollapsed ? 'false' : 'true') + '" ' +
+          'title="' + (ui.tlCollapsed ? 'Show timeline' : 'Collapse timeline') + '" aria-label="' + (ui.tlCollapsed ? 'Show timeline' : 'Collapse timeline') + '">' + CHEV_SVG + '</button>' +
+        '<span class="tl-title">Timeline</span>' +
+        '<span class="tl-sub">' + dated.length + ' dated' + (ui.tlCollapsed ? collapsedSub : '') + '</span>' +
+        '<span class="spacer"></span>' +
+        (ui.tlCollapsed ? '' : spanPicker) +
+      '</div>' +
+      (ui.tlCollapsed ? '' :
+        '<div class="tl-body">' +
+          '<div class="tl-scale-row">' +
+            '<div class="tl-name"></div>' +
+            '<div class="tl-track">' + todayLine + ticks + '</div>' +
+          '</div>' +
+          '<div class="tl-rows">' + rowsHTML + '</div>' +
+          (shown.length < dated.length ? '<div class="tl-more">' + (dated.length - shown.length) + ' outside these days</div>' : '') +
+        '</div>');
+
+    var toggle = document.getElementById('tlToggle');
+    if (toggle) toggle.addEventListener('click', function (e) {
+      e.stopPropagation();
+      ui.tlCollapsed = !ui.tlCollapsed;
+      render();
+    });
+    var sel = document.getElementById('tlSpan');
+    if (sel) sel.addEventListener('change', function () {
+      ui.span = sel.value;
+      render();
+    });
+  }
+
+  // ---------- columns + cards
+  function renderColumns() {
+    var grid = document.getElementById('boardGrid');
+    grid.innerHTML = '';
+
+    COLUMNS.forEach(function (colSpec) {
+      var key = colSpec.key;
+      var ids = S.order[key];
+      var col = document.createElement('section');
+      col.className = 'col';
+      col.dataset.col = key;
+      col.setAttribute('aria-label', colSpec.title + ' column');
+
+      var head = document.createElement('div');
+      head.className = 'col-head';
+      head.innerHTML = '<h2>' + esc(colSpec.title) + '</h2>' + (ids.length ? '<span class="count">' + ids.length + '</span>' : '');
+      col.appendChild(head);
+
+      var list = document.createElement('div');
+      list.className = 'col-cards';
+      list.dataset.col = key;
+      ids.forEach(function (id) { list.appendChild(cardEl(id, key)); });
+      col.appendChild(list);
+
+      if (key === 'later') {
+        col.appendChild(addFieldEl());
+      }
+      if (key === 'done' && ids.length > 10) {
+        col.appendChild(spanNote('done'));
+      }
+      grid.appendChild(col);
+    });
+  }
+
+  function addFieldEl() {
+    var wrap = document.createElement('div');
+    wrap.className = 'add-field';
+    wrap.innerHTML = PLUS_SVG + '<input type="text" placeholder="Add for later" aria-label="Add for later" autocomplete="off">';
+    var input = wrap.querySelector('input');
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        var v = input.value.trim();
+        if (!v) return;
+        newId += 1;
+        var id = 'n' + newId;
+        S.cards[id] = { kind: 'item', title: v, num: nextNum++ };
+        S.order.later.push(id);
+        ui.pendingAdd = true;
+        render();
+        toast('Added to Later');
+      }
+    });
+    return wrap;
+  }
+
+  function spanNote() { return document.createElement('span'); }
+
+  function cardEl(id, colKey) {
+    var c = S.cards[id];
+    var isDone = colKey === 'done';
+    var draggable = c.kind === 'item' && (colKey === 'later' || colKey === 'done');
+
+    var card = document.createElement('article');
+    card.className = 'card';
+    card.dataset.id = id;
+    card.dataset.col = colKey;
+    card.tabIndex = 0;
+    var isEditing = (ui.editing === id && c.kind === 'item');
+    if (isEditing) card.classList.add('editing');
+
+    if (draggable) card.setAttribute('draggable', 'true');
+
+    var iconHTML;
+    if (c.kind === 'task') {
+      var st = TASK_STATE[c.state] || TASK_STATE.next;
+      iconHTML = '<span class="state-icon"><span class="dot ' + st.cls + '"></span></span>';
+    } else if (isDone) {
+      iconHTML = '<span class="state-icon">' + DONE_SVG + '</span>';
+    } else {
+      iconHTML = '<span class="state-icon">' + CIRCLE_SVG + '</span>';
+    }
+
+    var roleHTML = c.role ? '<span class="role-tag">' + esc(c.role) + '</span>' : '';
+    var stateText; var stateCls;
+    if (c.kind === 'task') {
+      var info = TASK_STATE[c.state] || TASK_STATE.next;
+      stateText = info.label; stateCls = info.cls;
+    } else if (isDone) {
+      stateText = 'Done'; stateCls = 's-done';
+    } else {
+      stateText = 'Later'; stateCls = 's-later';
+    }
+
+    var chipHTML = '';
+    if (!isDone) {
+      if (c.due) {
+        var late = c.due < TODAY;
+        var tip = (late ? 'Late · ' : '') +
+          (c.said ? 'You said: “' + c.said + '”' : 'Set by you') +
+          ' · Click to change';
+        chipHTML =
+          '<button type="button" class="ddl-chip' + (late ? ' late' : '') + '" title="' + escAttr(tip) + '" ' +
+            'aria-label="' + escAttr(dueText(c.start, c.due) + (late ? ', late' : '') + '. Change dates for ' + c.title) + '">' +
+            CAL_SVG +
+            '<span class="chip-long">' + esc(chipText(c.start, c.due, false)) + '</span>' +
+            '<span class="chip-short">' + esc(chipText(c.start, c.due, true)) + '</span>' +
+          '</button>';
+      } else {
+        chipHTML =
+          '<button type="button" class="add-date" title="Set dates" aria-label="Set dates for ' + escAttr(c.title) + '">' +
+            CAL_SVG + '<span class="add-long">Add date</span>' +
+          '</button>';
+      }
+    }
+
+    var aria = c.title + ', ' + stateText + (c.due && !isDone ? ', ' + dueText(c.start, c.due) : '');
+
+    var numBadge = '<span class="cardnum" title="Card ' + escAttr(numText(id)) + '">' + esc(numText(id)) + '</span>';
+    var noteHTML;
+    if (isEditing) {
+      noteHTML = '<div class="note-edit">' +
+        '<textarea rows="2" data-role="note">' + esc(c.note || '') + '</textarea>' +
+        '<div class="row">' +
+          '<button type="button" class="save" data-role="note-save">Save</button>' +
+          '<button type="button" class="move" data-role="note-move">' + (isDone ? 'Move to Later' : 'Move to Done') + '</button>' +
+          '<span class="hint">Esc cancels</span>' +
+        '</div>' +
+      '</div>';
+    } else if (c.note) {
+      noteHTML = '<div class="detail">' + esc(c.note) + '</div>';
+    } else {
+      noteHTML = '';
+    }
+
+    card.innerHTML =
+      '<div class="title-row">' +
+        iconHTML +
+        '<div class="title">' + esc(c.title) + '</div>' +
+        numBadge +
+        '<div class="card-tools">' +
+          (draggable ? '<span class="grip" title="Drag to Done / Later" aria-hidden="true">≡</span>' : '') +
+          '<button type="button" class="menu-btn" title="Actions" aria-label="Actions for ' + escAttr(c.title) + '" aria-haspopup="menu">' + DOTS_SVG + '</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="meta">' +
+        roleHTML +
+        '<span class="state-label ' + stateCls + '">' + esc(stateText) + '</span>' +
+        chipHTML +
+      '</div>' +
+      noteHTML;
+
+    card.setAttribute('aria-label', numText(id) + ', ' + aria);
+    return card;
+  }
+
+  // ---------------------------------------------------------------- overlays
+  function closePopover() {
+    ui.pop = null;
+    var el = document.getElementById('datePop');
+    el.hidden = true;
+    el.innerHTML = '';
+  }
+
+  function closeMenu() {
+    ui.menu = null;
+    var el = document.getElementById('ctxMenu');
+    el.hidden = true;
+    el.innerHTML = '';
+  }
+
+  function repositionOverlays() {
+    if (ui.menu) closeMenu();
+    if (ui.pop) positionPopover();
+  }
+
+  function positionPopover() {
+    var el = document.getElementById('datePop');
+    if (!ui.pop || el.hidden) return;
+    var a = ui.pop.anchor;
+    if (!a || !document.contains(a)) { closePopover(); return; }
+    var r = a.getBoundingClientRect();
+    var pw = el.offsetWidth, ph = el.offsetHeight;
+    var left = Math.min(Math.max(8, r.left), Math.max(8, window.innerWidth - pw - 8));
+    var top = r.bottom + 8;
+    if (top + ph > window.innerHeight - 8) {
+      var above = r.top - 8 - ph;
+      top = above >= 8 ? above : Math.max(8, window.innerHeight - ph - 8);
+    }
+    el.style.left = left + 'px';
+    el.style.top = top + 'px';
+  }
+
+  function anchorFor(id) {
+    var card = document.querySelector('.card[data-id="' + id + '"]');
+    if (!card) return null;
+    var chip = card.querySelector('.ddl-chip, .add-date');
+    if (chip && chip.getClientRects().length) return chip;
+    return card;
+  }
+
+  function openDatePop(id, anchor) {
+    var c = S.cards[id];
+    if (!c) return;
+    var col = colOf(id);
+    if (col === 'done') { toast('Done items keep their date; move it to Later to change it'); return; }
+    closeMenu();
+    var due = c.due || TODAY;
+    var start = c.start || minDay(TODAY, due);
+    if (start > due) start = due;
+    ui.pop = {
+      id: id,
+      anchor: anchor,
+      due: due,
+      startsOn: !!c.start,
+      start: start,
+      hadDue: !!c.due
+    };
+    renderPopover();
+    positionPopover();
+  }
+
+  function renderPopover() {
+    var el = document.getElementById('datePop');
+    var p = ui.pop;
+    if (!p) { el.hidden = true; el.innerHTML = ''; return; }
+    var c = S.cards[p.id];
+    if (!c) { closePopover(); return; }
+
+    el.innerHTML =
+      '<div class="pop-head">' +
+        '<div class="pop-title">' + esc(c.title) + '</div>' +
+        '<button class="pop-x" type="button" aria-label="Close">✕</button>' +
+      '</div>' +
+      (c.said ? '<div class="pop-said">You said: “' + esc(c.said) + '”</div>' : '') +
+      '<div class="field">' +
+        '<label class="flabel" for="dueInput">Done by</label>' +
+        '<input class="dinput" id="dueInput" type="date" value="' + escAttr(p.due) + '">' +
+      '</div>' +
+      '<div class="quick" id="quickRow">' +
+        '<button type="button" data-q="0">Today</button>' +
+        '<button type="button" data-q="1">Tomorrow</button>' +
+        '<button type="button" data-q="7">+1 week</button>' +
+      '</div>' +
+      '<label class="toggle"><input type="checkbox" id="startsToggle"' + (p.startsOn ? ' checked' : '') + '> Starts on a day of its own</label>' +
+      '<div class="field start-field" id="startField"' + (p.startsOn ? '' : ' hidden') + '>' +
+        '<label class="flabel" for="startInput">Starts</label>' +
+        '<input class="dinput" id="startInput" type="date" value="' + escAttr(p.start || p.due) + '" max="' + escAttr(p.due) + '">' +
+      '</div>' +
+      '<div class="pop-foot">' +
+        '<button class="btn-save" id="popSave" type="button">Save</button>' +
+        (p.hadDue ? '<button class="btn-remove" id="popRemove" type="button">Remove date</button>' : '') +
+        '<span class="pop-hint">Return saves · Esc cancels</span>' +
+      '</div>';
+    el.hidden = false;
+
+    var dueIn = el.querySelector('#dueInput');
+    var startIn = el.querySelector('#startInput');
+    var startsT = el.querySelector('#startsToggle');
+    var startF = el.querySelector('#startField');
+    var quickBtns = Array.prototype.slice.call(el.querySelectorAll('#quickRow button'));
+
+    function sync() {
+      if (p.startsOn && (!p.start || p.start > p.due)) p.start = p.due;
+      if (!p.startsOn) p.start = minDay(TODAY, p.due);
+      if (p.start > p.due) p.start = p.due;
+      dueIn.value = p.due;
+      startIn.value = p.start || p.due;
+      startIn.max = p.due;
+      startF.hidden = !p.startsOn;
+      startsT.checked = p.startsOn;
+      quickBtns.forEach(function (b) {
+        b.classList.toggle('on', addDays(TODAY, +b.dataset.q) === p.due);
+      });
+    }
+
+    function onDue() {
+      var v = dueIn.value;
+      if (validDay(v)) { p.due = v; sync(); }
+    }
+    function onStart() {
+      var v = startIn.value;
+      if (validDay(v)) { p.start = v > p.due ? p.due : v; sync(); }
+    }
+
+    dueIn.addEventListener('input', onDue);
+    dueIn.addEventListener('change', onDue);
+    startIn.addEventListener('input', onStart);
+    startIn.addEventListener('change', onStart);
+    startsT.addEventListener('change', function () {
+      p.startsOn = startsT.checked;
+      if (p.startsOn) p.start = minDay(TODAY, p.due);
+      sync();
+    });
+    quickBtns.forEach(function (b) {
+      b.addEventListener('click', function (e) {
+        e.stopPropagation();
+        p.due = addDays(TODAY, +b.dataset.q);
+        if (p.startsOn && p.start > p.due) p.start = p.due;
+        sync();
+      });
+    });
+    el.querySelector('.pop-x').addEventListener('click', function (e) { e.stopPropagation(); closePopover(); });
+    el.querySelector('#popSave').addEventListener('click', function (e) { e.stopPropagation(); savePop(); });
+    var rem = el.querySelector('#popRemove');
+    if (rem) rem.addEventListener('click', function (e) { e.stopPropagation(); removeDates(p.id); });
+
+    sync();
+  }
+
+  function savePop() {
+    var p = ui.pop;
+    if (!p) return;
+    var c = S.cards[p.id];
+    if (!c) { closePopover(); return; }
+    var due = validDay(p.due) ? p.due : TODAY;
+    var start = p.startsOn ? minDay(validDay(p.start) ? p.start : due, due) : null;
+    if (!start) { p.startsOn = false; }
+    c.due = due;
+    c.start = start || null;
+    c.said = null;
+    var id = p.id;
+    closePopover();
+    ui.flash = id;
+    render();
+    toast(start && start !== due ? 'Dates set · ' + shortDay(start) + ' – ' + shortDay(due) : 'Due set · ' + shortDay(due));
+  }
+
+  function removeDates(id) {
+    var c = S.cards[id];
+    if (!c) return;
+    c.due = null;
+    c.start = null;
+    c.said = null;
+    closePopover();
+    ui.flash = id;
+    render();
+    toast('Dates removed');
+  }
+
+  function removeCard(id) {
+    var col = colOf(id);
+    if (!col) return;
+    S.order[col] = S.order[col].filter(function (x) { return x !== id; });
+    delete S.cards[id];
+    closeMenu();
+    closePopover();
+    render();
+    toast('Removed from board');
+  }
+
+  // ---------- card menu
+  function menuItems(id) {
+    var col = colOf(id);
+    var c = S.cards[id];
+    if (!c || !col) return [];
+    var items = [];
+    if (c.kind === 'task') {
+      items.push({ label: 'Open task', act: function () { toast('Opens the task “' + c.title + '”'); } });
+      if (col !== 'done') {
+        items.push({ label: c.due ? 'Change dates…' : 'Set dates…', act: function () { openDatePop(id, anchorFor(id)); } });
+      }
+      if (c.due) items.push({ label: 'Remove dates', act: function () { removeDates(id); } });
+    } else if (col === 'later') {
+      items.push({ label: 'Move to Done', act: function () { moveCardTo(id, 'done', 0); } });
+      items.push({ label: c.due ? 'Change dates…' : 'Set dates…', act: function () { openDatePop(id, anchorFor(id)); } });
+      if (c.due) items.push({ label: 'Remove dates', act: function () { removeDates(id); } });
+      items.push({ sep: true });
+      items.push({ label: 'Have Triage do it now', act: function () { toast('Triage would start on “' + c.title + '”'); } });
+      items.push({ label: 'Remove from board', danger: true, act: function () { removeCard(id); } });
+    } else if (col === 'done') {
+      items.push({ label: 'Move to Later', act: function () { moveCardTo(id, 'later', null); } });
+      items.push({ sep: true });
+      items.push({ label: 'Remove from board', danger: true, act: function () { removeCard(id); } });
+    }
+    return items;
+  }
+
+  function openMenu(id, x, y, alignRight) {
+    closePopover();
+    ui.menu = { id: id, x: x, y: y, alignRight: !!alignRight };
+    renderMenu();
+  }
+
+  function renderMenu() {
+    var el = document.getElementById('ctxMenu');
+    if (!ui.menu) { el.hidden = true; el.innerHTML = ''; return; }
+    var m = ui.menu;
+    var items = menuItems(m.id);
+    if (!items.length) { closeMenu(); return; }
+
+    el.innerHTML = items.map(function (it, i) {
+      return it.sep
+        ? '<div class="mdiv"></div>'
+        : '<button class="mi' + (it.danger ? ' danger' : '') + '" type="button" role="menuitem" data-i="' + i + '">' + esc(it.label) + '</button>';
+    }).join('');
+    el.hidden = false;
+
+    var w = el.offsetWidth, h = el.offsetHeight;
+    var left = m.alignRight ? m.x - w : m.x;
+    left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
+    var top = m.y;
+    if (top + h > window.innerHeight - 8) {
+      top = m.alignRight ? Math.max(8, m.y - h - 24) : Math.max(8, m.y - h);
+    }
+    el.style.left = left + 'px';
+    el.style.top = top + 'px';
+
+    Array.prototype.forEach.call(el.querySelectorAll('.mi'), function (btn) {
+      btn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var it = items[+btn.dataset.i];
+        closeMenu();
+        if (it && it.act) it.act();
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------- moves + drag
+  function pulseColumn(key) {
+    var col = document.querySelector('.col[data-col="' + key + '"]');
+    if (!col) return;
+    col.classList.add('pulse');
+    setTimeout(function () { col.classList.remove('pulse'); }, 700);
+  }
+
+  function moveCardTo(id, targetCol, insertIdx) {
+    var c = S.cards[id];
+    if (!c || c.kind !== 'item') return;
+    if (targetCol !== 'later' && targetCol !== 'done') return;
+    var srcCol = colOf(id);
+    if (!srcCol) return;
+    var srcArr = S.order[srcCol];
+    var from = srcArr.indexOf(id);
+    var targetArr = S.order[targetCol];
+
+    if (srcCol === targetCol) {
+      var arrNow = targetArr.slice();
+      var targetIndex = insertIdx == null ? arrNow.length : Math.max(0, Math.min(arrNow.length, insertIdx));
+      if (targetIndex === from) return;
+    }
+
+    srcArr.splice(from, 1);
+    var idx = insertIdx == null ? targetArr.length : Math.max(0, Math.min(targetArr.length, insertIdx));
+    targetArr.splice(idx, 0, id);
+
+    if (targetCol === 'done') { c.doneAt = c.doneAt || Date.now(); } else { delete c.doneAt; }
+
+    closePopover();
+    if (ui.editing === id) ui.editing = null;
+    ui.flash = id;
+    render();
+    pulseColumn(targetCol);
+    if (srcCol !== targetCol) toast('Moved “' + c.title + '” to ' + COL_LABEL[targetCol]);
+    else toast('Reordered in ' + COL_LABEL[targetCol]);
+  }
+
+  function dropIndex(list, clientY) {
+    var cards = Array.prototype.slice.call(list.querySelectorAll('.card:not(.dragging)'));
+    for (var i = 0; i < cards.length; i++) {
+      var r = cards[i].getBoundingClientRect();
+      if (clientY < r.top + r.height / 2) return i;
+    }
+    return cards.length;
+  }
+
+  function placeDropLine(list, idx) {
+    if (!ui.dropLine) {
+      ui.dropLine = document.createElement('div');
+      ui.dropLine.className = 'drop-line';
+    }
+    var cards = list.querySelectorAll('.card:not(.dragging)');
+    if (idx >= cards.length) list.appendChild(ui.dropLine);
+    else list.insertBefore(ui.dropLine, cards[idx]);
+  }
+
+  function setDropTarget(col) {
+    var cols = document.querySelectorAll('#boardGrid .col.drop-target');
+    for (var i = 0; i < cols.length; i++) if (cols[i] !== col) cols[i].classList.remove('drop-target');
+    col.classList.add('drop-target');
+  }
+
+  function clearDropTarget() {
+    var cols = document.querySelectorAll('#boardGrid .col.drop-target');
+    for (var i = 0; i < cols.length; i++) cols[i].classList.remove('drop-target');
+    if (ui.dropLine && ui.dropLine.parentNode) ui.dropLine.parentNode.removeChild(ui.dropLine);
+    ui.dropCol = null;
+    ui.dropIdx = -1;
+  }
+
+  function cleanupDrag() {
+    clearDropTarget();
+    var dragging = document.querySelectorAll('.card.dragging');
+    for (var i = 0; i < dragging.length; i++) dragging[i].classList.remove('dragging');
+  }
+
+  // ---------------------------------------------------------------- twin highlight (card <-> timeline)
+  function highlightTwin(id, on) {
+    var els = document.querySelectorAll('.card[data-id="' + id + '"], .tl-row[data-id="' + id + '"]');
+    for (var i = 0; i < els.length; i++) els[i].classList.toggle('twin-hot', on);
+  }
+
+  // ---------------------------------------------------------------- events
+  var grid = document.getElementById('boardGrid');
+
+  grid.addEventListener('click', function (e) {
+    var chip = e.target.closest('.ddl-chip, .add-date');
+    if (chip) {
+      e.stopPropagation();
+      var chipCard = chip.closest('.card');
+      if (chipCard) openDatePop(chipCard.dataset.id, chip);
+      return;
+    }
+    var menuBtn = e.target.closest('.menu-btn');
+    if (menuBtn) {
+      e.stopPropagation();
+      var mCard = menuBtn.closest('.card');
+      if (mCard) {
+        var r = menuBtn.getBoundingClientRect();
+        openMenu(mCard.dataset.id, r.right, r.bottom + 4, true);
+      }
+      return;
+    }
+    var noteSave = e.target.closest('[data-role="note-save"]');
+    if (noteSave) {
+      e.stopPropagation();
+      var editId = ui.editing;
+      var editCard = S.cards[editId];
+      if (editCard) {
+        var tv = noteSave.closest('.note-edit').querySelector('textarea').value;
+        editCard.note = tv.trim() ? tv.trim() : null;
+        ui.editing = null;
+        ui.flash = editId;
+        render();
+        toast('Note saved');
+      }
+      return;
+    }
+    var noteMove = e.target.closest('[data-role="note-move"]');
+    if (noteMove) {
+      e.stopPropagation();
+      var moveId = ui.editing;
+      var moveCard = S.cards[moveId];
+      if (moveCard) {
+        var col = colOf(moveId);
+        ui.editing = null;
+        moveCardTo(moveId, col === 'done' ? 'later' : 'done', 0);
+      }
+      return;
+    }
+    if (e.target.closest('textarea[data-role="note"]')) { e.stopPropagation(); return; }
+
+    var card = e.target.closest('.card');
+    if (card) {
+      var id = card.dataset.id;
+      var c = S.cards[id];
+      if (!c) return;
+      if (c.kind === 'task') {
+        toast('Opens the task “' + c.title + '”');
+      } else if (ui.editing !== id) {
+        ui.editing = id;
+        render();
+      }
+      return;
+    }
+    if (ui.editing) { ui.editing = null; render(); }
+  });
+
+  grid.addEventListener('contextmenu', function (e) {
+    var card = e.target.closest('.card');
+    if (!card) return;
+    e.preventDefault();
+    openMenu(card.dataset.id, e.clientX, e.clientY, false);
+  });
+
+  grid.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    if (e.target.classList && e.target.classList.contains('card')) {
+      e.preventDefault();
+      var id = e.target.dataset.id;
+      var c = S.cards[id];
+      if (!c) return;
+      if (c.kind === 'task') {
+        toast('Opens the task “' + c.title + '”');
+      } else {
+        var col = colOf(id);
+        if (col === 'later') moveCardTo(id, 'done', 0);
+        else if (col === 'done') moveCardTo(id, 'later', null);
+      }
+    }
+  });
+
+  // drag
+  grid.addEventListener('dragstart', function (e) {
+    var card = e.target.closest ? e.target.closest('.card[draggable="true"]') : null;
+    if (!card) return;
+    ui.dragId = card.dataset.id;
+    try {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', card.dataset.id);
+    } catch (err) { /* ignore */ }
+    var el = card;
+    setTimeout(function () { el.classList.add('dragging'); }, 0);
+  });
+
+  grid.addEventListener('dragend', function () {
+    ui.dragId = null;
+    cleanupDrag();
+  });
+
+  grid.addEventListener('dragover', function (e) {
+    if (!ui.dragId) return;
+    var col = e.target.closest ? e.target.closest('.col') : null;
+    if (!col) return;
+    var key = col.dataset.col;
+    if (key !== 'later' && key !== 'done') {
+      clearDropTarget();
+      return;
+    }
+    e.preventDefault();
+    try { e.dataTransfer.dropEffect = 'move'; } catch (err) { /* ignore */ }
+    setDropTarget(col);
+    var list = col.querySelector('.col-cards');
+    var idx = dropIndex(list, e.clientY);
+    if (ui.dropCol !== key || ui.dropIdx !== idx) {
+      ui.dropCol = key;
+      ui.dropIdx = idx;
+      placeDropLine(list, idx);
+    }
+  });
+
+  grid.addEventListener('drop', function (e) {
+    if (!ui.dragId) return;
+    var col = e.target.closest ? e.target.closest('.col') : null;
+    if (!col) return;
+    var key = col.dataset.col;
+    if (key !== 'later' && key !== 'done') return;
+    e.preventDefault();
+    var list = col.querySelector('.col-cards');
+    var idx = dropIndex(list, e.clientY);
+    var id = ui.dragId;
+    ui.dragId = null;
+    cleanupDrag();
+    moveCardTo(id, key, idx);
+  });
+
+  grid.addEventListener('mouseover', function (e) {
+    var card = e.target.closest ? e.target.closest('.card') : null;
+    if (card) highlightTwin(card.dataset.id, true);
+  });
+  grid.addEventListener('mouseout', function (e) {
+    var card = e.target.closest ? e.target.closest('.card') : null;
+    if (card) highlightTwin(card.dataset.id, false);
+  });
+
+  var timelineEl = document.getElementById('timeline');
+  timelineEl.addEventListener('click', function (e) {
+    var row = e.target.closest ? e.target.closest('.tl-row') : null;
+    if (!row) return;
+    var id = row.dataset.id;
+    var col = colOf(id);
+    if (col === 'done') { toast('Done items keep their date; move it to Later to change it'); return; }
+    e.stopPropagation();
+    var bar = row.querySelector('.tl-bar');
+    openDatePop(id, bar || row);
+  });
+  timelineEl.addEventListener('mouseover', function (e) {
+    var row = e.target.closest ? e.target.closest('.tl-row') : null;
+    if (row) highlightTwin(row.dataset.id, true);
+  });
+  timelineEl.addEventListener('mouseout', function (e) {
+    var row = e.target.closest ? e.target.closest('.tl-row') : null;
+    if (row) highlightTwin(row.dataset.id, false);
+  });
+
+  // outside clicks + keys
+  document.addEventListener('click', function (e) {
+    if (ui.menu) {
+      var menuEl = document.getElementById('ctxMenu');
+      if (!menuEl.contains(e.target)) closeMenu();
+    }
+    if (ui.pop) {
+      var popEl = document.getElementById('datePop');
+      var anchor = ui.pop.anchor;
+      if (!popEl.contains(e.target) && !(anchor && anchor.contains(e.target))) closePopover();
+    }
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+      if (ui.pop) { closePopover(); e.preventDefault(); }
+      else if (ui.menu) { closeMenu(); e.preventDefault(); }
+      else if (ui.editing) { ui.editing = null; render(); e.preventDefault(); }
+      return;
+    }
+    if (e.key === 'Enter' && ui.pop) {
+      var t = e.target;
+      if (t && t.tagName === 'BUTTON') return;
+      if (t && t.type === 'checkbox') return;
+      e.preventDefault();
+      savePop();
+    }
+  });
+
+  window.addEventListener('resize', function () {
+    if (ui.pop) positionPopover();
+    if (ui.menu) closeMenu();
+  });
+
+  document.getElementById('weeklyBtn').addEventListener('click', function () { toast('Opens the Weekly Report'); });
+  document.getElementById('refreshBtn').addEventListener('click', function () { toast('Triage compares the list with your work (costs one message)'); });
+  document.getElementById('chatBtn').addEventListener('click', function () {
+    ui.chatAuto = false;
+    ui.chatOpen = !ui.chatOpen;
+    render();
+  });
+
+  // ---------------------------------------------------------------- prototype controls
+  function updateSeg() {
+    Array.prototype.forEach.call(document.querySelectorAll('#modeSeg button'), function (b) {
+      b.classList.toggle('on', b.dataset.mode === ui.mode);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('#zoomSeg button'), function (b) {
+      b.classList.toggle('on', +b.dataset.zoom === ui.zoom);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('#widthSeg button'), function (b) {
+      b.classList.toggle('on', +b.dataset.width === ui.winW);
+    });
+    document.getElementById('widthRange').value = ui.winW;
+    document.getElementById('modeDesc').textContent = MODE_DESC[ui.mode];
+    Array.prototype.forEach.call(document.querySelectorAll('#idSeg button'), function (b) {
+      b.classList.toggle('on', b.dataset.scheme === ui.numScheme);
+    });
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('#modeSeg button'), function (b) {
+    b.addEventListener('click', function () {
+      ui.mode = b.dataset.mode;
+      updateSeg();
+      syncLayout();
+      repositionOverlays();
+    });
+  });
+
+  Array.prototype.forEach.call(document.querySelectorAll('#widthSeg button'), function (b) {
+    b.addEventListener('click', function () {
+      ui.winW = +b.dataset.width;
+      updateSeg();
+      syncLayout();
+      repositionOverlays();
+    });
+  });
+
+  document.getElementById('widthRange').addEventListener('input', function (e) {
+    ui.winW = +e.target.value;
+    updateSeg();
+    syncLayout();
+    repositionOverlays();
+  });
+
+  Array.prototype.forEach.call(document.querySelectorAll('#zoomSeg button'), function (b) {
+    b.addEventListener('click', function () {
+      ui.zoom = +b.dataset.zoom;
+      updateSeg();
+      syncLayout();
+      repositionOverlays();
+    });
+  });
+
+  Array.prototype.forEach.call(document.querySelectorAll('#idSeg button'), function (b) {
+    b.addEventListener('click', function () {
+      ui.numScheme = b.dataset.scheme;
+      updateSeg();
+      render();
+    });
+  });
+
+  document.getElementById('resetBtn').addEventListener('click', function () {
+    S = initialData();
+    ui.span = 'fit';
+    ui.tlCollapsed = false;
+    ui.flash = null;
+    ui.pendingAdd = false;
+    ui.editing = null;
+    ui.chatOpen = true;
+    ui.chatAuto = true;
+    ui.chatMsgs = null;
+    ui.numScheme = 'plain';
+    newId = 0;
+    nextNum = 14;
+    closePopover();
+    closeMenu();
+    updateSeg();
+    render();
+    toast('Demo reset');
+  });
+
+  // ---------------------------------------------------------------- observe + start
+  var winEl = document.getElementById('win');
+  if (typeof ResizeObserver !== 'undefined') {
+    var ro = new ResizeObserver(function () {
+      if (resizeScheduled) return;
+      resizeScheduled = true;
+      requestAnimationFrame(function () {
+        resizeScheduled = false;
+        syncLayout();
+        repositionOverlays();
+      });
+    });
+    ro.observe(winEl);
+  }
+
+  // Optional start state via query string (?mode=C&w=800&zoom=1.25) — handy for
+  // sharing a specific view and for headless checks.
+  var qs = {};
+  try {
+    location.search.replace(/^\?/, '').split('&').forEach(function (kv) {
+      if (!kv) return;
+      var p = kv.split('=');
+      qs[decodeURIComponent(p[0])] = decodeURIComponent(p[1] || '');
+    });
+  } catch (e) { qs = {}; }
+  if (qs.mode && /^[ABC]$/.test(qs.mode.toUpperCase())) ui.mode = qs.mode.toUpperCase();
+  if (qs.zoom) { var z = parseFloat(qs.zoom); if (z >= 0.8 && z <= 2) ui.zoom = z; }
+  if (qs.w) { var w = parseInt(qs.w, 10); if (w >= 500 && w <= 4000) ui.winW = w; }
+  if (qs.chat === '1') { ui.chatOpen = true; ui.chatAuto = false; }
+  else if (qs.chat === '0') { ui.chatOpen = false; ui.chatAuto = false; }
+  if (qs.scheme && ['plain', 'B', 'col'].indexOf(qs.scheme) !== -1) ui.numScheme = qs.scheme;
+
+  updateSeg();
+  render();
+})();
+</script>
+</body>
+</html>

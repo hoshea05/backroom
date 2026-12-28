@@ -50,6 +50,41 @@ extension SelfTest {
         check("a note on a task makes its entry without a date",
               c.items.count == 1 && c.items[0].task == taskID && c.items[0].note == "等设计稿" && c.items[0].due == nil)
 
+        // MARK: Card numbers
+        func makeTask(_ title: String, _ created: Date) -> WorkTask {
+            var t = WorkTask(projectID: UUID(), title: title, request: "r", projectPath: dir, repo: dir, subdir: "",
+                             baseBranch: "main", branch: "b", worktree: dir, effort: "low")
+            t.createdAt = created
+            return t
+        }
+        check("a number is read from #N or N, and nothing else", Board.number("#3") == 3 && Board.number("12") == 12 && Board.number("x") == nil && Board.number("0") == nil)
+        var nb = Board()
+        let n1 = makeTask("First", Date(timeIntervalSince1970: 100))
+        let n2 = makeTask("Second", Date(timeIntervalSince1970: 200))
+        nb.assignNumbers(tasks: [n1, n2])
+        check("tasks are numbered in creation order", nb.number(task: n1.id, item: nil) == 1 && nb.number(task: n2.id, item: nil) == 2)
+        nb.items.append(.init(title: "Later one", createdAt: Date(timeIntervalSince1970: 300)))
+        nb.assignNumbers(tasks: [n1, n2])
+        check("a later item is numbered after the tasks", nb.number(item: nb.items[0]) == 3 && nb.nextNumber == 4)
+        var old = Board()
+        old.items = [.init(title: "A", createdAt: Date(timeIntervalSince1970: 100)), .init(title: "B", createdAt: Date(timeIntervalSince1970: 200))]
+        old.assignNumbers(tasks: [])
+        check("an old board migrates items in creation order", old.number(item: old.items[0]) == 1 && old.number(item: old.items[1]) == 2)
+        var stab = Board()
+        let s1 = makeTask("S1", Date(timeIntervalSince1970: 100))
+        stab.assignNumbers(tasks: [s1])
+        let first = stab.number(task: s1.id, item: nil)
+        stab.items.append(.init(title: "extra", createdAt: Date(timeIntervalSince1970: 500)))
+        stab.assignNumbers(tasks: [s1])
+        check("a number is stable and never reused", stab.number(task: s1.id, item: nil) == first && stab.number(item: stab.items[0]) != first)
+        var link = Board()
+        let lt = makeTask("Link", Date(timeIntervalSince1970: 100))
+        link.assignNumbers(tasks: [lt])
+        let ln = link.number(task: lt.id, item: nil)
+        link.items.append(.init(title: "Link", task: lt.id, createdAt: Date(timeIntervalSince1970: 300)))
+        link.assignNumbers(tasks: [lt])
+        check("a task's number survives a note made later", link.number(task: lt.id, item: link.items[0]) == ln)
+
         // Every state of a task has its lane, the same as the sidebar.
         let sample = WorkTask(projectID: UUID(), title: "Sample", request: "r", projectPath: dir, repo: dir, subdir: "",
                               baseBranch: "main", branch: "b", worktree: dir, effort: "low")

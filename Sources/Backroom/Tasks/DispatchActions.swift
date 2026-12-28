@@ -52,7 +52,8 @@ extension AppStore {
     /// What the chat has to know with every message.
     func chatContext(_ id: UUID) -> String {
         func line(_ t: WorkTask) -> String {
-            var out = "- [\(t.shortID)] \(t.title): \(taskState(t).label)"
+            let badge = board(id).numbers[Board.key(t.id)].map { "#\($0) " } ?? ""
+            var out = "- \(badge)[\(t.shortID)] \(t.title): \(taskState(t).label)"
             if let c = taskChanges[t.id], !c.files.isEmpty { out += ", \(c.files.count) files changed, not merged yet" }
             let first = blockers(t).map { "\u{201C}\($0.title)\u{201D}" }
             if t.queued == true, !first.isEmpty { out += ", waits until \(first.joined(separator: " and ")) is merged" }
@@ -132,10 +133,11 @@ extension AppStore {
         startWaiting(id)
     }
 
-    /// An open task by its short id or its title; the newest when two have the same.
+    /// An open task by its card number (#12), its short id or its title; the newest when two have the same.
     private func openTask(_ name: String, in id: UUID) -> WorkTask? {
-        let name = name.trimmingCharacters(in: CharacterSet(charactersIn: "[] "))
+        let name = name.trimmingCharacters(in: CharacterSet(charactersIn: "[] #"))
         let open = tasks(in: id, open: true)
+        if let n = Board.number(name), let t = open.first(where: { board(id).numbers[Board.key($0.id)] == n }) { return t }
         return open.first { $0.shortID == name.lowercased() || $0.id.uuidString.lowercased() == name.lowercased() }
             ?? open.first { $0.title.caseInsensitiveCompare(name) == .orderedSame }
     }

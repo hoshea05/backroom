@@ -64,6 +64,8 @@ extension AppStore {
         if boards[id] == nil {
             let loaded = BoardStore.loadChecked(id)
             if let board = loaded.board {
+                var board = board
+                board.assignNumbers(tasks: tasks(in: id, open: true) + tasks(in: id, open: false))
                 boards[id] = board
                 if var p = boardProblems[id] {
                     p.unreadable = nil

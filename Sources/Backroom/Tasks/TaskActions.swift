@@ -323,6 +323,7 @@ extension AppStore {
         }
         allTasks.append(t)
         TaskStore.save(allTasks)
+        ensureTaskNumber(t, in: project.id)
         if fromChat { refreshTaskState(t.id); return nil }
         let sel = Selection.task(project: project.id, id: t.id)
         selection = sel

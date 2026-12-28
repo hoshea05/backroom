@@ -10,6 +10,7 @@ extension AppStore {
     func changeBoard(_ id: UUID, _ change: (inout Board) -> Void) {
         var b = board(id)
         change(&b)
+        b.assignNumbers(tasks: tasks(in: id, open: true) + tasks(in: id, open: false))
         guard b != boards[id] else { return }
         boards[id] = b
         if BoardStore.save(b, for: id) {
@@ -52,12 +53,20 @@ extension AppStore {
         return result.components(separatedBy: "\"=\"").dropFirst().compactMap { $0.components(separatedBy: "\"").first }
     }
 
-    /// A task of the project by its short id or title, open ones first.
+    /// A task of the project by its card number (#12), its short id or its title, open ones first.
     private func anyTask(_ name: String, in id: UUID) -> WorkTask? {
         let name = Board.trim(name)
-        return (tasks(in: id, open: true) + tasks(in: id, open: false)).first {
+        let all = tasks(in: id, open: true) + tasks(in: id, open: false)
+        if let n = Board.number(name), let t = all.first(where: { board(id).numbers[Board.key($0.id)] == n }) { return t }
+        return all.first {
             $0.shortID == name.lowercased() || $0.title.caseInsensitiveCompare(name) == .orderedSame
         }
+    }
+
+    /// Gives a freshly made task its number now, so Triage can name it in the same turn.
+    func ensureTaskNumber(_ t: WorkTask, in id: UUID) {
+        guard board(id).numbers[Board.key(t.id)] == nil else { return }
+        changeBoard(id) { _ in }
     }
 
     /// A task that was on the list for later takes its place there, dates included.
@@ -79,10 +88,13 @@ extension AppStore {
             guard let due = i.due else { return "" }
             return " (" + (i.start.map { "\($0) to " } ?? "due ") + due + (i.byHand == true ? ", set by the owner" : "") + ")"
         }
+        func label(_ item: Board.Item) -> String {
+            item.task.flatMap { self.board(id).number(task: $0, item: item) }.map { "#\($0) " } ?? ""
+        }
         let later = b.items.filter { $0.task == nil && $0.doneAt == nil }
-        if !later.isEmpty { out += ["On the board for later:"] + later.prefix(40).map { "- [\($0.shortID)] \($0.title)\(dates($0))" } }
+        if !later.isEmpty { out += ["On the board for later:"] + later.prefix(40).map { "- \(label($0))[\($0.shortID)] \($0.title)\(dates($0))" } }
         let dated = b.items.filter { i in i.due != nil && i.task.flatMap { self.task($0) }?.isOpen == true }
-        if !dated.isEmpty { out += ["Dates of open tasks:"] + dated.map { "- \($0.title)\(dates($0))" } }
+        if !dated.isEmpty { out += ["Dates of open tasks:"] + dated.map { "- \(label($0))\($0.title)\(dates($0))" } }
         if let refused = boardRefused.removeValue(forKey: id) {
             out.append("Left out last time, because \"said\" was not in the owner's words: the dates of \(refused.joined(separator: ", ")).")
         }
