@@ -31,6 +31,9 @@ never rewritten.
 ### Changed
 - Board cards are readable and fully clickable: titles and notes wrap over 2-3 lines (long text truncates with a tooltip), a task card opens the task, and a Later item opens a popover with its note. **Move to Done / Move to Later** is on the card's right-click menu and popover, so a card moves without dragging.
 
+### Fixed
+- The plan card stays in bounds and folds correctly: its expanded part list now scrolls inside a height cap (the header and Start/Continue row stay visible at the smallest window, largest text zoom and with Side Chat open), starting or continuing a part folds the card back to the compact row, a narrow window no longer collapses the part title, and the card no longer rebuilds on every streamed line while a part runs.
+
 ## [0.5.1] - 2026-12-27
 ### Added
 - **Hard work runs on the Pro model** on DeepSeek when a Pro model is set (different from the main model): every task and

@@ -6,8 +6,12 @@ struct PlanCard: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.textZoom) private var textZoom
     let task: WorkTask
-    @ObservedObject var session: ClaudeSession
+    /// Not observed here: the header, rows and button watch the session themselves, so the whole
+    /// card is not invalidated on every streamed line.
+    let session: ClaudeSession
+    let columnHeight: CGFloat
     @Binding var showChanges: Bool
     /// Explicit so the default (open for a new plan, closed while it works) can animate.
     @State private var expanded: Bool
@@ -17,9 +21,10 @@ struct PlanCard: View {
     private var theme: AppTheme { .of(colorScheme) }
     private var checkCommand: String { store.teams[task.projectID]?.check ?? "" }
 
-    init(task: WorkTask, session: ClaudeSession, showChanges: Binding<Bool>) {
+    init(task: WorkTask, session: ClaudeSession, showChanges: Binding<Bool>, columnHeight: CGFloat = 0) {
         self.task = task
-        self._session = ObservedObject(wrappedValue: session)
+        self.session = session
+        self.columnHeight = columnHeight
         self._showChanges = showChanges
         self._expanded = State(initialValue: task.plan?.state == .proposed)
     }
@@ -43,10 +48,10 @@ struct PlanCard: View {
                     expanded = new.state == .proposed
                     return
                 }
-                // A new plan opens; starting its part folds the card to the compact progress bar.
+                // A new plan opens; starting or continuing a part folds the card to the compact progress bar.
                 if new.state == .proposed, old.state != .proposed {
                     setExpanded(true)
-                } else if old.state == .proposed, new.state != .proposed {
+                } else if new.state == .working, old.state != .working {
                     setExpanded(false)
                 }
             }
@@ -124,22 +129,37 @@ struct PlanCard: View {
         VStack(alignment: .leading, spacing: 0) {
             Rectangle().fill(look.divider).frame(height: 1)
                 .padding(.top, 9)
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(plan.parts.enumerated()), id: \.offset) { i, p in
-                    if plan.state == .working, i == plan.current {
-                        PlanWorkingRow(task: task, index: i, total: plan.parts.count,
-                                       part: p, look: look, session: session)
-                    } else {
-                        PlanPartRow(index: i, total: plan.parts.count, part: p,
-                                    kind: rowKind(i, plan),
-                                    result: i == plan.current && plan.state == .review ? plan.result : nil,
-                                    failures: plan.failures, checkCommand: checkCommand,
-                                    showOutput: $showOutput, look: look)
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(plan.parts.enumerated()), id: \.offset) { i, p in
+                        if plan.state == .working, i == plan.current {
+                            PlanWorkingRow(task: task, index: i, total: plan.parts.count,
+                                           part: p, look: look, session: session)
+                        } else {
+                            PlanPartRow(index: i, total: plan.parts.count, part: p,
+                                        kind: rowKind(i, plan),
+                                        result: i == plan.current && plan.state == .review ? plan.result : nil,
+                                        failures: plan.failures, checkCommand: checkCommand,
+                                        showOutput: $showOutput, look: look)
+                        }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(maxHeight: rowsMaxHeight)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 6)
         }
+    }
+
+    /// The tallest the part list may grow: it scrolls inside the card when longer, so the actions
+    /// and the input stay in view at any window height and text zoom.
+    private var rowsMaxHeight: CGFloat {
+        let height = columnHeight > 0 ? columnHeight : 640
+        let zoom = CGFloat(min(max(textZoom, 1), 1.5))
+        // Room for the task header, the card's own header and actions, the input and some transcript.
+        let rest = 380 + 120 * (zoom - 1)
+        return min(320, max(96, height - rest))
     }
 
     private func rowKind(_ i: Int, _ plan: TaskPlan) -> RowKind {
@@ -281,6 +301,7 @@ private struct PlanLook {
     var chevHoverStroke: Color { dark ? Color.white.opacity(0.16) : Color.black.opacity(0.10) }
     var outputBG: Color { dark ? Color.white.opacity(0.05) : Color(hex: 0xF6F6F5) }
     var outputStroke: Color { dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06) }
+    var checkHover: Color { dark ? Color.white.opacity(0.09) : Color.black.opacity(0.055) }
 }
 
 // MARK: - Header (strip and title)
@@ -333,8 +354,8 @@ private struct PlanHeader: View {
                 .accessibilityHidden(true)
             titleView
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
             metaView
-                .fixedSize()
             chevronChip
                 .accessibilityHidden(true)
         }
@@ -373,10 +394,12 @@ private struct PlanHeader: View {
         case .working:
             Text("Part \(n) of \(total) · \(plan.part?.title ?? "")")
                 .ui(13, .medium).foregroundStyle(look.text).lineLimit(1).truncationMode(.tail)
+                .layoutPriority(1)
         case .review:
             Text(plan.result?.stopped.map { "Part \(n) of \(total) stopped: \($0)" }
                  ?? "Part \(n) of \(total) is finished")
                 .ui(13, .semibold).foregroundStyle(look.text).lineLimit(1).truncationMode(.tail)
+                .layoutPriority(1)
         }
     }
 
@@ -386,26 +409,32 @@ private struct PlanHeader: View {
         case .proposed:
             Text("Part \(plan.current + 1) of \(total) waits for you")
                 .ui(12).foregroundStyle(look.secondary).monospacedDigit()
+                .lineLimit(1).truncationMode(.tail)
         case .review:
             if let r = plan.result {
                 HStack(spacing: 4) {
                     Text(r.files == 0 ? "No files changed" : "\(r.files) file\(r.files == 1 ? "" : "s") changed")
                         .ui(12).foregroundStyle(look.secondary).monospacedDigit()
+                        .lineLimit(1).truncationMode(.tail)
                     PlanDiffText(added: r.added, removed: r.deleted, size: 12)
+                        .fixedSize()
                 }
             }
         case .working:
             if checking {
                 Text("Checking the result…")
                     .ui(12).foregroundStyle(look.secondary)
+                    .lineLimit(1).truncationMode(.tail)
                     .help(checkCommand.isEmpty ? "Looking at the result"
                           : "Looking at the result and running \(checkCommand)…")
             } else if active {
                 Text("\(minutes) of \(store.partMinutes) min · \(session.stretchLines) of \(store.partLines) lines")
                     .ui(12).foregroundStyle(look.secondary).monospacedDigit()
+                    .lineLimit(1).truncationMode(.tail)
                     .help("Then it checks its own work")
             } else {
                 Text("Interrupted").ui(12).foregroundStyle(look.secondary)
+                    .lineLimit(1)
             }
         }
     }
@@ -498,8 +527,7 @@ private struct PlanSegment: View {
                 Text("\(number)").ui(10.5, .semibold).foregroundStyle(foreground).monospacedDigit()
             }
             if kind == .working, !reduceMotion {
-                MovingHighlight(color: .white.opacity(0.65), duration: 1.8, curve: .easeInOut,
-                                reduceMotion: reduceMotion)
+                SegmentGleam(color: .white.opacity(0.65))
             }
         }
         .frame(maxWidth: .infinity)
@@ -532,6 +560,29 @@ private struct PlanSegment: View {
         case .waitingCheck, .waitingNumber: look.orangeDeep
         case .upcoming: look.segText
         }
+    }
+}
+
+/// The gleam on the current segment: sweeps across in about three-fifths of the cycle, then rests.
+private struct SegmentGleam: View {
+    let color: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            LinearGradient(colors: [color.opacity(0), color, color.opacity(0)],
+                           startPoint: .leading, endPoint: .trailing)
+                .frame(width: geo.size.width, height: geo.size.height)
+                .keyframeAnimator(initialValue: CGFloat(-1), repeating: true) { content, phase in
+                    content.offset(x: phase * geo.size.width)
+                } keyframes: { _ in
+                    KeyframeTrack {
+                        LinearKeyframe(CGFloat(1), duration: 1.12, timingCurve: .easeInOut)
+                        LinearKeyframe(CGFloat(1), duration: 0.68)
+                    }
+                }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -893,6 +944,7 @@ private struct PlanCheckSection: View {
     @Binding var showOutput: Bool
     let look: PlanLook
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
 
     private var title: String {
         check.ok ? "Check passed" : failures > 1 ? "Check failed \(failures) times" : "Check failed"
@@ -904,7 +956,7 @@ private struct PlanCheckSection: View {
                 HStack(spacing: 6) {
                     Image(systemName: check.ok ? "checkmark.circle" : "xmark.circle")
                         .ui(13)
-                        .foregroundStyle(check.ok ? Color.green : Color.red)
+                        .foregroundStyle(check.ok ? look.greenIcon : Color.red)
                     Text(title).ui(13).foregroundStyle(look.text)
                     Text(check.command).ui(12, mono: true).foregroundStyle(look.secondary)
                         .lineLimit(1).truncationMode(.tail)
@@ -912,9 +964,14 @@ private struct PlanCheckSection: View {
                         .foregroundStyle(look.secondary)
                         .animation(reduceMotion ? nil : PlanMotion.chevron, value: showOutput)
                 }
-                .contentShape(Rectangle())
+                .padding(.horizontal, 5).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 6).fill(hovering ? look.checkHover : Color.clear))
+                .padding(.horizontal, -5)
+                .contentShape(RoundedRectangle(cornerRadius: 6))
             }
             .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .animation(reduceMotion ? nil : PlanMotion.hover, value: hovering)
             .help(showOutput ? "Hide the check output" : "Show the check output")
             .accessibilityLabel("\(title), \(check.command)")
             .accessibilityValue(showOutput ? "Output shown" : "Output hidden")

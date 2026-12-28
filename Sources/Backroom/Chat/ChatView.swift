@@ -16,6 +16,9 @@ struct ChatView: View {
     @State private var composing = false
     @State private var follow = ScrollFollow()
     @State private var showChanges = false
+    /// The height of this conversation column; the plan card caps its part list so it scrolls
+    /// instead of pushing the input off the window.
+    @State private var columnHeight: CGFloat = 0
     /// Off until asked for: the numbers are not needed to work. (Not the old "showInspector", which was on.)
     @AppStorage("showDetails") private var showInspector = false
     /// The project's chat, which hands out the work.
@@ -41,7 +44,7 @@ struct ChatView: View {
                     conversation
                 }
                 if let taskID, let task = store.task(taskID), task.plan != nil, session.pending.isEmpty {
-                    PlanCard(task: task, session: session, showChanges: $showChanges)
+                    PlanCard(task: task, session: session, showChanges: $showChanges, columnHeight: columnHeight)
                 }
                 // Also while looking at the changes: the agent waits for the answer.
                 PendingRequest(session: session)
@@ -52,6 +55,11 @@ struct ChatView: View {
                 }
                 if !showChanges { composer }
             }
+            .background(GeometryReader { geo in
+                Color.clear
+                    .onAppear { columnHeight = geo.size.height }
+                    .onChange(of: geo.size.height) { _, h in columnHeight = h }
+            })
             if store.sideChatOpen {
                 Divider()
                 SideChatView(session: session) { store.sideChatOpen = false }
