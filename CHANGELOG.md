@@ -14,6 +14,13 @@ never rewritten.
   is gone; the quick-switch list stays behind ⇧⌘P (and ⌘1–⌘9), where projects can still be reordered.
   The chosen look is archived in `docs/design/project-switcher.html`.
 
+### Added
+- Every board card can have an owner's note, written inline from a small pencil button (multi-line, Return/blur saves, Escape cancels); it shows on the card and is kept in `board.json`.
+- A **Board chat** panel on the Board page — a collapsible docked column to talk to Triage about arranging the board (add, move, rename, note, which task to start next), reusing the project's Triage conversation so its changes show live on the kanban.
+
+### Changed
+- Board cards are readable and fully clickable: titles and notes wrap over 2-3 lines (long text truncates with a tooltip), a task card opens the task, and a Later item opens a popover with its note. **Move to Done / Move to Later** is on the card's right-click menu and popover, so a card moves without dragging.
+
 ## [0.5.1] - 2026-12-27
 ### Added
 - **Hard work runs on the Pro model** on DeepSeek when a Pro model is set (different from the main model): every task and

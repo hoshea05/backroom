@@ -112,15 +112,34 @@ extension AppStore {
         changeBoard(id) { $0.items.append(.init(title: title)) }
     }
 
-    /// Sets or, with nil, removes the dates of a row.
+    /// Sets or, with nil, removes the dates of a row. A task's dates live in the item linked to it;
+    /// an entry is only added when there are dates to keep.
     func setDates(_ row: BoardRow, start: String?, due: String?, in id: UUID) {
         changeBoard(id) { b in
             var i = b.items.firstIndex { $0.id == row.item?.id }
-            if i == nil, let t = row.task {
+            if i == nil, let t = row.task { i = b.items.firstIndex { $0.task == t.id } }
+            if i == nil, let t = row.task, start != nil || due != nil {
                 b.items.append(.init(title: t.title, task: t.id))
                 i = b.items.count - 1
             }
             if let i { b.items[i].setDates(start: start, due: due, said: nil, byHand: true) }
+        }
+    }
+
+    /// Writes the owner's note on a card. A task card's note lives in the Board.Item linked to it,
+    /// so it is kept with the board and the card is not shown twice; an empty note removes it and
+    /// never leaves a link behind.
+    func setNote(_ text: String, on row: BoardRow, in id: UUID) {
+        let note = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        changeBoard(id) { b in
+            var i = b.items.firstIndex { $0.id == row.item?.id }
+            if i == nil, let t = row.task { i = b.items.firstIndex { $0.task == t.id } }
+            if i == nil, let t = row.task, !note.isEmpty {
+                b.items.append(.init(title: t.title, task: t.id))
+                i = b.items.count - 1
+            }
+            guard let i else { return }
+            b.items[i].note = note.isEmpty ? nil : note
         }
     }
 
@@ -147,5 +166,16 @@ extension AppStore {
     /// Hands something from the list to Triage, who makes a task of it.
     func startItem(_ item: Board.Item, in id: UUID) {
         openChat(id, message: Self.fromBoard + item.title + (item.note.map { "\n\($0)" } ?? ""))
+    }
+
+    /// The board's own chat: sends the owner's words to Triage without leaving the board. Its reply
+    /// and the `backroom-work` board changes it hands out apply live on the kanban. Returns false
+    /// when the message did not go out, so the caller keeps the text.
+    @discardableResult
+    func sendBoardChat(_ text: String, in id: UUID) -> Bool {
+        guard let s = session(for: chatSelection(id)), !s.imported else { return false }
+        guard let provider = s.sendConfig?()?.provider else { notice = noKeyMessage; return false }
+        ownerIsHere(id)
+        return s.send(text, effort: s.effort, provider: provider)
     }
 }

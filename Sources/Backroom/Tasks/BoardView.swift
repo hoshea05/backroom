@@ -13,16 +13,27 @@ struct BoardView: View {
     @State private var adding = ""
     @State private var showAll = false
     @State private var dating: UUID?
+    @State private var detail: UUID?
     @State private var dropColumn: BoardRow.Column?
     @State private var autoScrollEdge = 0
     @State private var columnFrames: [BoardRow.Column: CGRect] = [:]
     @State private var draggedID: UUID?
+    /// The board's chat panel is open; remembered across launches.
+    @AppStorage("boardChatOpen") private var boardChatOpen = false
 
     private var theme: AppTheme { .of(colorScheme) }
 
     var body: some View {
-        GeometryReader { geo in
-            boardContent(store.boardRows(project.id), size: geo.size)
+        HStack(spacing: 0) {
+            GeometryReader { geo in
+                boardContent(store.boardRows(project.id), size: geo.size)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if boardChatOpen, let session = store.session(for: store.chatSelection(project.id)) {
+                Divider()
+                BoardChatPanel(session: session, project: project) { boardChatOpen = false }
+                    .frame(width: 320)
+            }
         }
         .background(ThemedBackground(theme: theme))
         .modifier(PageToolbar(project: project))
@@ -87,6 +98,10 @@ struct BoardView: View {
                 .help("A draft of the project's week on one page")
             Button("Bring up to date") { store.refreshBoard(project.id) }.disabled(busy)
                 .help("Triage compares the list with your conversation, the tasks and the project's files. Costs one message.")
+            Button { boardChatOpen.toggle() } label: {
+                Label(boardChatOpen ? "Hide board chat" : "Board chat", systemImage: "bubble.left.and.bubble.right")
+            }
+            .help("Talk to Triage about arranging the board")
         }
     }
 
@@ -189,8 +204,19 @@ struct BoardView: View {
     }
 
     private func card(_ row: BoardRow) -> some View {
-        BoardCard(row: row, theme: theme, open: { open(row) }, toggle: { toggle(row) }, setDates: { dating = row.id })
+        BoardCard(row: row, theme: theme,
+                  open: { open(row) },
+                  openDetail: { dating = nil; detail = row.id },
+                  toggle: { toggle(row) },
+                  setDates: { detail = nil; dating = row.id },
+                  saveNote: { saveNote($0, on: row) })
             .popover(isPresented: Binding(get: { dating == row.id }, set: { if !$0 { dating = nil } }), arrowEdge: .bottom) { dateEditor(row) }
+            .popover(isPresented: Binding(get: { detail == row.id }, set: { if !$0 { detail = nil } }), arrowEdge: .bottom) {
+                BoardItemEditor(row: row, theme: theme,
+                                saveNote: { text in saveNote(text, on: row); detail = nil },
+                                setDone: { done in if let item = row.item { store.setDone(item, done, in: project.id); detail = nil } },
+                                remove: { if let item = row.item { store.removeFromBoard(item, in: project.id); detail = nil } })
+            }
             .contextMenu { menu(row) }
             .modifier(BoardDrag(item: row.task == nil ? row.item.map { BoardDragItem(id: $0.id) } : nil,
                                 onBegin: { draggedID = row.item?.id }))
@@ -200,6 +226,10 @@ struct BoardView: View {
     private func toggle(_ row: BoardRow) {
         guard row.task == nil else { return }
         store.moveOnBoard(row, to: row.column == .done ? .later : .done, in: project.id)
+    }
+
+    private func saveNote(_ text: String, on row: BoardRow) {
+        store.setNote(text, on: row, in: project.id)
     }
 
     private func dropDragged(to column: BoardRow.Column) -> Bool {
@@ -238,12 +268,12 @@ struct BoardView: View {
         if let item = row.item, row.task == nil {
             if item.doneAt == nil {
                 Button("Have Triage do it now") { store.startItem(item, in: project.id) }
-                Button("Mark as done") { store.setDone(item, true, in: project.id) }
+                Button("Move to Done") { store.moveOnBoard(row, to: .done, in: project.id) }
             } else {
-                Button("Not done yet") { store.setDone(item, false, in: project.id) }
+                Button("Move to Later") { store.moveOnBoard(row, to: .later, in: project.id) }
             }
         }
-        if row.column != .done { Button("Set dates…") { dating = row.id } }
+        if row.column != .done { Button("Set dates…") { detail = nil; dating = row.id } }
         if row.item?.due != nil { Button("Remove dates") { store.setDates(row, start: nil, due: nil, in: project.id) } }
         if let item = row.item, row.task == nil {
             Divider()
@@ -301,34 +331,58 @@ private struct KanbanColumn<Content: View, Footer: View>: View {
     }
 }
 
-/// A compact card: what it is, who works on it, where it stands and one line of progress.
+/// A compact card: what it is, who works on it, where it stands, and its note or one line of
+/// progress. The whole card is one button — a task opens, a Later item opens its details — and the
+/// calendar, note affordance and drag handle are their own small buttons, so a click on them is not
+/// taken for a card click and the drag still works.
 private struct BoardCard: View {
     let row: BoardRow
     let theme: AppTheme
     let open: () -> Void
+    let openDetail: () -> Void
     let toggle: () -> Void
     let setDates: () -> Void
+    let saveNote: (String) -> Void
     @State private var hover = false
+    @State private var editingNote = false
+    @State private var noteDraft = ""
     @FocusState private var focused: Bool
+    @FocusState private var noteFocused: Bool
 
     private var draggable: Bool { row.task == nil && row.item != nil }
     private var done: Bool { row.column == .done }
-
-    var body: some View {
-        cardSurface
-            .onHover { hover = $0 }
-            .onTapGesture(perform: open)
-            .modifier(BoardCardKeys(activate: activate, focused: $focused))
-            .modifier(BoardCardA11y(label: accessibilityText, activate: activate,
-                                    row: row, toggle: toggle, setDates: setDates))
-            .help(helpText)
+    private var note: String { row.item?.note ?? "" }
+    /// What fills the line under the meta: the owner's note, else a task's progress, else nothing.
+    private var detailText: String {
+        if !note.isEmpty { return note }
+        return row.task != nil ? row.detail : ""
     }
 
-    private var cardSurface: some View {
-        cardBody
-            .background(RoundedRectangle(cornerRadius: 9).fill(theme.dark ? Color.white.opacity(0.06) : Color.white))
-            .overlay(RoundedRectangle(cornerRadius: 9).stroke(borderColor, lineWidth: focused ? 2 : 1))
-            .contentShape(RoundedRectangle(cornerRadius: 9))
+    var body: some View {
+        Group {
+            if editingNote {
+                cardBody
+                    .background(RoundedRectangle(cornerRadius: 9).fill(theme.dark ? Color.white.opacity(0.06) : Color.white))
+                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(theme.accent, lineWidth: 2))
+                    .contentShape(RoundedRectangle(cornerRadius: 9))
+            } else {
+                cardBody
+                    .background(RoundedRectangle(cornerRadius: 9).fill(theme.dark ? Color.white.opacity(0.06) : Color.white))
+                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(borderColor, lineWidth: focused ? 2 : 1))
+                    .contentShape(RoundedRectangle(cornerRadius: 9))
+                    .onTapGesture(perform: primary)
+                    .focusable()
+                    .focused($focused)
+                    .focusEffectDisabled()
+                    .onKeyPress(.return) { primary(); return .handled }
+                    .onKeyPress(.space) { primary(); return .handled }
+                    .modifier(BoardCardA11y(label: accessibilityText, activate: primary,
+                                            row: row, toggle: toggle, setDates: setDates))
+                    .modifier(BoardNoteAction(label: note.isEmpty ? "Write a note" : "Edit note", edit: startEditingNote))
+            }
+        }
+        .onHover { hover = $0 }
+        .help(helpText)
     }
 
     private var borderColor: Color {
@@ -337,12 +391,36 @@ private struct BoardCard: View {
         return theme.dark ? Color.white.opacity(0.09) : Color.black.opacity(0.09)
     }
 
+    private func primary() {
+        if row.task != nil { open() } else { openDetail() }
+    }
+
+    private func startEditingNote() {
+        noteDraft = note
+        editingNote = true
+    }
+
+    private func commitNote() {
+        guard editingNote else { return }
+        editingNote = false
+        saveNote(noteDraft)
+    }
+
+    private func cancelNote() {
+        editingNote = false
+        noteDraft = ""
+    }
+
     private var cardBody: some View {
         VStack(alignment: .leading, spacing: 4) {
             titleRow
             meta
-            if !row.detail.isEmpty {
-                Text(row.detail).ui(12).foregroundStyle(theme.secondary).lineLimit(1).truncationMode(.tail)
+            if editingNote {
+                noteEditor
+            } else if !detailText.isEmpty {
+                Text(detailText).ui(12).foregroundStyle(theme.secondary).lineLimit(3).truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(TooltipText.short(detailText))
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
@@ -357,8 +435,10 @@ private struct BoardCard: View {
                 Image(systemName: done ? "checkmark.circle.fill" : "circle")
                     .ui(10).foregroundStyle(done ? TaskDot.color(.done, theme: theme) : theme.secondary)
             }
-            Text(row.title).ui(13, .medium).foregroundStyle(theme.text).lineLimit(1)
-            Spacer(minLength: 0)
+            Text(row.title).ui(13, .medium).foregroundStyle(theme.text).lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            if !editingNote { noteButton }
             if draggable {
                 Image(systemName: "line.3.horizontal").ui(9)
                     .foregroundStyle(theme.secondary.opacity(0.8))
@@ -396,6 +476,39 @@ private struct BoardCard: View {
         }
     }
 
+    private var noteButton: some View {
+        Button(action: startEditingNote) {
+            Image(systemName: "square.and.pencil")
+                .ui(9)
+                .foregroundStyle(note.isEmpty ? theme.secondary.opacity(hover ? 0.9 : 0.5) : theme.accent)
+                .frame(width: 14, height: 14)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(note.isEmpty ? "Write a note" : "Edit note")
+    }
+
+    private var noteEditor: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            TextField("Note", text: $noteDraft, axis: .vertical)
+                .textFieldStyle(.plain)
+                .ui(12)
+                .lineLimit(2...5)
+                .focused($noteFocused)
+                .onSubmit(commitNote)
+                .onKeyPress(.escape) { cancelNote(); return .handled }
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                Button(action: commitNote) { Image(systemName: "checkmark.circle.fill").ui(12).foregroundStyle(theme.accent) }
+                    .buttonStyle(.plain).help("Save note (Return)")
+            }
+        }
+        .padding(7)
+        .background(RoundedRectangle(cornerRadius: 7).fill(theme.dark ? Color.white.opacity(0.05) : Color.black.opacity(0.03)))
+        .onChange(of: noteFocused) { _, now in if !now && editingNote { commitNote() } }
+        .onAppear { DispatchQueue.main.async { noteFocused = true } }
+    }
+
     private var accessibilityText: String {
         var parts = [row.title]
         if let role = row.task?.role { parts.append(role.label) }
@@ -405,32 +518,57 @@ private struct BoardCard: View {
             parts.append(done ? "Done" : "Later")
         }
         if let due = row.item?.due { parts.append(DayText.due(row.item?.start, due)) }
-        if !row.detail.isEmpty { parts.append(row.detail) }
+        if !note.isEmpty { parts.append("Note: \(note)") }
+        else if !row.detail.isEmpty { parts.append(row.detail) }
         return parts.joined(separator: ", ")
     }
 
     private var helpText: String {
-        if row.task != nil { return "Click to open the task (Return)" }
-        return done ? "Drag to Later, or press Return, when it is not done yet"
-                    : "Drag to Done, or press Return, when it is done"
-    }
-
-    private func activate() {
-        if draggable { toggle() } else { open() }
+        if editingNote { return "Return to save, Escape to cancel" }
+        if row.task != nil { return "Click to open the task (its column follows its work, so it is not dragged)" }
+        return done ? "Drag to Later, or click to see details and write a note"
+                    : "Drag to Done, or click to see details and write a note"
     }
 }
 
-private struct BoardCardKeys: ViewModifier {
-    let activate: () -> Void
-    let focused: FocusState<Bool>.Binding
-
+/// The extra "write a note" action a card offers through VoiceOver or the keyboard.
+private struct BoardNoteAction: ViewModifier {
+    let label: String
+    let edit: () -> Void
     func body(content: Content) -> some View {
-        content
-            .focusable()
-            .focused(focused)
-            .focusEffectDisabled()
-            .onKeyPress(.return) { activate(); return .handled }
-            .onKeyPress(.space) { activate(); return .handled }
+        content.accessibilityAction(named: Text(label)) { edit() }
+    }
+}
+
+/// The popover a Later item opens: its note, and the ways to move or remove it. Dates stay on the
+/// card's calendar button and in the right-click menu.
+private struct BoardItemEditor: View {
+    let row: BoardRow
+    let theme: AppTheme
+    let saveNote: (String) -> Void
+    let setDone: (Bool) -> Void
+    let remove: () -> Void
+    @State private var note = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(row.title).ui(13, .semibold).foregroundStyle(theme.text).lineLimit(2)
+            TextField("Note", text: $note, axis: .vertical)
+                .textFieldStyle(.roundedBorder)
+                .lineLimit(2...6)
+                .ui(12)
+            HStack(spacing: 8) {
+                Button("Save") { saveNote(note) }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                if row.item?.doneAt == nil {
+                    Button("Move to Done") { setDone(true) }
+                } else {
+                    Button("Move to Later") { setDone(false) }
+                }
+                Button("Remove", role: .destructive) { remove() }
+            }
+        }
+        .padding(14).frame(width: 280)
+        .onAppear { note = row.note }
     }
 }
 

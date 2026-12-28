@@ -66,8 +66,9 @@ struct Board: Codable, Equatable {
         if i == nil {
             // An id nobody knows is no new item.
             guard let title = task?.title ?? c.title, !title.isEmpty else { return true }
-            // The task itself is on the board already; it only needs an entry for its dates.
-            if task != nil, !dated { return !wantsDates }
+            // A task's entry is made for a date the owner said, or for a note. A date the owner
+            // has not said is dropped, but the note that came with it still takes.
+            if task != nil, !dated, c.note == nil { return !wantsDates }
             if task == nil, let same = find(title) { i = same } else {
                 items.append(Item(title: title, task: task?.id))
                 i = items.count - 1
@@ -238,6 +239,9 @@ struct BoardRow: Identifiable, Equatable {
     /// When it ended, or began.
     var date: Date { task.map { $0.closedAt ?? $0.createdAt } ?? item?.doneAt ?? item?.createdAt ?? Date() }
     var isLate: Bool { column != .done && (item?.due).map { $0 < Day.today } ?? false }
+
+    /// The owner's note on this card, if any.
+    var note: String { item?.note ?? "" }
 
     /// One line on what it is, or how far it got.
     var detail: String {

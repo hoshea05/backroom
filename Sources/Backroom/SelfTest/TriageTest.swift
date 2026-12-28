@@ -44,6 +44,11 @@ extension SelfTest {
         let fit = TimeSpan.fit.range(b.items, today: "2027-02-01")
         check("the timeline holds today and every date", fit.first < "2027-02-01" && fit.last > "2027-03-03", "\(fit)")
         check("no dates, no timeline", !Board(items: [.init(title: "x")]).hasDates && b.hasDates)
+        var c = Board()
+        let taskID = UUID()
+        _ = c.apply(.init(item: "查登录方式", note: "等设计稿"), task: (taskID, "查登录方式"), heard: [])
+        check("a note on a task makes its entry without a date",
+              c.items.count == 1 && c.items[0].task == taskID && c.items[0].note == "等设计稿" && c.items[0].due == nil)
 
         // Every state of a task has its lane, the same as the sidebar.
         let sample = WorkTask(projectID: UUID(), title: "Sample", request: "r", projectPath: dir, repo: dir, subdir: "",
@@ -239,6 +244,23 @@ extension SelfTest {
             let saved = BoardStore.load(id)
             check("the owner can set dates and add things", saved?.items.first { $0.title == "帮助页" }?.byHand == true && saved?.items.contains { $0.title == "图标" } == true)
 
+            // Owner notes: a Later item writes straight to its item, a task card to the item linked to it.
+            if let icon = store.boardRows(id).first(where: { $0.title == "图标" }) { store.setNote("  换成新的图标  ", on: icon, in: id) }
+            if let lookup = store.boardRows(id).first(where: { $0.title == "查登录方式" }) { store.setNote("等设计稿", on: lookup, in: id) }
+            let noted = BoardStore.load(id)
+            check("a note on a Later item is saved and trimmed",
+                  store.boardRows(id).first { $0.title == "图标" }?.note == "换成新的图标"
+                  && noted?.items.first { $0.title == "图标" }?.note == "换成新的图标")
+            let lookupTask = named("查登录方式")
+            check("a note on a task card lives in its linked item, without a second card",
+                  lookupTask.flatMap { noted?.item(for: $0.id) }?.note == "等设计稿"
+                  && store.board(id).items.filter { $0.task == lookupTask?.id }.count == 1
+                  && store.boardRows(id).filter { $0.title == "查登录方式" }.count == 1)
+            if let icon = store.boardRows(id).first(where: { $0.title == "图标" }) { store.setNote("", on: icon, in: id) }
+            check("an empty note is removed",
+                  store.boardRows(id).first { $0.title == "图标" }?.note == ""
+                  && BoardStore.load(id)?.items.first { $0.title == "图标" }?.note == nil)
+
             // Dragging between Later and Done.
             if let later = store.boardRows(id).first(where: { $0.title == "深色模式" }) { store.moveOnBoard(later, to: .done, in: id) }
             check("a thing dragged to Done is done and kept",
@@ -300,6 +322,12 @@ extension SelfTest {
             store.boardProblems[id] = nil
             store.selection = .home(project: id)
             draw("project")
+
+            // The board's own chat talks to Triage (the same session), so its board changes apply live.
+            store.selection = .board(project: id)
+            let boardSel = store.chatSelection(id)
+            check("the board chat reuses Triage's session",
+                  store.session(for: boardSel) === chat && store.isTriage(boardSel))
 
             for s in store.sessions.values { await s.stopAndWait() }
             print("TRIAGE:", failed.isEmpty ? "PASS" : "FAIL " + failed.joined(separator: "; "))
