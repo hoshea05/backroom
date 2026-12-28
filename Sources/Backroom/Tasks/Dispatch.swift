@@ -122,11 +122,13 @@ enum Coordinator {
         let modelRule: String
         if let p = provider {
             if p.canUsePro {
+                let cost = p.proCostRange ?? "several times"
                 modelRule = """
-                - MODEL: Assign Pro to complex tasks at dispatch (Pro model: \(p.proName)). Add "model": "pro" to a task that is clearly hard:
-                  a deep design with real trade-offs, a tricky bug with an unclear cause, concurrency or performance problems, a
-                  security-sensitive change, or a change across many files. Ordinary and light tasks leave "model" out (Auto, on
-                  \(p.mainName)); do not give every task Pro. The owner can change it on the task's page.
+                - MODEL: Leave "model" out (Auto, on \(p.mainName)) for ordinary work: UI or layout changes, docs, tests, reviews, broad but
+                  straightforward multi-file edits and any task with a clear spec do well on the main model. Add "model": "pro" (Pro model:
+                  \(p.proName)) ONLY for a genuinely hard problem: a tricky bug with an unclear cause, concurrency or performance work, a
+                  security-sensitive change, or a deep design with real trade-offs. Pro costs about \(cost) the main model per token (half
+                  price off-peak). When unsure, leave it out. The owner can change it on the task's page.
                 """
             } else {
                 modelRule = """

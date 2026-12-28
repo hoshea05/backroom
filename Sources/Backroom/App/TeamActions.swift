@@ -33,7 +33,7 @@ extension AppStore {
         let tasks = tasks(in: id, open: true)
         var states = tasks.map(taskState)
         for (sel, _) in sessions where sel.projectID == id && !sel.isTask { chatState(sel).map { states.append($0) } }
-        for s in [TaskState.needsYou, .interrupted, .setupFailed, .working, .settingUp, .waiting] where states.contains(s) { return (s, false) }
+        for s in [TaskState.needsYou, .proHold, .interrupted, .setupFailed, .working, .settingUp, .waiting] where states.contains(s) { return (s, false) }
         return triageUnread.contains(id) || tasks.contains(where: \.unread) ? (.ready, true) : nil
     }
 

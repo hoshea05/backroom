@@ -17,11 +17,15 @@ struct FAQView: View {
         let fast = p.fastModel.isEmpty ? main : p.fastModel
         let modelText: String
         if p.canUsePro {
+            let cost = p.proCostRange.map { "about \($0) the main model per token" } ?? "much more than the main model"
             modelText = """
             **Model** (**Auto / Main / Pro**) can be chosen on a task's page and in the … menu. **Auto** sends clearly hard work
-            (High or Max thinking, complex Triage tasks) to the Pro model (`\(p.proName)`) and ordinary work to `\(main)`; Triage
-            assigns Pro to complex tasks, and the agent can move a conversation to Pro for a genuinely hard step and back on the
-            same session. Main and Pro pin the model. Other providers and providers without a Pro model never change.
+            (High or Max thinking) to the Pro model (`\(p.proName)`) and ordinary work to `\(main)`. Triage assigns Pro only to
+            genuinely hard problems (an unclear-cause bug, concurrency or performance work, security, a deep design with real
+            trade-offs) and never for UI, docs, broad edits, tests or reviews; Pro costs \(cost). A task Triage marks Pro waits for
+            your OK on its card (Settings → General → Ask before Triage starts a task on Pro), and the agent can move a
+            conversation to Pro for a genuinely hard step and back on the same session. Main and Pro pin the model. Other
+            providers and providers without a Pro model never change.
             """
         } else {
             modelText = "This provider has no usable Pro model: every task and conversation stays on the main model (`\(main)`)."

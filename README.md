@@ -36,10 +36,11 @@ Backroom reuses it instead of reinventing it.
   limits are in Settings → General.
 - **Effort** is how deep the model thinks: **Auto** rates each message and part, or pick Low, High or Max.
 - **Hard work on the Pro model:** on DeepSeek with a Pro model set, each task and conversation has a **Model** choice
-  (**Auto / Main / Pro**), on the task page and in the … menu. **Auto** sends clearly hard work (High or Max thinking,
-  complex Triage tasks) to Pro and ordinary work stays on the main model; Triage assigns Pro to complex tasks, and the
-  agent can move the same session to Pro for a genuinely hard step and back. Other providers and providers without a
-  Pro model never change. The info panel shows the model in use.
+  (**Auto / Main / Pro**), on the task page and in the … menu. **Auto** sends clearly hard work (High or Max thinking)
+  to Pro and ordinary work stays on the main model; Triage assigns Pro only to genuinely hard problems (never UI, docs,
+  broad edits, tests or reviews), and a task it marks Pro waits for your OK on its card before it starts (Settings →
+  General). The agent can move the same session to Pro for a genuinely hard step and back. Other providers and
+  providers without a Pro model never change. The info panel shows the model in use.
 - **Permission modes** (in the … menu, changeable
   mid-task): **Auto** (the app asks the provider's fast model whether each command is low-risk;
   pushes, uploads, deletes outside the project, sudo, keys and release scripts are asked;

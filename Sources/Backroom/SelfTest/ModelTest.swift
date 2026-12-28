@@ -31,6 +31,8 @@ extension SelfTest {
         check("no Pro model cannot", !noPro.canUsePro)
         check("Pro equal to Main cannot", !sameAsMain.canUsePro)
         check("another provider cannot", !other.canUsePro)
+        check("the cost ratio is read from the prices",
+              deep.proCostRange == "2×" && noPro.proCostRange == nil && other.proCostRange == nil && sameAsMain.proCostRange == nil)
 
         // Routing by choice and thinking depth.
         check("Auto sends High and Max thinking to Pro and keeps Low on main",
@@ -67,6 +69,9 @@ extension SelfTest {
               proText.contains("MODEL SWITCHING") && proText.contains("You are on the Pro model (pro-model)")
               && proText.contains(ModelSwitch.mark(.main)) && proText.contains(ModelSwitch.mark(.pro))
               && proText.contains("model: \"opus\""))
+        check("the switching rule names Pro's cost",
+              mainText.contains("Pro costs about 2× the main model per token")
+              && proText.contains("Pro costs about 2× the main model"))
         check("no rule without a Pro model or on another provider",
               !Effort.natural.protocolText(inTask: true, limit: WorkLimit(), provider: noPro).contains("MODEL SWITCHING")
               && !Effort.natural.protocolText(inTask: true, limit: WorkLimit(), provider: other).contains("MODEL SWITCHING")
@@ -89,14 +94,15 @@ extension SelfTest {
                                              current: nil, language: "en", provider: noPro)
         let triageOther = Coordinator.prompt(project: "/tmp/p", isRepo: true, team: nil, roles: [], draft: "/tmp/draft.json",
                                              current: nil, language: "en", provider: other)
-        check("Triage assigns Pro to complex tasks when the provider has one",
-              triagePro.contains("Assign Pro to complex tasks at dispatch")
-              && triagePro.contains("\"model\": \"pro\"") && triagePro.contains("pro-model"), triagePro)
+        check("Triage assigns Pro only to genuinely hard problems and names the cost",
+              triagePro.contains("Leave \"model\" out") && triagePro.contains("ONLY for a genuinely hard problem")
+              && triagePro.contains("\"model\": \"pro\"") && triagePro.contains("pro-model")
+              && triagePro.contains("2× the main model per token"), triagePro)
         check("Triage leaves tasks on main without a usable Pro model",
               triageNoPro.contains("no usable Pro model") && triageNoPro.contains("every task runs on the main model (main-model)")
-              && !triageNoPro.contains("Assign Pro to complex tasks at dispatch"), triageNoPro)
+              && !triageNoPro.contains("\"model\": \"pro\""), triageNoPro)
         check("another provider gets the no-Pro Triage guidance",
-              triageOther.contains("no usable Pro model") && !triageOther.contains("Assign Pro to complex tasks at dispatch"))
+              triageOther.contains("no usable Pro model") && !triageOther.contains("\"model\": \"pro\""))
         let work = Dispatch.parse(Dispatch.fence + "\n{\"tasks\": [{\"title\": \"Hard\", \"request\": \"Do it.\", \"model\": \"pro\"}, {\"title\": \"Light\", \"request\": \"Small.\"}]}\n```")
         check("dispatch reads a task's model",
               work?.tasks.first?.model == .pro && work?.tasks.last?.model == .auto, "\(String(describing: work))")
@@ -120,6 +126,27 @@ extension SelfTest {
         check("choosing Auto again clears the stored model", sample.model == nil && sample.modelChoice == .auto)
         sample.modelChoice = .main
         check("Main is stored as its own choice", sample.model == "main" && sample.modelChoice == .main)
+
+        // Cost guard: a Pro task Triage hands out waits for the owner's OK before it starts.
+        let guardStore = AppStore()
+        guardStore.providers = [deep]
+        guardStore.askBeforePro = true
+        check("a Pro task from Triage waits for the owner's OK when the guard is on",
+              guardStore.holdsForPro(.pro) && !guardStore.holdsForPro(.auto) && !guardStore.holdsForPro(.main))
+        guardStore.askBeforePro = false
+        check("turning the guard off lets Pro start", !guardStore.holdsForPro(.pro))
+        let noProGuard = AppStore()
+        noProGuard.providers = [noPro]
+        noProGuard.askBeforePro = true
+        check("a provider without Pro never holds a task", !noProGuard.holdsForPro(.pro))
+        sample.queued = true
+        sample.proHold = true
+        check("a held Pro task shows the Allow Pro? state",
+              TaskState.of(sample, working: false, waiting: false) == .proHold)
+        sample.proHold = nil
+        check("clearing the hold leaves the task waiting",
+              TaskState.of(sample, working: false, waiting: false) == .waiting)
+        sample.queued = nil
 
         // Per-conversation choice is remembered.
         SessionIndex.setModelChoice(.pro, for: "MODEL-TEST-SESSION")

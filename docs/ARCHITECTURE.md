@@ -96,7 +96,8 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   `~/.backroom/projects/<id>/setup.json`; what the project's chat proposes is in `draft.json` beside it. The setup is given to every conversation of the project through the system prompt and
   `--agents`, so the repository gets no files and every worktree has it.
 - `TeamActions.swift`: AppStore's pages, history and roles at work; the Triage prompt gets the active
-  provider so it can assign Pro to complex tasks when available. `ProjectPage.swift`: a project's setup,
+  provider so it can assign Pro to genuinely hard problems when available (and hold those tasks for the
+  owner's OK). `ProjectPage.swift`: a project's setup,
   notes and Progress tracker (`Selection.home`). `Sidebar.swift`: the project's list (Triage, board, page,
   tasks). `ProjectTabs.swift`: the row of project tabs above the window; the ⇧⌘P quick-switch list is in
   `Sidebar.swift` (`ProjectList`).
@@ -153,14 +154,17 @@ turn uses the new setting without losing the conversation.
 
 Model routing: `ModelChoice` (Auto by default, Main, Pro) picks the starting tier through
 `ModelChoice.tier(thinking:provider:)`, gated by `Provider.canUsePro`. Auto is conservative: only
-High or Max thinking (clearly hard work; also complex tasks Triage assigns Pro) goes to Pro, while
+High or Max thinking (clearly hard work; also a Pro task Triage assigns) goes to Pro, while
 Low stays on the main model; Main and Pro pin the task. `WorkTask.model` stores the task's choice
 (nil = Auto); Triage sets it from `"model"` in its `backroom-work` block, the task header and the
 … menu let the owner change it, and `ClaudeSession.setModelChoice` applies the next start without
-cutting off a working turn. On any other provider or without a Pro model every choice uses the
-main model. The info panel shows the resolved model through `ClaudeSession.shownModel` (the
-running tier while alive, the routed tier otherwise). Incognito sessions cannot be restarted and
-get no switching rule.
+cutting off a working turn. Triage is told to assign Pro only to genuinely hard problems and is
+given the cost ratio (`Provider.proCostRange`, read from the prices); a Pro task it hands out is
+held as `WorkTask.proHold` — shown as **Allow Pro?** — until the owner answers (`AppStore.holdsForPro`,
+`answerProHold`; Settings → General → Ask before Triage starts a task on Pro). On any other provider
+or without a Pro model every choice uses the main model. The info panel shows the resolved model
+through `ClaudeSession.shownModel` (the running tier while alive, the routed tier otherwise).
+Incognito sessions cannot be restarted and get no switching rule.
 
 Model switching: when the provider can use Pro, the Effort protocol tells the agent it may ask
 for the Pro model for a genuinely hard step by ending a message (with no tool call) with

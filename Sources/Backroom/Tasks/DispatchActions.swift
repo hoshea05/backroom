@@ -56,6 +56,7 @@ extension AppStore {
             if let c = taskChanges[t.id], !c.files.isEmpty { out += ", \(c.files.count) files changed, not merged yet" }
             let first = blockers(t).map { "\u{201C}\($0.title)\u{201D}" }
             if t.queued == true, !first.isEmpty { out += ", waits until \(first.joined(separator: " and ")) is merged" }
+            if t.proHold == true { out += ", waits for the owner's OK to use Pro" }
             return out
         }
         let open = tasks(in: id, open: true), closed = tasks(in: id, open: false).prefix(5)
@@ -122,7 +123,7 @@ extension AppStore {
             }
             if let error = createTask(in: project, repo: repo, request: request, base: base, effort: s.effort, thinking: s.fixedThinking,
                                       model: item.model, role: known, taken: Set(repo.branches), fromChat: true,
-                                      title: item.title, after: after) {
+                                      title: item.title, after: after, holdForPro: holdsForPro(item.model)) {
                 s.items.append(.note(text: "The work could not be started: \(error)"))
                 return
             }
@@ -169,7 +170,7 @@ extension AppStore {
         guard !ownerIsAway(id) else { return }
         let open = allTasks.filter { $0.projectID == id && $0.isOpen }
         var room = Self.atOnce - open.filter { $0.fromChat == true && [.working, .settingUp].contains(taskState($0)) }.count
-        for t in open where t.queued == true && room > 0 && blockers(t).isEmpty {
+        for t in open where t.queued == true && t.proHold != true && room > 0 && blockers(t).isEmpty {
             room -= 1
             startNow(t.id)
         }
@@ -240,7 +241,7 @@ extension AppStore {
         if let words { text.append("Its last words:\n\(words.suffix(answers ? 6000 : 1500))") }
         let changed = changes?.files.isEmpty == false
         let others = allTasks.filter { $0.projectID == t.projectID && $0.id != id && $0.fromChat == true && $0.isOpen }
-        if !others.contains(where: { [.working, .settingUp, .needsYou].contains(taskState($0)) || $0.queued == true }) {
+        if !others.contains(where: { [.working, .settingUp, .needsYou, .proHold].contains(taskState($0)) || $0.queued == true }) {
             text.append("No other task is at work or waiting to start.")
         }
         add(TaskReport(id: id, text: text.joined(separator: "\n"), changed: changed), in: t.projectID)

@@ -186,11 +186,12 @@ enum Effort: String, CaseIterable, Identifiable {
         let switching: String
         if let p = provider, p.canUsePro {
             let proMark = ModelSwitch.mark(.pro), mainMark = ModelSwitch.mark(.main)
+            let cost = p.proCostRange ?? "several times"
             if tier == .pro {
                 switching = "\n\n" + """
                 MODEL SWITCHING (set by the owner in the Backroom app):
                 - You are on the Pro model (\(p.proName)) for this complex work, and it is the right model for the hard steps. Stay on it while the work is genuinely hard.
-                - When a step is ordinary — simple edits, reading, searches, commands, tests or simple questions — you may return to the main model (\(p.mainName)):
+                - Pro costs about \(cost) the main model (\(p.mainName)) per token (half price off-peak). When a step is ordinary — simple edits, reading, searches, commands, tests or simple questions — return to the main model:
                   end your message with \(mainMark) on a line of its own and make no tool call in that message.
                   Backroom restarts the same conversation on the main model and tells you to continue from where you stopped.
                 - For a later genuinely hard step, switch back to the Pro model the same way with \(proMark).
@@ -203,6 +204,7 @@ enum Effort: String, CaseIterable, Identifiable {
                 switching = "\n\n" + """
                 MODEL SWITCHING (set by the owner in the Backroom app):
                 - You start on the main model (\(p.mainName)), and it is the right model for ordinary steps. Stay on it unless a step is genuinely hard.
+                - Pro costs about \(cost) the main model per token (half price off-peak); switch only for a step that genuinely needs it.
                 - For a genuinely hard step only — a tricky bug, a subtle concurrency or performance problem, a deep design choice,
                   an unclear failure you cannot explain — switch to the Pro model (\(p.proName)) for that step:
                   end your message with \(proMark) on a line of its own and make no tool call in that message.

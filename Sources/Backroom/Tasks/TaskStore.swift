@@ -76,6 +76,9 @@ struct WorkTask: Identifiable, Codable, Equatable {
     /// Not started yet. `after`: tasks that have to be closed first.
     var queued: Bool?
     var after: [UUID]?
+    /// Triage chose the Pro model and it waits for the owner's OK before it starts
+    /// (Settings → General: Ask before Triage starts a task on Pro). nil = not held.
+    var proHold: Bool?
     /// Turns so far, and the one the chat was last told about.
     var turns: Int?
     var reported: Int?
@@ -94,11 +97,12 @@ struct WorkTask: Identifiable, Codable, Equatable {
 
 /// What the sidebar and the task header show. Derived from the record and the live conversation.
 enum TaskState: Equatable {
-    case waiting, settingUp, setupFailed, working, needsYou, interrupted, ready, discarded, done, merged
+    case waiting, proHold, settingUp, setupFailed, working, needsYou, interrupted, ready, discarded, done, merged
 
     var label: String {
         switch self {
         case .waiting: return "Next"
+        case .proHold: return "Allow Pro?"
         case .settingUp: return "Setting up"
         case .setupFailed: return "Setup failed"
         case .working: return "Working"
@@ -115,6 +119,7 @@ enum TaskState: Equatable {
         switch t.phase {
         case .discarded: return t.answered == true ? .done : .discarded
         case .merged: return .merged
+        case .setup where t.proHold == true: return .proHold
         case .setup where t.queued == true: return .waiting
         case .setup: return t.setupError == nil ? .settingUp : .setupFailed
         case .active:
@@ -139,7 +144,7 @@ extension TaskState {
     /// tasks wait in Next; a question or trouble is in Needs you.
     var lane: Lane? {
         switch self {
-        case .needsYou, .interrupted, .setupFailed: return .needsYou
+        case .needsYou, .proHold, .interrupted, .setupFailed: return .needsYou
         case .working, .settingUp: return .working
         case .ready, .waiting: return .next
         case .merged, .discarded, .done: return nil

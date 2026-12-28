@@ -33,6 +33,18 @@ struct Provider: Identifiable, Codable, Hashable {
         baseURL.contains("api.deepseek.com") && !proModel.isEmpty && proName != mainName
     }
 
+    /// How much dearer the Pro model is than the main one per token, from the prices set here,
+    /// e.g. "3–8×". nil when Pro cannot be used or its prices are not higher.
+    var proCostRange: String? {
+        guard canUsePro else { return nil }
+        let ratios = [(mainPrice.cacheHit, proPrice.cacheHit), (mainPrice.input, proPrice.input),
+                      (mainPrice.output, proPrice.output)]
+            .filter { $0.0 > 0 && $0.1 > 0 }.map { $0.1 / $0.0 }
+        guard let low = ratios.min(), let high = ratios.max(), high > 1.05 else { return nil }
+        let a = "\(max(1, Int(low.rounded())))", b = "\(max(1, Int(high.rounded())))"
+        return a == b ? "\(a)×" : "\(a)–\(b)×"
+    }
+
     /// Passed to `claude --settings`; overrides ~/.claude-ds/settings.json for this run only.
     func settingsJSON() -> String {
         let helper = needsKey

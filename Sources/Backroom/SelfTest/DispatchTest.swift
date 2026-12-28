@@ -244,7 +244,41 @@ extension SelfTest {
             check("it starts when they are back", named("Later")?.queued == nil)
             await wait("its copy is made") { named("Later")?.phase == .active }
 
+            // A Pro task Triage hands out waits for the owner's OK before it starts, and its
+            // answer pins Main (the cheap path) or keeps Pro.
+            let deep = Provider(name: "Deep", baseURL: "https://api.deepseek.com/anthropic", keychainService: "",
+                                mainModel: "main-model", proModel: "pro-model", fastModel: "fast-model",
+                                mainPrice: Provider.Price(cacheHit: 0.04, input: 2, output: 8),
+                                proPrice: Provider.Price(cacheHit: 0.3, input: 9, output: 27),
+                                offPeakHalfPrice: true)
+            let gStore = AppStore()
+            gStore.providers = [deep]
+            gStore.projects = [project]
+            gStore.askBeforePro = true
+            _ = gStore.createTask(in: project, repo: repo, request: "guard pro work", base: "trunk", effort: .natural,
+                                  model: .pro, taken: [], fromChat: true, title: "Guard Pro",
+                                  holdForPro: gStore.holdsForPro(.pro))
+            let gp = gStore.allTasks.first { $0.title == "Guard Pro" }
+            check("a Pro task Triage hands out waits for the owner's OK",
+                  gp.map { $0.proHold == true && $0.queued == true } == true, "\(String(describing: gp))")
+            check("it shows the Allow Pro? state", gp.map { gStore.taskState($0) == .proHold } == true)
+            check("no copy of the code is made until answered",
+                  gp.map { !FileManager.default.fileExists(atPath: $0.worktree) } == true)
+            gStore.answerProHold(gp!.id, usePro: false)
+            let gpMain = gStore.allTasks.first { $0.title == "Guard Pro" }
+            check("Start on Main clears the hold and pins Main",
+                  gpMain.map { $0.proHold == nil && $0.modelChoice == .main } == true, "\(String(describing: gpMain))")
+            _ = gStore.createTask(in: project, repo: repo, request: "guard pro keep", base: "trunk", effort: .natural,
+                                  model: .pro, taken: [], fromChat: true, title: "Guard Pro Keep",
+                                  holdForPro: gStore.holdsForPro(.pro))
+            let gp2 = gStore.allTasks.first { $0.title == "Guard Pro Keep" }
+            gStore.answerProHold(gp2!.id, usePro: true)
+            let gpPro = gStore.allTasks.first { $0.title == "Guard Pro Keep" }
+            check("Start on Pro clears the hold and keeps Pro",
+                  gpPro.map { $0.proHold == nil && $0.modelChoice == .pro } == true, "\(String(describing: gpPro))")
+
             for s in store.sessions.values { await s.stopAndWait() }
+            for s in gStore.sessions.values { await s.stopAndWait() }
             print("DISPATCH:", failed.isEmpty ? "PASS" : "FAIL " + failed.joined(separator: "; "))
             exit(failed.isEmpty ? 0 : 1)
         }

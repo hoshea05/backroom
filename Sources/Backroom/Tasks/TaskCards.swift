@@ -32,13 +32,13 @@ struct TriageTaskCard: View {
         let changes = store.taskChanges[t.id]
         return .init(files: changes?.files.count, added: changes?.added ?? 0, deleted: changes?.deleted ?? 0,
                      blockers: store.blockers(t).map(\.title), away: store.ownerIsAway(projectID), busy: store.taskBusy.contains(t.id),
-                     role: store.activeRole(t))
+                     role: store.activeRole(t), pro: store.taskOnPro(t))
     }
 
     /// Changes when the card gets another height: another task, detail or button.
     private func signature(_ t: WorkTask, state: TaskState, card: TaskCard, facts: TaskCard.Facts) -> String {
         "\(t.id)|\(t.title)|\(state.label)|\(card.detail)|\(facts.files ?? -1)|\(facts.added)|\(facts.deleted)|"
-            + "\(facts.busy)|\(facts.role.rawValue)|\(t.unread)|\(t.plan?.waitsFor ?? "")"
+            + "\(facts.busy)|\(facts.role.rawValue)|\(t.unread)|\(t.plan?.waitsFor ?? "")|\(facts.pro)"
     }
 }
 
@@ -52,6 +52,7 @@ struct TaskCard: View, Equatable {
         var away: Bool
         var busy: Bool
         var role: WorkTask.Role
+        var pro: Bool
     }
     @Environment(\.colorScheme) private var colorScheme
     /// Only for what the buttons do: the card is drawn again when its values change.
@@ -75,6 +76,7 @@ struct TaskCard: View, Equatable {
                 Text(task.title).ui(14, .semibold).foregroundStyle(theme.text).lineLimit(1)
                 Spacer(minLength: 8)
                 RoleTag(role: facts.role)
+                if facts.pro, let ratio = store.activeProvider.proCostRange { ProCostBadge(ratio: ratio) }
                 Text(facts.busy ? "One moment…" : state.label).ui(12)
                     .foregroundStyle(state == .waiting ? theme.secondary : atWork ? theme.accent : TaskDot.color(state, theme: theme))
                     .fixedSize()
@@ -110,7 +112,9 @@ struct TaskCard: View, Equatable {
     private var hasButtons: Bool {
         switch state {
         case .waiting: return facts.blockers.isEmpty
+        case .proHold: return true
         case .ready, .interrupted, .setupFailed: return true
+        case .working: return task.modelChoice == .pro
         default: return false
         }
     }
@@ -119,6 +123,12 @@ struct TaskCard: View, Equatable {
         switch state {
         case .waiting:
             Button("Start now") { store.ownerIsHere(task.projectID); store.startNow(task.id) }
+        case .proHold:
+            Button("Start on Main") { store.answerProHold(task.id, usePro: false) }.buttonStyle(.borderedProminent)
+            Button("Start on Pro") { store.answerProHold(task.id, usePro: true) }
+        case .working:
+            Button("Switch to Auto") { store.setTaskModel(task.id, to: .auto) }
+                .help("Stop using the Pro model from the next turn on")
         case .interrupted:
             Button("Continue") { store.continueTask(task.id) }.buttonStyle(.borderedProminent)
         case .setupFailed:

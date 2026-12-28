@@ -38,6 +38,12 @@ never rewritten.
 ### Fixed
 - The plan card stays in bounds and folds correctly: its expanded part list now scrolls inside a height cap (the header and Start/Continue row stay visible at the smallest window, largest text zoom and with Side Chat open), starting or continuing a part folds the card back to the compact row, a narrow window no longer collapses the part title, and the card no longer rebuilds on every streamed line while a part runs.
 
+### Changed
+- Triage is now cost-aware when it picks a model: it leaves **Model** out (Auto, on the main model) for UI and layout changes, docs, tests, reviews, and broad or clear-spec multi-file edits, and reserves Pro for a genuinely hard problem — an unclear-cause bug, concurrency or performance work, a security-sensitive change, or a deep design with real trade-offs. The MODEL rule and the agent's model-switching rule both state Pro costs about **3–8×** the main model per token (half price off-peak), read from the provider's prices, and say to leave it out when unsure.
+
+### Added
+- A cost guard on Triage's Pro tasks: with **Settings → General → Ask before Triage starts a task on Pro** on (the default), a task Triage marks Pro waits on its card as **Allow Pro?** with the cost difference shown, and starts only when you pick **Start on Main** (pins Main) or **Start on Pro**. A task on Pro shows an orange **Pro ~N×** badge in its header and card, and a running Pro task gets a **Switch to Auto** button.
+
 ## [0.5.1] - 2026-12-27
 ### Added
 - **Hard work runs on the Pro model** on DeepSeek when a Pro model is set (different from the main model): every task and

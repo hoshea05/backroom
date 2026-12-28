@@ -133,6 +133,8 @@ final class AppStore: ObservableObject {
     @AppStorage("partAgents") var partAgents = WorkLimit().agents
     /// How long Claude may go on by itself, checking itself in between, before it waits for the owner.
     @AppStorage("aloneMinutes") var aloneMinutes = 30
+    /// Triage's Pro tasks wait for the owner's OK before they start (Settings → General).
+    @AppStorage("askBeforePro") var askBeforePro = true
     @AppStorage("permMode") private var modeRaw = PermissionMode.auto.rawValue
     @AppStorage("activeProvider") private var activeProviderRaw = ""
     @AppStorage("lastProject") var lastProject = ""
@@ -257,6 +259,20 @@ final class AppStore: ObservableObject {
     var activeProvider: Provider {
         get { providers.first { $0.id.uuidString == activeProviderRaw } ?? providers.first ?? .deepSeek }
         set { activeProviderRaw = newValue.id.uuidString; objectWillChange.send() }
+    }
+
+    /// Whether a task Triage handed out with `model` has to wait for the owner's OK before it
+    /// starts: only when Triage chose Pro, the provider can use Pro, and the guard is on.
+    func holdsForPro(_ model: ModelChoice) -> Bool {
+        model == .pro && askBeforePro && activeProvider.canUsePro
+    }
+
+    /// Whether the task is on the Pro model now or is pinned to it (for the cost cue).
+    func taskOnPro(_ t: WorkTask) -> Bool {
+        let p = activeProvider
+        guard p.canUsePro else { return false }
+        if t.modelChoice == .pro { return true }
+        return liveTaskSession(t)?.shownTier(p) == .pro
     }
 
     /// The active provider, or nil when its key is missing.

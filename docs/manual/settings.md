@@ -13,6 +13,7 @@
 | Wait for me after … minutes on its own | 你不在时最多自己做多久，默认 30 分钟 |
 | Text size | 字的大小，也可以用 ⌘+ 和 ⌘− |
 | Allow bypass permissions | 允许使用“什么都不问”的模式。关掉后，正在用它的对话会回到 Auto |
+| Ask before Triage starts a task on Pro | Triage 给任务指定 Pro 后，先停在卡片上问你 **Start on Main** 还是 **Start on Pro**，再动手（默认开；只有设了 Pro 模型的 DeepSeek 才有这一项） |
 | Import from Claude Code | 把你在 Claude Code 里的全局 `CLAUDE.md`、帮手、技能和记忆接过来用 |
 | Open config folder | 打开配置文件夹 `~/.claude-ds` |
 | Edit blocked folders | 写下[不让它碰的文件夹](permissions.md) |
@@ -25,5 +26,5 @@
 
 - **添加**：点 **+**，选 DeepSeek、Ollama（在自己电脑上跑），或 Custom（任何兼容 Anthropic 接口的服务）。
 - **切换**：选中后点 **Use this provider**。所有对话都会改用它。
-- **Models**：**Main** 是干活的主模型，**Fast** 用来做权限检查、起标题和当帮手，**Pro** 可以不填。在 DeepSeek 上填了和 Main 不同的 Pro 之后，明显很难的活、复杂任务和临时难的一步才会用 Pro，见 [Effort 和 Stops](effort.md)。
+- **Models**：**Main** 是干活的主模型，**Fast** 用来做权限检查、起标题和当帮手，**Pro** 可以不填。在 DeepSeek 上填了和 Main 不同的 Pro 之后，只有真正难的活和临时难的一步才会用 Pro（Triage 指定的 Pro 任务会先问你），见 [Effort 和 Stops](effort.md)。
 - **Prices**：每一百万 token 的单价，只用来估算费用。服务涨价或降价时，请自己改这里。

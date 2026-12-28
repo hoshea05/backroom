@@ -120,6 +120,7 @@ struct WeekReport: Sendable {
         guard chinese else { return s.label.lowercased() }
         switch s {
         case .waiting: return "还没开始"
+        case .proHold: return "等你选模型"
         case .working, .settingUp: return "正在做"
         case .needsYou: return "等你回答"
         case .ready: return "等你看"

@@ -9,7 +9,7 @@ struct TaskDot: View {
     static func color(_ state: TaskState, theme: AppTheme) -> Color {
         switch state {
         case .working, .settingUp: return theme.accent
-        case .needsYou, .interrupted, .ready: return theme.dark ? Color(hex: 0x7FB4FF) : Color(hex: 0x2F6FD0)
+        case .needsYou, .proHold, .interrupted, .ready: return theme.dark ? Color(hex: 0x7FB4FF) : Color(hex: 0x2F6FD0)
         case .setupFailed: return .red
         case .waiting, .discarded: return .clear
         case .merged, .done: return .green
@@ -59,6 +59,16 @@ struct TaskPane: View {
                     detail: "Its work is on the branch \(task.branch). Reopen it to continue the conversation.") {
                 Button("Reopen") { Task { await store.reopenTask(task.id) } }.buttonStyle(.borderedProminent)
                 Button("Remove from list") { store.forgetTask(task.id) }
+            }
+        } else if task.proHold == true {
+            let p = store.activeProvider
+            let cost = p.proCostRange.map { "about \($0) the main model (\(p.mainName)) per token" } ?? "much more than the main model (\(p.mainName)) per token"
+            message("Triage chose the Pro model for this task",
+                    detail: "\(p.proName) costs \(cost)\(p.offPeakHalfPrice ? " (half price off-peak)" : ""). "
+                        + "Start it on the main model, or allow Pro. You can change it later on this task's page.") {
+                Button("Start on Main") { store.answerProHold(task.id, usePro: false) }.buttonStyle(.borderedProminent)
+                Button("Start on Pro") { store.answerProHold(task.id, usePro: true) }
+                Button("Discard…") { discarding = task }
             }
         } else if task.queued == true {
             message("Not started yet", detail: store.blockers(task).map { "It starts after “\($0.title)” is merged." }.joined(separator: "\n")) {
@@ -152,6 +162,9 @@ struct TaskHeader: View {
                 .pickerStyle(.menu)
                 .fixedSize()
                 .help(modelHelp(store.activeProvider))
+                if store.taskOnPro(task), let ratio = store.activeProvider.proCostRange {
+                    ProCostBadge(ratio: ratio)
+                }
             }
             if state == .interrupted {
                 Button("Continue") { store.continueTask(task.id) }.buttonStyle(.borderedProminent)
@@ -185,7 +198,24 @@ struct TaskHeader: View {
     }
 
     private func modelHelp(_ p: Provider) -> String {
-        "Model for this task: Auto sends clearly hard (High or Max thinking) work to \(p.proName) and ordinary work to \(p.mainName); Main or Pro pins it."
+        let cost = p.proCostRange.map { "Pro costs about \($0) the main model per token; " } ?? ""
+        return "Model for this task: Auto sends clearly hard (High or Max thinking) work to \(p.proName) and ordinary work to \(p.mainName). "
+            + "\(cost)pick Main or Auto to stop using Pro. Main or Pro pins it; a change applies from the next turn."
+    }
+}
+
+/// A small orange tag that a task uses the Pro model, with how much dearer it is.
+struct ProCostBadge: View {
+    let ratio: String
+
+    var body: some View {
+        Text("Pro ~\(ratio)")
+            .ui(10.5, .semibold)
+            .foregroundStyle(.orange)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(Capsule().fill(.orange.opacity(0.14)))
+            .fixedSize()
+            .help("The Pro model costs about \(ratio) the main model per token (half price off-peak). Pick Main or Auto on the task's page to stop using Pro.")
     }
 }
 

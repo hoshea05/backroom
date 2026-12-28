@@ -247,6 +247,7 @@ struct BoardRow: Identifiable, Equatable {
     var detail: String {
         if let task {
             if state == .needsYou { return "It has a question for you." }
+            if state == .proHold { return "Triage chose the Pro model; waiting for your OK." }
             if column == .working, let plan = task.plan, plan.parts.count > 1, let part = plan.part {
                 return "Part \(plan.current + 1) of \(plan.parts.count): \(part.title)"
             }

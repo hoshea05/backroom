@@ -35,6 +35,11 @@ struct GeneralSettings: View {
             Toggle("Allow bypass permissions", isOn: Binding(get: { store.allowBypass }, set: { store.allowBypass = $0 }))
             Text("Adds “Bypass permissions” to the mode menu: everything runs without asking. Blocked folders and deny rules still apply.")
                 .font(.caption).foregroundStyle(.secondary)
+            if store.activeProvider.canUsePro {
+                Toggle("Ask before Triage starts a task on Pro", isOn: $store.askBeforePro)
+                Text("A task Triage assigns the Pro model to waits on its card until you pick Start on Main or Start on Pro. Off: it starts on Pro at once.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             LabeledContent("Config folder", value: Paths.configDir.replacingOccurrences(of: Paths.home, with: "~"))
             LabeledContent("Blocked folders", value: "\(Paths.blockedRoots().count) in blocked-paths.txt")
             Section("Claude Code") {
@@ -132,7 +137,7 @@ struct ProviderEditor: View {
             Section("Models") {
                 TextField("Main", text: $provider.mainModel)
                 TextField("Pro (optional)", text: $provider.proModel)
-                    .help("Used for clearly hard work and hard steps on DeepSeek when set to a different model than Main.")
+                    .help("Used only for genuinely hard work and hard steps on DeepSeek when set to a different model than Main. Triage's Pro tasks wait for your OK in General.")
                 TextField("Fast (subagents)", text: $provider.fastModel)
             }
             Section("API key") {

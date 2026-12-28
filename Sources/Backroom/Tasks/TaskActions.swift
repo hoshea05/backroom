@@ -163,7 +163,7 @@ extension AppStore {
     /// The open task that most needs the owner: a question, a stopped turn, a failed setup, then
     /// ready work. Among equals the newest comes first, like `tasks(in:open:)`.
     private func ownerTask(in projectID: UUID, where ok: (WorkTask) -> Bool) -> WorkTask? {
-        let order: [TaskState] = [.needsYou, .interrupted, .setupFailed, .ready]
+        let order: [TaskState] = [.needsYou, .proHold, .interrupted, .setupFailed, .ready]
         var best: (task: WorkTask, rank: Int)?
         for t in tasks(in: projectID, open: true) where ok(t) {
             let state = taskStates[t.id] ?? taskState(t)
@@ -197,6 +197,10 @@ extension AppStore {
         switch state {
         case .needsYou:
             return "It has a question for you."
+        case .proHold:
+            let p = activeProvider
+            let cost = p.proCostRange.map { "about \($0) the cost of" } ?? "much dearer than"
+            return "Triage chose the Pro model (\(p.proName)), \(cost) \(p.mainName). Start it on Main, or allow Pro."
         case .ready:
             if let waits = t.plan?.waitsFor, !waits.isEmpty { return waits }
             let lines = [taskProgressLine(t), taskChangesLine(t)].filter { !$0.isEmpty }
@@ -297,7 +301,7 @@ extension AppStore {
     /// turn instead, and the chat stays open. Returns why it could not.
     func createTask(in project: Project, repo: GitWorktree.Repo, request: String, base: String, effort: Effort, thinking: Thinking? = nil,
                     model: ModelChoice = .auto, role: WorkTask.Role = .coder, taken: Set<String>, fromChat: Bool = false,
-                    title: String? = nil, after: [UUID] = []) -> String? {
+                    title: String? = nil, after: [UUID] = [], holdForPro: Bool = false) -> String? {
         guard usableProvider() != nil else { return noKeyMessage }
         let folder = TaskStore.folder(for: project)
         let used = Set(allTasks.map(\.branch)).union(taken)
@@ -315,6 +319,7 @@ extension AppStore {
             t.fromChat = true
             t.queued = true
             t.after = after.isEmpty ? nil : after
+            if holdForPro { t.proHold = true }
         }
         allTasks.append(t)
         TaskStore.save(allTasks)
@@ -475,6 +480,19 @@ extension AppStore {
         updateTask(id) { $0.modelChoice = choice }
         guard let updated = task(id), let s = liveTaskSession(updated) else { return }
         s.setModelChoice(choice, provider: activeProvider)
+    }
+
+    /// The owner answered Triage's request to run a held task on Pro: start it on Main (pinned)
+    /// or allow Pro. A task still waiting for another one stays queued until that one is merged.
+    func answerProHold(_ id: UUID, usePro: Bool) {
+        guard let t = task(id), t.proHold == true else { return }
+        updateTask(id) {
+            $0.proHold = nil
+            if !usePro { $0.modelChoice = .main }
+        }
+        ownerIsHere(t.projectID)
+        guard let t = task(id), t.queued == true, blockers(t).isEmpty else { return }
+        startNow(id)
     }
 
     /// Give the task a short AI title after its first answer.
