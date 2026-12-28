@@ -8,6 +8,8 @@ struct WorkTask: Identifiable, Codable, Equatable {
         let rawValue: String
         static let coder = Role(rawValue: "coder")
         static let triage = Role(rawValue: "triage")
+        /// The Board page's coordinator chat, which arranges the board and nothing else.
+        static let board = Role(rawValue: "board")
         /// `rules-checker` → "Rules checker"
         var label: String {
             let words = rawValue.replacingOccurrences(of: "-", with: " ")

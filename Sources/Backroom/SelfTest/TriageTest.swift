@@ -142,23 +142,41 @@ extension SelfTest {
         answer("The form works.", "one")
         answer("The form works. Now the messages.", "two")
         answer("Use the system sign-in, see a.txt:1.", "found")
+        answer("好的，已照办。\n\n" + Dispatch.fence + """
+
+        {"board": [{"item": "#4", "note": "协调员记下"}, {"title": "协调员加的", "note": "新加的事"}],
+         "tasks": [{"title": "不该开始", "request": "NEVER start this"}],
+         "messages": [{"task": "登录页", "text": "NEVER pass this"}],
+         "notes": ["NEVER add this note"]}
+        ```
+        """, "board")
         let script = root + "/fake-claude-triage.sh"
         write(#"""
         #!/bin/sh
         here=$(basename "$PWD")
-        echo '{"type":"system","subtype":"init","session_id":"S-'$here'","slash_commands":[]}'
+        case "$*" in
+          *"BOARD COORDINATOR"*) sid="S-$here-board-$$";;
+          *) sid="S-$here";;
+        esac
+        echo '{"type":"system","subtype":"init","session_id":"'$sid'","slash_commands":[]}'
         while read -r line; do
           if [ "$here" = proj ]; then
             printf '%s\n' "$line" >> ../chat.log
             n=$((n+1))
+            f=
             case "$line" in
+            *BOARDASK*)
+              printf '%s\n' '{"type":"control_request","request_id":"QB1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Keep #4?","header":"Board","options":[{"label":"Keep","description":"x"},{"label":"Remove","description":"y"}]}]}}}'
+              read -r reply
+              printf '%s\n' "$reply" > ../board-ask-reply.txt;;
+            *BOARDCHAT*) f=board;;
             *"has ended"*) f=ended;;
             *"made progress"*) f=progress;;
             *"waits for an answer"*) f=question;;
             *"no sign of life"*) f=stuck;;
             *) f=hand-out;;
             esac
-            sed "s/m-$f/m-$f-$n/" ../$f.json
+            [ -n "$f" ] && sed "s/m-$f/m-$f-$n/" ../$f.json
           else
             case "$line" in
             *SLOW*) cat "$FAKE_ROOT/one.json"; sleep 1.2; cat "$FAKE_ROOT/two.json"; while [ ! -f "$FAKE_ROOT/go" ]; do sleep 0.1; done; echo x > login.txt;;
@@ -357,6 +375,12 @@ extension SelfTest {
                   other.boardProblems[broken.id]?.unsaved == false && other.boardProblems[broken.id]?.unreadable != nil
                   && BoardStore.load(broken.id)?.items.map(\.title) == ["Not saved", "Saved"],
                   "\(String(describing: other.boardProblems[broken.id]))")
+            BoardChatStore.save(.init(current: "B1"), for: broken.id)
+            check("a project keeps its board chat file beside the board", fm.fileExists(atPath: BoardChatStore.file(broken.id)))
+            other.removeProject(broken.id)
+            check("removing a project cleans its board chat up",
+                  !fm.fileExists(atPath: BoardChatStore.file(broken.id))
+                  && other.boardChatIDs[broken.id] == nil && other.boardChats[broken.id] == nil)
 
             store.selection = .board(project: id)
             draw("board-timeline")
@@ -366,11 +390,145 @@ extension SelfTest {
             store.selection = .home(project: id)
             draw("project")
 
-            // The board's own chat talks to Triage (the same session), so its board changes apply live.
+            // The board coordinator: its own session, prompt and context, changes only the board.
+            let triageSel = store.chatSelection(id)
+            let boardPrompt = store.agentSetup(id, role: .board)
+            check("the board coordinator has its own rules, not Triage's",
+                  boardPrompt.prompt?.contains("ROLE: BOARD COORDINATOR") == true
+                  && boardPrompt.prompt?.contains("backroom-work") == true
+                  && boardPrompt.prompt?.contains("Never dispatch tasks") == true
+                  && boardPrompt.prompt?.contains("only when the owner said them") == true
+                  && boardPrompt.prompt?.contains("ROLE: TRIAGE") == false
+                  && boardPrompt.agents == nil, boardPrompt.prompt ?? "nil")
+            let ctx = store.boardChatContext(id)
+            let cardRows = store.boardRows(id)
+            check("the board coordinator sees every card with its #N, column, note, dates and tasks",
+                  !cardRows.isEmpty && cardRows.allSatisfy { r in
+                      let badge = r.badge.isEmpty ? "" : r.badge + " "
+                      return ctx.contains("- \(badge)\(r.title) · column \(r.column.rawValue)")
+                  }
+                  && ctx.contains("note: 以后再做。") && ctx.contains("dates: due 2027-01-20 (set by the owner)")
+                  && ctx.contains("Open tasks") && ctx.contains("RULES:") && ctx.contains("Never dispatch tasks"), ctx)
+
             store.selection = .board(project: id)
-            let boardSel = store.chatSelection(id)
-            check("the board chat reuses Triage's session",
-                  store.session(for: boardSel) === chat && store.isTriage(boardSel))
+            let boardChatSel = store.boardChatSelection(id)
+            let boardSession = store.session(for: boardChatSel)
+            check("the board chat has its own session, not Triage's",
+                  boardSession != nil && boardSession !== chat && !store.isTriage(boardChatSel)
+                  && store.chatSelection(id) == triageSel && store.isTriage(triageSel)
+                  && store.isBoardChat(boardChatSel))
+            check("it stays on the main model at low effort",
+                  boardSession?.role == .board && boardSession?.modelChoice == .auto
+                  && boardSession?.fixedThinking == Thinking.low
+                  && boardSession?.routedTier(fakeProvider) == .main)
+
+            let beforeChatItems = chat?.items.count ?? -1
+            let beforeTasks = store.allTasks.count
+            let sent = store.sendBoardChat("BOARDCHAT 把 #4 加个备注，再加一件事", in: id)
+            check("the board coordinator takes a message", sent)
+            await wait("its board changes show on the kanban") {
+                store.boardRows(id).first { $0.title == "深色模式" }?.note == "协调员记下"
+                    && store.boardRows(id).contains { $0.title == "协调员加的" }
+            }
+            await wait("the coordinator's turn ends") { boardSession?.busy == false }
+            check("only its board entries were used",
+                  store.boardRows(id).first { $0.title == "深色模式" }?.note == "协调员记下"
+                  && store.boardRows(id).contains { $0.title == "协调员加的" }
+                  && store.allTasks.count == beforeTasks
+                  && !store.setup(id).notes.contains("NEVER add this note"))
+            check("tasks, messages and notes it hands out are dropped",
+                  boardSession?.items.contains { item in
+                      if case .note(_, let t) = item { return t.contains("only changes the board") }
+                      return false
+                  } == true)
+            check("the board context goes along with every message",
+                  told("The board now:") == 1 && told("RULES:") >= 1 && told("BOARDCHAT") == 1)
+            check("the board chat does not touch Triage or the selection",
+                  store.selection == .board(project: id)
+                  && store.chatSelection(id) == triageSel
+                  && chat?.items.count == beforeChatItems
+                  && chat?.pending.isEmpty == true
+                  && boardSession?.items.contains { item in
+                      if case .assistant(_, let t) = item { return t.contains("好的，已照办") }
+                      return false
+                  } == true
+                  && chat?.items.contains { item in
+                      if case .assistant(_, let t) = item { return t.contains("好的，已照办") }
+                      return false
+                  } == false)
+            check("Triage's conversation stays out of the board chat",
+                  boardSession?.items.contains { item in
+                      if case .user(_, let t, _, _) = item { return t.contains("做登录页") }
+                      return false
+                  } == false)
+
+            // A question it asks stays in the board chat.
+            check("the board coordinator can ask a question", store.sendBoardChat("BOARDASK 确认一下 #4", in: id))
+            await wait("its question stays in the board chat") { boardSession?.pending.count == 1 }
+            check("and not in Triage", boardSession?.pending.count == 1 && chat?.pending.isEmpty == true)
+            if let req = boardSession?.pending.first {
+                boardSession?.answerQuestion(req, answers: ["Keep #4?": "Keep"])
+            }
+            await wait("an answer in the board panel ends the question") {
+                boardSession?.pending.isEmpty == true && boardSession?.busy == false
+                    && fm.fileExists(atPath: root + "/board-ask-reply.txt")
+            }
+            check("the answer reaches the board coordinator",
+                  fm.fileExists(atPath: root + "/board-ask-reply.txt") && chat?.pending.isEmpty == true)
+
+            // Its transcript is kept out of the sidebar lists; a restart resumes it.
+            let boardSid = boardSession?.sessionID ?? ""
+            let transcriptFolder = SessionIndex.folder(for: main)
+            try? fm.createDirectory(atPath: transcriptFolder, withIntermediateDirectories: true)
+            write("{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hello board\"}}\n"
+                  + "{\"type\":\"assistant\",\"message\":{\"id\":\"mb\",\"content\":[{\"type\":\"text\",\"text\":\"好的，已照办\"}]}}\n",
+                  transcriptFolder + "/\(boardSid).jsonl")
+            write("{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"a normal chat\"}}\n", transcriptFolder + "/NORMAL.jsonl")
+            store.refresh(id)
+            await wait("the project's conversations are read") { store.sessionLists[id]?.contains { $0.id == "NORMAL" } == true }
+            check("the board chat's session is kept per project",
+                  !boardSid.isEmpty && boardSid != "S-proj" && BoardChatStore.load(id).current == boardSid
+                  && store.boardChatEnabled(id) && store.boardChatIDs[id]?.contains(boardSid) == true)
+            check("the board conversation stays out of the sidebar lists",
+                  SessionIndex.list(projectPath: main).contains { $0.id == boardSid }
+                  && !store.history(in: id).contains { $0.id == boardSid }
+                  && !store.openChats(in: id).contains { $0.id == boardSid }
+                  && store.history(in: id).contains { $0.id == "NORMAL" },
+                  "\(boardSid) \(store.sessionLists[id]?.map(\.id) ?? [])")
+            let restarted = AppStore()
+            restarted.projects = [store.projects[0]]
+            let resumedSel = restarted.boardChatSelection(id)
+            if let resumed = restarted.session(for: resumedSel) {
+                await wait("a restarted board chat reads its conversation") { !resumed.loading }
+                check("the board chat is resumed across restarts",
+                      resumed !== boardSession && resumed.sessionID == boardSid
+                      && resumed.role == .board && !restarted.isTriage(resumedSel)
+                      && resumed.items.contains { item in
+                          if case .user(_, let t, _, _) = item { return t == "hello board" }
+                          return false
+                      }
+                      && resumed.items.contains { item in
+                          if case .assistant(_, let t) = item { return t.contains("好的，已照办") }
+                          return false
+                      }, "\(resumed.sessionID ?? "nil")")
+            } else {
+                check("the board chat is resumed across restarts", false)
+            }
+
+            // Clear starts over: the old session leaves and a fresh coordinator takes over.
+            store.clearBoardChat(id)
+            check("Clear starts the board chat over",
+                  BoardChatStore.load(id).current == nil && BoardChatStore.load(id).old.contains(boardSid)
+                  && store.boardChatEnabled(id) == false && store.boardChatIDs[id]?.contains(boardSid) == true
+                  && boardSession?.running == false
+                  && !fm.fileExists(atPath: transcriptFolder + "/\(boardSid).jsonl"),
+                  "\(BoardChatStore.load(id))")
+            let fresh = store.session(for: store.boardChatSelection(id))
+            check("a fresh coordinator takes over, Triage untouched",
+                  fresh != nil && fresh !== boardSession && fresh?.sessionID == nil && fresh?.items.isEmpty == true
+                  && store.chatSelection(id) == triageSel && store.selection == .board(project: id)
+                  && !store.history(in: id).contains { $0.id == boardSid })
+            try? fm.removeItem(atPath: transcriptFolder + "/NORMAL.jsonl")
 
             for s in store.sessions.values { await s.stopAndWait() }
             print("TRIAGE:", failed.isEmpty ? "PASS" : "FAIL " + failed.joined(separator: "; "))

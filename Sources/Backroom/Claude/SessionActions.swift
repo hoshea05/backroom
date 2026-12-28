@@ -16,6 +16,12 @@ extension AppStore {
         case .incognito(let token): return incognitoSession(token)
         case .home, .board: return nil
         case .newTask: s = ClaudeSession(project: project)
+        case .boardChat(let id):
+            if let current = BoardChatStore.load(id).current {
+                s = ClaudeSession(project: project, resume: saved(current, in: project))
+            } else {
+                s = ClaudeSession(project: project)
+            }
         case .session(_, let id):
             s = ClaudeSession(project: project, resume: saved(id, in: project))
             attachSide(s, key: SideChatKey.conversation(id))
@@ -31,23 +37,32 @@ extension AppStore {
             self?.objectWillChange.send()
         }
         let isChat = isTriage(sel)
-        if isChat { setUpChat(s, project) }
-        s.agentSetup = { [weak self] in self?.agentSetup(project.id, role: isChat ? .triage : .coder) ?? AgentSetup() }
-        watchDepth(s)
+        let isBoard = isBoardChat(sel)
+        if isChat { setUpChat(s, project) } else if isBoard { setUpBoardChat(s, project) }
+        s.agentSetup = { [weak self] in
+            let role: WorkTask.Role = isChat ? .triage : (isBoard ? .board : .coder)
+            return self?.agentSetup(project.id, role: role) ?? AgentSetup()
+        }
+        // The board coordinator stays on the main model at low effort; it never depth-judges.
+        if isBoard { s.fixThinking(.low) } else { watchDepth(s) }
         s.onIdle = { [weak self, weak s] in
             guard let self, let s else { return }
-            self.checkpoint(s)
+            if !isBoard { self.checkpoint(s) }
             if isChat { self.sendReports(project.id) }
         }
         s.onTurnStart = { [weak self, weak s] in
             guard let self, let s else { return }
-            if let id = s.sessionID { self.recentChats.insert(id) }
+            if let id = s.sessionID, !isBoard { self.recentChats.insert(id) }
             // Reports and checkpoints go on without the owner.
             if isChat, !self.reportTurns.contains(project.id), s.aloneSeconds == 0 { self.ownerIsHere(project.id) }
         }
         s.onSessionID = { [weak self, weak s] id in
             guard let self, let s else { return }
-            self.listed(s, as: id, in: project, isChat: isChat)
+            if isBoard {
+                self.recordBoardChat(s, id: id, project: project)
+            } else {
+                self.listed(s, as: id, in: project, isChat: isChat)
+            }
         }
         s.onTurnEnd = { [weak self, weak s] _ in
             guard let self, let s else { return }
@@ -55,12 +70,15 @@ extension AppStore {
             if isChat {
                 self.loadTeam(project.id)
                 self.takeWork(project.id, from: s)
+            } else if isBoard {
+                self.loadTeam(project.id)
+                self.takeBoardWork(project.id, from: s)
             } else {
                 self.nameConversation(s, in: project)
             }
             // After the session is done with the turn: a waiting message may start the next one.
             Task { @MainActor in
-                self.checkpoint(s)
+                if !isBoard { self.checkpoint(s) }
                 if isChat { self.sendReports(project.id) }
             }
         }
@@ -79,6 +97,13 @@ extension AppStore {
         // Without git there are no tasks, and the chat does the work itself.
         if GitWorktree.isRepository(project.path) { s.allowedFile = TeamStore.draftFile(project.id) }
         s.context = { [weak self] in self?.chatContext(project.id) }
+    }
+
+    /// The Board page's coordinator: only the board, with the board context on every message.
+    private func setUpBoardChat(_ s: ClaudeSession, _ project: Project) {
+        s.role = .board
+        try? FileManager.default.createDirectory(atPath: TeamStore.folder(project.id), withIntermediateDirectories: true)
+        s.context = { [weak self] in self?.boardChatContext(project.id) }
     }
 
     /// What every kind of conversation gets from the settings.
@@ -147,7 +172,7 @@ extension AppStore {
         switch sel {
         case .session(let p, let id): return sessionLists[p]?.first { $0.id == id }
         case .claude(let p, let file): return claudeLists[p]?.first { $0.file == file }
-        case .newTask, .task, .home, .board, .incognito: return nil
+        case .newTask, .task, .home, .board, .boardChat, .incognito: return nil
         }
     }
 

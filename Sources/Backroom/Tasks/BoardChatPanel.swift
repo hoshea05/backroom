@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The board's chat: talk to Triage about arranging the board. It reuses the project's Triage
-/// conversation, so the board changes it hands out (`backroom-work` block → `takeBoard`) show live
+/// The board's own coordinator chat: a separate Claude session per project that arranges the board
+/// and nothing else. Its `backroom-work` board changes flow through `takeBoard`, so they show live
 /// on the kanban while the reply streams, and a question it asks is answered here.
 struct BoardChatPanel: View {
     @EnvironmentObject var store: AppStore
@@ -10,6 +10,7 @@ struct BoardChatPanel: View {
     let project: Project
     let onClose: () -> Void
     @State private var draft = ""
+    @State private var clearing = false
     @FocusState private var typing: Bool
 
     private var theme: AppTheme { .of(colorScheme) }
@@ -31,21 +32,31 @@ struct BoardChatPanel: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text("Board chat").ui(13, .semibold)
-            if !session.pending.isEmpty {
+            Text("Board coordinator").ui(13, .semibold).lineLimit(1)
+            if clearing {
+                ProgressView().controlSize(.small)
+                Text("Clearing").ui(11).foregroundStyle(theme.secondary).lineLimit(1)
+            } else if !session.pending.isEmpty {
                 Image(systemName: "exclamationmark.circle").ui(11).foregroundStyle(.orange)
-                Text("Needs your answer").ui(11).foregroundStyle(theme.secondary)
+                Text("Needs your answer").ui(11).foregroundStyle(theme.secondary).lineLimit(1)
             } else if session.busy {
                 ProgressView().controlSize(.small)
-                Text("Triage is at work").ui(11).foregroundStyle(theme.secondary)
+                Text("Coordinator is at work").ui(11).foregroundStyle(theme.secondary).lineLimit(1)
                 Button { session.interrupt() } label: { Image(systemName: "stop.circle.fill").font(.system(size: 15)) }
                     .buttonStyle(.plain).foregroundStyle(theme.secondary)
                     .help("Stop (Esc)")
-                    .accessibilityLabel("Stop Triage")
+                    .accessibilityLabel("Stop")
             } else if !session.loading {
-                Text("Triage is ready").ui(10.5).foregroundStyle(theme.secondary)
+                Text("Coordinator is ready").ui(10.5).foregroundStyle(theme.secondary).lineLimit(1)
             }
-            Spacer()
+            Spacer(minLength: 4)
+            if store.boardChatEnabled(project.id) || !session.items.isEmpty {
+                Button(action: clear) { Image(systemName: "arrow.counterclockwise").ui(11, .medium) }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .disabled(clearing || session.busy)
+                    .help("Clear and start over with a new board coordinator")
+                    .accessibilityLabel("Clear board chat")
+            }
             Button(action: onClose) { Image(systemName: "xmark").ui(11, .medium) }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
                 .help("Close the board chat")
@@ -86,8 +97,8 @@ struct BoardChatPanel: View {
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Arrange the board with Triage").ui(14, .semibold)
-            Text("Tell Triage what to add, move, rename or note, or which task to start next. It changes the board right away.")
+            Text("Arrange the board with the coordinator").ui(14, .semibold)
+            Text("Tell the coordinator what to add, move, rename or note. It changes the board right away.")
                 .ui(12).foregroundStyle(theme.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.vertical, 24)
@@ -103,7 +114,7 @@ struct BoardChatPanel: View {
                     .textFieldStyle(.plain).ui(13).lineLimit(1...5)
                     .focused($typing)
                     .onSubmit(send)
-                    .disabled(!hasKey || session.loading || !session.pending.isEmpty)
+                    .disabled(!hasKey || session.loading || !session.pending.isEmpty || clearing)
                 Button(action: send) {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 20))
                 }
@@ -121,12 +132,22 @@ struct BoardChatPanel: View {
     }
 
     private var canSend: Bool {
-        hasKey && !session.loading && !session.busy && session.pending.isEmpty
+        hasKey && !session.loading && !session.busy && session.pending.isEmpty && !clearing
             && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func send() {
         guard canSend else { return }
         if store.sendBoardChat(draft, in: project.id) { draft = "" }
+    }
+
+    private func clear() {
+        guard !clearing else { return }
+        clearing = true
+        // Let the header show "Clearing" before the panel swaps to the fresh conversation.
+        DispatchQueue.main.async {
+            store.clearBoardChat(project.id)
+            clearing = false
+        }
     }
 }

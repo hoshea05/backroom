@@ -57,14 +57,14 @@ struct BoardView: View {
     private let chatBottomHeight: CGFloat = 190
 
     @ViewBuilder private var chatSide: some View {
-        if let session = store.session(for: store.chatSelection(project.id)) {
+        if let session = store.boardChatSession(project.id) {
             BoardChatPanel(session: session, project: project) { boardChatOpen = false }
                 .frame(width: chatSideWidth)
         }
     }
 
     @ViewBuilder private var chatBelow: some View {
-        if let session = store.session(for: store.chatSelection(project.id)) {
+        if let session = store.boardChatSession(project.id) {
             BoardChatPanel(session: session, project: project) { boardChatOpen = false }
                 .frame(height: chatBottomHeight)
         }
@@ -151,11 +151,11 @@ struct BoardView: View {
                 .help("A draft of the project's week on one page")
             BoardActionButton(title: "Bring up to date", theme: theme, disabled: busy) { store.refreshBoard(project.id) }
                 .help("Triage compares the list with your conversation, the tasks and the project's files. Costs one message.")
-            BoardActionButton(title: boardChatOpen ? "Triage chat" : "Ask Triage", theme: theme,
+            BoardActionButton(title: boardChatOpen ? "Board coordinator" : "Ask the coordinator", theme: theme,
                               icon: "bubble.left.and.bubble.right", chat: true, active: boardChatOpen) {
                 boardChatOpen.toggle()
             }
-            .help(boardChatOpen ? "Hide the board chat" : "Ask Triage to arrange the board")
+            .help(boardChatOpen ? "Hide the board coordinator" : "Ask the board coordinator to arrange the board")
         }
     }
 

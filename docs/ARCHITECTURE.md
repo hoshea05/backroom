@@ -128,9 +128,15 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   dates. Every card has a stable per-project number (`#N`), kept as `nextNumber` + a UUID map in `board.json` and assigned
   in creation order when an older board is read (`Board.assignNumbers`); the number survives moves and task/item linking, and
   Triage resolves `#N` names in chat and its board block. Non-done cards show an always-visible due-date chip (red when late),
-  and a docked board chat (`BoardChatPanel`) sits beside the board or, on narrow windows, below it. An unreadable board file is
-  kept aside when it can be moved, and a failed save is said on the board (`AppStore.boardProblems`). Triage changes it through
-  `board` in its block. A date needs the owner's own words (`said`), which `Board.isSaid` looks up in their messages.
+  and a docked Board coordinator chat (`BoardChatPanel`, `BoardChat.swift`) sits beside the board or, on narrow windows, below
+  it. The coordinator is its own per-project `ClaudeSession` (`Selection.boardChat`, role `board`) with the prompt
+  `BoardCoordinator.prompt`; its session id is kept in `~/.backroom/projects/<id>/board-chat.json` (`BoardChatStore`), old ids
+  stay out of History, and `boardChatContext` gives every message all cards with `#N`, column, note, dates, role/state/progress
+  and the open tasks. `takeBoardWork` applies only its `board` entries through `takeBoard` (tasks/messages/notes are dropped);
+  it runs on the main model at low effort and never uses Pro. **Clear** (`clearBoardChat`) trashes the old transcript and starts
+  over. An unreadable board file is kept aside when it can be moved, and a failed save is said on the board
+  (`AppStore.boardProblems`). Triage also changes it through `board` in its block. A date needs the owner's own words (`said`),
+  which `Board.isSaid` looks up in their messages.
 - Triage can give a task to a role of the project or to one of `TeamRole.builtIn`. One that only answers and changed no file is closed
   by itself (`WorkTask.answered`).
 - `ManualView.swift`: shows `docs/manual`, which `build-app.sh` copies into the app. The list in its

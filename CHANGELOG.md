@@ -10,6 +10,7 @@ never rewritten.
   draggable, a blue line between tabs shows where the dragged tab will land, the order settles with
   a short ease and is saved, and the bar auto-scrolls at its edge when the tabs overflow. Clicking a
   tab still switches project; right-click, hover, ⌘1–⌘9 and the ⇧⌘P list follow the new order.
+- The Board page's chat is now its own **Board coordinator**, a separate conversation per project instead of the project's Triage chat: it has its own session and rules (`BoardCoordinator`), its board/task context on every message (every card with its `#N`, column, note, dates, role/state/progress, open tasks), and a **Clear** (start over) action. Its session is kept per project in `~/.backroom/projects/<id>/board-chat.json` and resumed across restarts; old conversations stay out of Triage's transcript and the sidebar History, and Triage's messages stay out of it. It only arranges the board through the existing `board` entries and `takeBoard` path — tasks, messages and notes it tries to hand out are ignored, dates still need the owner's exact words, and it stays on the main model at low effort (never Pro). The toggle now reads **Board coordinator** / **Ask the coordinator**, and the panel reads "Coordinator is ready / at work", "Clearing" and Stop.
 ### Changed
 - The top of the window is one full-width tab strip under a title bar that shows only the app name
   **Backroom**; the current project's name and path no longer appear as a title block above or
@@ -24,8 +25,8 @@ never rewritten.
   chevron collapse toggle, **Timeline · N dated** count (with its date range when collapsed) and
   **Show** span picker, the mock's bar sizes and red/orange/grey/green colours, and "No dates inside
   these days." when the chosen span has none. The board header buttons and column headers follow
-  the mock (white **Weekly Report** / **Bring up to date**, accented **Ask Triage** / **Triage
-  chat** toggle).
+  the mock (white **Weekly Report** / **Bring up to date**, accented **Board coordinator** /
+  **Ask the coordinator** toggle).
 
 ## [0.5.2] - 2026-12-28
 ### Added

@@ -179,15 +179,4 @@ extension AppStore {
     func startItem(_ item: Board.Item, in id: UUID) {
         openChat(id, message: Self.fromBoard + item.title + (item.note.map { "\n\($0)" } ?? ""))
     }
-
-    /// The board's own chat: sends the owner's words to Triage without leaving the board. Its reply
-    /// and the `backroom-work` board changes it hands out apply live on the kanban. Returns false
-    /// when the message did not go out, so the caller keeps the text.
-    @discardableResult
-    func sendBoardChat(_ text: String, in id: UUID) -> Bool {
-        guard let s = session(for: chatSelection(id)), !s.imported else { return false }
-        guard let provider = s.sendConfig?()?.provider else { notice = noKeyMessage; return false }
-        ownerIsHere(id)
-        return s.send(text, effort: s.effort, provider: provider)
-    }
 }

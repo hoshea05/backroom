@@ -315,7 +315,7 @@ extension ClaudeSession {
             let why = (o["result"] as? String) ?? (o["errors"] as? [String])?.joined(separator: "\n") ?? ""
             items.append(.note(text: "Error: " + (why.isEmpty ? "unknown" : why)))
             paused = true
-        } else if !wasCompacting, pending.isEmpty, bgTasks.isEmpty, role != .triage, incognito == nil,
+        } else if !wasCompacting, pending.isEmpty, bgTasks.isEmpty, role != .triage && role != .board, incognito == nil,
                   let want = requested, let effort = startedEffort, let provider = startedProvider,
                   want != modelTier, want == .main || provider.canUsePro,
                   switchModel(to: want, effort: effort, provider: provider) {

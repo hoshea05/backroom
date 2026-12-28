@@ -32,7 +32,7 @@ extension AppStore {
     func projectState(_ id: UUID) -> (state: TaskState, unread: Bool)? {
         let tasks = tasks(in: id, open: true)
         var states = tasks.map(taskState)
-        for (sel, _) in sessions where sel.projectID == id && !sel.isTask { chatState(sel).map { states.append($0) } }
+        for (sel, _) in sessions where sel.projectID == id && !sel.isTask && !isBoardChat(sel) { chatState(sel).map { states.append($0) } }
         for s in [TaskState.needsYou, .proHold, .interrupted, .setupFailed, .working, .settingUp, .waiting] where states.contains(s) { return (s, false) }
         return triageUnread.contains(id) || tasks.contains(where: \.unread) ? (.ready, true) : nil
     }
@@ -45,7 +45,7 @@ extension AppStore {
     /// Conversations worth a row of their own; the rest is history.
     func openChats(in id: UUID) -> [SessionInfo] {
         conversations(in: id).filter { s in
-            guard !isTriage(s, in: id) else { return false }
+            guard !isTriage(s, in: id), !isBoardChat(s, in: id) else { return false }
             let sel: Selection = s.fromClaude ? .claude(project: id, file: s.file) : .session(project: id, id: s.id)
             return sel == selection || recentChats.contains(s.id) || chatState(sel) != nil
         }
@@ -53,7 +53,7 @@ extension AppStore {
 
     func history(in id: UUID) -> [SessionInfo] {
         let open = Set(openChats(in: id).map(\.id))
-        return conversations(in: id).filter { !open.contains($0.id) && !isTriage($0, in: id) }
+        return conversations(in: id).filter { !open.contains($0.id) && !isTriage($0, in: id) && !isBoardChat($0, in: id) }
     }
 
     // MARK: Team
@@ -75,6 +75,7 @@ extension AppStore {
                 boardProblems[id, default: .init()].unreadable = unreadable
             }
         }
+        loadBoardChat(id)
         progress[id] = ProgressStore.load(id)
         teams[id] = try? TeamStore.read(TeamStore.file(id))?.get()
         teamDrafts[id] = TeamStore.read(TeamStore.draftFile(id)).map { r in
@@ -131,6 +132,9 @@ extension AppStore {
                 project: p.path, isRepo: GitWorktree.isRepository(p.path), team: teams[id], roles: helpers(in: id),
                 draft: TeamStore.draftFile(id), current: teams[id] == nil ? nil : file, language: Coordinator.language,
                 provider: activeProvider))
+        }
+        if role == .board {
+            return AgentSetup(prompt: BoardCoordinator.prompt(language: Coordinator.language))
         }
         var team = teams[id] ?? ProjectTeam()
         // One of Backroom's own, for a project without such a role.

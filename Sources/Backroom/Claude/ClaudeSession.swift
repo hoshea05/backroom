@@ -399,7 +399,7 @@ final class ClaudeSession: ObservableObject {
         startedSetup = setup
         // The project's chat has rules of its own, not the ones for changing code. Incognito
         // sessions cannot be restarted, so they get no model-switching rule.
-        let extra = [role == .triage ? nil : effort.protocolText(inTask: task != nil, limit: workLimit?() ?? WorkLimit(),
+        let extra = [(role == .triage || role == .board) ? nil : effort.protocolText(inTask: task != nil, limit: workLimit?() ?? WorkLimit(),
                                                                    provider: incognito == nil ? provider : nil, tier: modelTier),
                      task?.prompt, setup.prompt].compactMap { $0 }
         if !extra.isEmpty { args += ["--append-system-prompt", extra.joined(separator: "\n\n")] }

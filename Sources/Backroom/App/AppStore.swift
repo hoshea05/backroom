@@ -10,12 +10,14 @@ enum Selection: Hashable {
     case task(project: UUID, id: UUID)
     case home(project: UUID)
     case board(project: UUID)
+    /// The Board page's own coordinator chat, separate from Triage (see BoardChat.swift).
+    case boardChat(project: UUID)
     /// Always in General, and never saved.
     case incognito(token: UUID)
 
     var projectID: UUID {
         switch self {
-        case .newTask(let p, _), .session(let p, _), .claude(let p, _), .task(let p, _), .home(let p), .board(let p): return p
+        case .newTask(let p, _), .session(let p, _), .claude(let p, _), .task(let p, _), .home(let p), .board(let p), .boardChat(let p): return p
         case .incognito: return Project.generalID
         }
     }
@@ -124,6 +126,11 @@ final class AppStore: ObservableObject {
     @Published var boardProblems: [UUID: BoardStore.Problem] = [:]
     /// Dates Triage gave without the owner's words, until it has been told.
     var boardRefused: [UUID: [String]] = [:]
+    // The Board page's own coordinator chat (see BoardChat.swift).
+    /// Whether a project's board chat has a saved conversation yet (shows Clear).
+    @Published var boardChats: [UUID: Bool] = [:]
+    /// The board coordinator's session ids per project (current + old), kept out of History.
+    var boardChatIDs: [UUID: Set<String>] = [:]
 
     // Settings.
     @AppStorage("effort") private var effortRaw = Effort.natural.rawValue
