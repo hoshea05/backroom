@@ -45,14 +45,18 @@ encrypted with Windows DPAPI.
 
 ## Features
 Both apps do the same.
-- **Projects are pages:** pick a project in the top left corner and the whole window shows its Triage,
-  its board, its page and its tasks. Old conversations are folded away.
+- **Projects are pages:** switch projects from the row of tabs across the top of the window (macOS: one
+  click per project, a **☰** button lists all of them with badges and paths; Windows: the sidebar list) and
+  the whole window shows its Triage, its board, its page and its tasks. Old conversations are folded away.
 - **Triage is the only one you talk to:** say what you want done. It splits the work into tasks, decides who does
   each (coder, researcher, reviewer or tester), and speaks up by itself when there is progress, when something is stuck and when
   it is finished. You answer when it matters and click **Merge**.
 - **Board:** a kanban work tracker with **Needs you**, **Working**, **Next**, **Later** and **Done** side by side, the same
-  lanes as the sidebar; cards open their task when clicked and Later/Done items can be dragged. A timeline appears only for
-  dates you have named yourself.
+  lanes as the sidebar; the whole card opens its task and text wraps to stay readable (macOS), and Later/Done items can be
+  dragged or moved from the card's menu. Each card can carry your own note, a due-date chip (click to set or change it), and a
+  stable per-project number (`#12`). On macOS the columns tighten to fit the window, a docked **Board chat** talks to Triage to
+  arrange the board (open by default, **Triage chat** / **Ask Triage** to toggle), and a timeline appears only for dates you
+  have named yourself.
 - **Tasks:** an agent works in its own git worktree and branch; your project folder stays as it is.
   **Changes** shows the result file by file, a click on a line leaves a comment for the agent, and
   **Merge** puts it on your branch as one commit (needs git 2.38 or later; nothing is pushed) and removes the task's branch.
@@ -61,10 +65,15 @@ Both apps do the same.
 - **Asks only when it matters:** small decisions are its own. After 8 minutes or 150 changed lines
   it compares its work with your request before it goes on, and after 30 minutes without you it waits. Larger tasks
   run in parts, and Backroom runs the project's check after each. **Stops → After every part** waits for you instead.
+  On macOS the task's plan is a progress card above the input: while a part runs it folds to a compact row (parts
+  checked, the current one highlighted, time and lines used), and a click opens every part with what each one did.
 - **Effort** is how deep the model thinks: **Auto** rates each message and part, or pick Low, High or Max.
 - **Model choice:** each task and conversation can use **Auto**, **Main** or **Pro** (DeepSeek's `deepseek-v4-pro`). Auto sends
-  clearly hard work to Pro and ordinary work to the main model; Triage assigns Pro to complex tasks and an agent can move
-  the same conversation to Pro for a hard step and back. Other providers and providers without a Pro model never switch.
+  clearly hard work to Pro and ordinary work to the main model; Triage keeps Pro for genuinely hard problems (it is told Pro
+  costs about 3–8× the main model) and an agent can move the same conversation to Pro for a hard step and back. On macOS a
+  Pro task Triage hands out waits on its card as **Allow Pro?** until you pick **Start on Main** or **Start on Pro**
+  (Settings → General turns this off), a Pro task shows a cost badge, and a running one can switch to Auto. Other providers
+  and providers without a Pro model never switch.
 - **Project page:** the accepted setup and notes are easy to scan (rules as a list, commands on one line with copy), and a
   **Progress** tracker keeps your notes with what each task did.
 - **Incognito:** a conversation in General that is not saved and uses no memory. Files it changes
