@@ -2,8 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// A project's board: a kanban of every task and everything that is still to do. Its columns
-/// are the sidebar's lanes. The timeline is only there when there are dates, and dates come from
-/// the owner alone.
+/// are the sidebar's lanes. The timeline is always there (a slim hint until there are dates);
+/// dates come from the owner alone.
 struct BoardView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.colorScheme) private var colorScheme
@@ -11,9 +11,12 @@ struct BoardView: View {
     @Environment(\.textZoom) private var zoom
     let project: Project
     @State private var adding = ""
+    @FocusState private var addingFocused: Bool
     @State private var showAll = false
     @State private var dating: UUID?
     @State private var detail: UUID?
+    @State private var timelineCollapsed = false
+    @AppStorage("timelineSpan") private var span = TimeSpan.fit
     @State private var dropColumn: BoardRow.Column?
     @State private var autoScrollEdge = 0
     @State private var columnFrames: [BoardRow.Column: CGRect] = [:]
@@ -95,11 +98,24 @@ struct BoardView: View {
 
     @ViewBuilder private func timeline(_ rows: [BoardRow], dated: Int, cap: CGFloat) -> some View {
         if dated > 0 {
-            if CGFloat(dated) * 26 + 70 <= cap {
-                TimelineSection(rows: rows, theme: theme) { row in dateEditor(row) }
+            let datedRows = rows.filter { $0.item?.due != nil }
+            let range = span.range(datedRows.compactMap(\.item))
+            let shown = datedRows.filter { r in
+                (r.item?.due ?? "") >= range.first && (r.item?.start ?? r.item?.due ?? "") <= range.last
+            }
+            let tall = CGFloat(shown.count) * 26 + 70 > cap
+            if timelineCollapsed || !tall {
+                TimelineSection(rows: rows, theme: theme, collapsed: $timelineCollapsed) { row in dateEditor(row) }
             } else {
-                ScrollView { TimelineSection(rows: rows, theme: theme) { row in dateEditor(row) } }
+                ScrollView { TimelineSection(rows: rows, theme: theme, collapsed: $timelineCollapsed) { row in dateEditor(row) } }
                     .frame(height: cap)
+            }
+        } else {
+            // The timeline is always there; with no dates it is a slim hint, so the section
+            // is not mistaken for missing.
+            HStack(spacing: 7) {
+                Text("Timeline").ui(15, .semibold).foregroundStyle(theme.text)
+                Text("— set dates on cards").ui(12).foregroundStyle(theme.secondary)
             }
         }
     }
@@ -131,12 +147,13 @@ struct BoardView: View {
                 ProgressView().controlSize(.small)
                 Text("Triage is at work").ui(12).foregroundStyle(theme.secondary)
             }
-            Button("Weekly Report") { openWindow(id: "week") }
+            BoardActionButton(title: "Weekly Report", theme: theme) { openWindow(id: "week") }
                 .help("A draft of the project's week on one page")
-            Button("Bring up to date") { store.refreshBoard(project.id) }.disabled(busy)
+            BoardActionButton(title: "Bring up to date", theme: theme, disabled: busy) { store.refreshBoard(project.id) }
                 .help("Triage compares the list with your conversation, the tasks and the project's files. Costs one message.")
-            Button { boardChatOpen.toggle() } label: {
-                Label(boardChatOpen ? "Triage chat" : "Ask Triage", systemImage: "bubble.left.and.bubble.right")
+            BoardActionButton(title: boardChatOpen ? "Triage chat" : "Ask Triage", theme: theme,
+                              icon: "bubble.left.and.bubble.right", chat: true, active: boardChatOpen) {
+                boardChatOpen.toggle()
             }
             .help(boardChatOpen ? "Hide the board chat" : "Ask Triage to arrange the board")
         }
@@ -233,11 +250,13 @@ struct BoardView: View {
             Image(systemName: "plus").ui(10).foregroundStyle(theme.secondary).frame(width: 7)
             TextField("", text: $adding, prompt: Text("Add for later").foregroundStyle(theme.placeholder))
                 .textFieldStyle(.plain).ui(12)
+                .focused($addingFocused)
                 .onSubmit { store.addToBoard(adding, in: project.id); adding = "" }
         }
         .padding(.horizontal, 8).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 8).fill(theme.dark ? Color.white.opacity(0.05) : Color.black.opacity(0.03)))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08)))
+        .background(RoundedRectangle(cornerRadius: 8).fill(addingFocused ? (theme.dark ? Color.white.opacity(0.10) : Color.white)
+                                               : (theme.dark ? Color.white.opacity(0.05) : Color.black.opacity(0.03))))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(addingFocused ? theme.accent : (theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08))))
     }
 
     private func card(_ row: BoardRow) -> some View {
@@ -327,6 +346,60 @@ struct BoardView: View {
     }
 }
 
+/// A board header button: plain, bordered and white like the mock; the chat one is accented.
+private struct BoardActionButton: View {
+    let title: String
+    let theme: AppTheme
+    var icon: String? = nil
+    var chat = false
+    var active = false
+    var disabled = false
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if let icon { Image(systemName: icon).ui(12).accessibilityHidden(true) }
+                Text(title).ui(12, chat ? .semibold : .regular)
+            }
+            .foregroundStyle(foreground)
+            .padding(.horizontal, 12).padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 7).fill(fill))
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(stroke, lineWidth: 1))
+            .opacity(disabled ? 0.5 : 1)
+            .contentShape(RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .onHover { hover = $0 && !disabled }
+    }
+
+    private var fill: Color {
+        if chat {
+            if active { return theme.accent }
+            return hover ? theme.accent.opacity(0.26) : theme.accent.opacity(0.16)
+        }
+        return hover ? (theme.dark ? Color.white.opacity(0.10) : Color(hex: 0xFAFAF9)) : (theme.dark ? Color.white.opacity(0.06) : Color.white)
+    }
+
+    private var stroke: Color {
+        if chat { return active || hover ? theme.accent : theme.accent.opacity(0.5) }
+        return hover ? (theme.dark ? Color.white.opacity(0.25) : Color(hex: 0xCFCFCB))
+                     : (theme.dark ? Color.white.opacity(0.12) : Color(hex: 0xE5E5E2))
+    }
+
+    private var foreground: Color {
+        if chat {
+            if active { return theme.dark ? Color(hex: 0x221604) : Color.white }
+            return theme.dark ? theme.accent : Color(hex: 0x8A4A08)
+        }
+        return theme.text
+    }
+}
+
 /// One column of the board. Later and Done take cards dragged from the other.
 private struct KanbanColumn<Content: View, Footer: View>: View {
     let title: String
@@ -349,10 +422,11 @@ private struct KanbanColumn<Content: View, Footer: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text(title).ui(14, .semibold).foregroundStyle(theme.text)
+                Text(title).ui(13, .semibold).foregroundStyle(theme.text)
                 if count > 0 { Text("\(count)").ui(11).foregroundStyle(theme.secondary) }
                 Spacer(minLength: 0)
             }
+            .padding(.horizontal, 2)
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 8) { content }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -408,6 +482,7 @@ private struct BoardCard<MenuContent: View>: View {
                 cardBody
                     .background(RoundedRectangle(cornerRadius: 9).fill(theme.dark ? Color.white.opacity(0.06) : Color.white))
                     .overlay(RoundedRectangle(cornerRadius: 9).stroke(borderColor, lineWidth: focused ? 2 : 1))
+                    .shadow(color: hover ? Color.black.opacity(0.06) : .clear, radius: 2, y: 1)
                     .contentShape(RoundedRectangle(cornerRadius: 9))
                     .onTapGesture(perform: primary)
                     .focusable()
@@ -462,44 +537,64 @@ private struct BoardCard<MenuContent: View>: View {
                     .help(TooltipText.short(detailText))
             }
         }
-        .padding(.horizontal, 8).padding(.vertical, 6)
+        .padding(.horizontal, 9).padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// The dot on a task, a green check on a done item, a hollow ring on a Later item. The title
+    /// takes the room that is left, so the number pill and the card's actions sit at the top right.
     private var titleRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if let state = row.state {
-                TaskDot(state: state, unread: true)
-            } else {
-                Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                    .ui(10).foregroundStyle(done ? TaskDot.color(.done, theme: theme) : theme.secondary)
-            }
+        HStack(alignment: .top, spacing: 6) {
+            icon
             Text(row.title).ui(12.5, .medium).foregroundStyle(theme.text).lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
-            if let n = row.number {
-                Text("#\(n)").ui(10, .semibold).foregroundStyle(theme.secondary)
-                    .padding(.horizontal, 4).padding(.vertical, 1)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05)))
-                    .help("Card \(row.badge)")
-            }
-            if !editingNote {
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let n = row.number { numberBadge(n) }
+            tools
+        }
+    }
+
+    @ViewBuilder private var icon: some View {
+        if let state = row.state {
+            TaskDot(state: state, unread: true).padding(.top, 4)
+        } else {
+            Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                .ui(11)
+                .foregroundStyle(done ? TaskDot.color(.done, theme: theme) : theme.dark ? Color.white.opacity(0.45) : Color(hex: 0xA8A8AD))
+                .padding(.top, 4)
+        }
+    }
+
+    /// The stable card number as a small pill, top right — as in the mock, kept out of the way.
+    private func numberBadge(_ n: Int) -> some View {
+        Text("#\(n)").ui(10, .semibold)
+            .foregroundStyle(theme.dark ? Color.white.opacity(0.5) : Color(hex: 0x8A8A90))
+            .padding(.horizontal, 4).padding(.vertical, 1)
+            .background(RoundedRectangle(cornerRadius: 4).fill(theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.045)))
+            .help("Card \(row.badge)")
+    }
+
+    /// The card's own actions — a note pencil, the ⋯ menu and the drag handle — are faint until the
+    /// card is hovered, so the title row stays clean; the ⋯ stays just visible, like the mock.
+    @ViewBuilder private var tools: some View {
+        if !editingNote {
+            HStack(spacing: 1) {
                 noteButton
                 Menu { menu() } label: {
-                    Image(systemName: "ellipsis").ui(10)
-                        .foregroundStyle(theme.secondary.opacity(hover ? 0.9 : 0.55))
+                    Image(systemName: "ellipsis").ui(10).foregroundStyle(theme.secondary)
                         .frame(width: 16, height: 14)
                         .contentShape(Rectangle())
                 }
                 .menuStyle(.borderlessButton)
+                .opacity(hover ? 1 : 0.55)
                 .fixedSize()
                 .help("Actions")
                 .accessibilityLabel("Actions for \(row.title)")
-            }
-            if draggable {
-                Image(systemName: "line.3.horizontal").ui(9)
-                    .foregroundStyle(theme.secondary.opacity(0.8))
-                    .accessibilityHidden(true)
+                if draggable {
+                    Image(systemName: "line.3.horizontal").ui(9)
+                        .foregroundStyle(theme.secondary)
+                        .opacity(hover ? 0.9 : 0)
+                        .accessibilityHidden(true)
+                }
             }
         }
     }
@@ -574,11 +669,12 @@ private struct BoardCard<MenuContent: View>: View {
         Button(action: startEditingNote) {
             Image(systemName: "square.and.pencil")
                 .ui(9)
-                .foregroundStyle(note.isEmpty ? theme.secondary.opacity(hover ? 0.9 : 0.5) : theme.accent)
+                .foregroundStyle(theme.secondary)
                 .frame(width: 14, height: 14)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .opacity(hover ? 1 : 0)
         .help(note.isEmpty ? "Write a note" : "Edit note")
     }
 
@@ -939,37 +1035,69 @@ private struct DateEditor: View {
 private struct TimelineSection<Editor: View>: View {
     let rows: [BoardRow]
     let theme: AppTheme
+    @Binding var collapsed: Bool
     @ViewBuilder let editor: (BoardRow) -> Editor
     @AppStorage("timelineSpan") private var span = TimeSpan.fit
     @State private var editing: UUID?
 
     private let names: CGFloat = 190
 
+    // `collapsed` is owned by the board so the section keeps its state when the scrolling
+    // wrapper changes with the window height.
     var body: some View {
         let dated = rows.filter { $0.item?.due != nil }.sorted { ($0.item?.due ?? "", $0.title) < ($1.item?.due ?? "", $1.title) }
         let range = span.range(dated.compactMap(\.item))
         let shown = dated.filter { r in (r.item?.due ?? "") >= range.first && (r.item?.start ?? r.item?.due ?? "") <= range.last }
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Timeline").ui(15, .semibold).foregroundStyle(theme.text)
-                Spacer()
-                Picker("Show", selection: $span) { ForEach(TimeSpan.allCases) { Text($0.label).tag($0) } }
-                    .labelsHidden().fixedSize()
-            }
-            VStack(spacing: 0) {
-                scale(range).frame(height: 18).padding(.leading, names)
-                ForEach(shown) { row in
-                    bar(row, range)
-                        .popover(isPresented: Binding(get: { editing == row.id }, set: { if !$0 { editing = nil } }), arrowEdge: .bottom) { editor(row) }
+            header(dated: dated.count, range: range)
+            if !collapsed {
+                VStack(alignment: .leading, spacing: 0) {
+                    scale(range).frame(height: 18)
+                        .padding(.leading, names)
+                        .background(alignment: .topLeading) { todayLine(range).padding(.leading, names).frame(height: 18) }
+                    if shown.isEmpty {
+                        Text("No dates inside these days.").ui(12).foregroundStyle(theme.secondary)
+                            .padding(.vertical, 4).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    ForEach(shown) { row in
+                        bar(row, range)
+                            .popover(isPresented: Binding(get: { editing == row.id }, set: { if !$0 { editing = nil } }), arrowEdge: .bottom) { editor(row) }
+                    }
                 }
-            }
-            .background(alignment: .topLeading) { todayLine(range).padding(.leading, names).padding(.top, 18) }
-            if shown.count < dated.count {
-                Text("\(dated.count - shown.count) outside these days").ui(12).foregroundStyle(theme.secondary)
+                if shown.count < dated.count {
+                    Text("\(dated.count - shown.count) outside these days").ui(12).foregroundStyle(theme.secondary)
+                }
             }
         }
         // Another date saved elsewhere closes the editor by itself.
         .onChange(of: rows.map(\.item)) { editing = nil }
+    }
+
+    /// The collapsible title: a chevron, "Timeline", the count, and — when folded — the span it covers.
+    private func header(dated: Int, range: Range) -> some View {
+        HStack(spacing: 7) {
+            Button { collapsed.toggle() } label: {
+                Image(systemName: "chevron.down").ui(12).foregroundStyle(theme.secondary)
+                    .rotationEffect(.degrees(collapsed ? -90 : 0))
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(collapsed ? "Show timeline" : "Collapse timeline")
+            .accessibilityLabel(collapsed ? "Show timeline" : "Collapse timeline")
+            .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
+            Text("Timeline").ui(15, .semibold).foregroundStyle(theme.text)
+            Text(collapsed ? "\(dated) dated · \(DayText.short(range.first)) – \(DayText.short(range.last))" : "\(dated) dated")
+                .ui(12).foregroundStyle(theme.secondary)
+            Spacer(minLength: 8)
+            if !collapsed {
+                HStack(spacing: 6) {
+                    Text("Show").ui(12).foregroundStyle(theme.secondary)
+                    Picker("Show", selection: $span) { ForEach(TimeSpan.allCases) { Text($0.label).tag($0) } }
+                        .labelsHidden().fixedSize()
+                }
+            }
+        }
     }
 
     private typealias Range = (first: String, last: String)
@@ -993,9 +1121,12 @@ private struct TimelineSection<Editor: View>: View {
 
     private func todayLine(_ r: Range) -> some View {
         GeometryReader { g in
-            Rectangle().fill(theme.accent.opacity(0.7)).frame(width: 1)
-                .offset(x: place(Day.today, r, g.size.width))
-                .help("Today")
+            let x = place(Day.today, r, g.size.width)
+            if x >= 0, x <= g.size.width {
+                Rectangle().fill(theme.accent.opacity(0.78)).frame(width: 1)
+                    .offset(x: x)
+                    .help("Today")
+            }
         }
     }
 
@@ -1007,9 +1138,9 @@ private struct TimelineSection<Editor: View>: View {
                 .frame(width: names - 12, alignment: .leading).padding(.trailing, 12)
             GeometryReader { g in
                 let a = max(0, place(from, r, g.size.width)), b = min(g.size.width, place(Day.adding(1, to: due), r, g.size.width))
-                RoundedRectangle(cornerRadius: 4).fill(color.opacity(0.75))
-                    .frame(width: max(6, b - a), height: 12)
-                    .offset(x: min(a, g.size.width - 6), y: 7)
+                RoundedRectangle(cornerRadius: 4).fill(color.opacity(0.82))
+                    .frame(width: max(6, b - a), height: 10)
+                    .offset(x: min(a, g.size.width - 6), y: 8)
             }
         }
         .frame(height: 26)

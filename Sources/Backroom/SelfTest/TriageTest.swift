@@ -278,6 +278,14 @@ extension SelfTest {
             store.addToBoard("  图标 ", in: id)
             let saved = BoardStore.load(id)
             check("the owner can set dates and add things", saved?.items.first { $0.title == "帮助页" }?.byHand == true && saved?.items.contains { $0.title == "图标" } == true)
+            let datedRows = store.boardRows(id).filter { $0.item?.due != nil }
+            let fitSpan = TimeSpan.fit.range(datedRows.compactMap(\.item))
+            check("the timeline lists task dates and list dates together",
+                  datedRows.contains { $0.title == "登录页" && $0.item?.due == "2027-01-01" }
+                  && datedRows.contains { $0.title == "帮助页" && $0.item?.due == "2027-01-20" }
+                  && fitSpan.first < "2027-01-01" && fitSpan.last > "2027-01-20",
+                  "\(datedRows.map { ($0.title, $0.item?.due) })")
+            check("every card has its number for the badge", store.boardRows(id).allSatisfy { $0.number != nil })
 
             // Owner notes: a Later item writes straight to its item, a task card to the item linked to it.
             if let icon = store.boardRows(id).first(where: { $0.title == "图标" }) { store.setNote("  换成新的图标  ", on: icon, in: id) }

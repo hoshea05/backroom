@@ -14,6 +14,18 @@ never rewritten.
 - The top of the window is one full-width tab strip under a title bar that shows only the app name
   **Backroom**; the current project's name and path no longer appear as a title block above or
   beside the tabs (they stay in the tab tooltip and the ☰ menu).
+### Fixed
+- The Board matches its approved mock (`docs/design/board-ddl-compact.html`) again: a card is a
+  clean title row (state dot, title over two lines, the **#N** number as a fixed pill at the top
+  right) with the role tag, coloured state word and due-date chip on the next line and the note
+  below; the pencil, **···** menu and drag handle sit at the top right and show on hover, so narrow
+  columns no longer crush the title or the number. The timeline is always at the top — a slim
+  **Timeline — set dates on cards** row until dates exist — and with dates it has the mock's
+  chevron collapse toggle, **Timeline · N dated** count (with its date range when collapsed) and
+  **Show** span picker, the mock's bar sizes and red/orange/grey/green colours, and "No dates inside
+  these days." when the chosen span has none. The board header buttons and column headers follow
+  the mock (white **Weekly Report** / **Bring up to date**, accented **Ask Triage** / **Triage
+  chat** toggle).
 
 ## [0.5.2] - 2026-12-28
 ### Added
