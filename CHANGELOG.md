@@ -4,6 +4,17 @@ Changes collect under **Unreleased** and ship together as a patch release by def
 Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released headings are
 never rewritten.
 
+## [Unreleased]
+### Added
+- Project tabs can be dragged sideways to reorder projects: the General tab stays first and is not
+  draggable, a blue line between tabs shows where the dragged tab will land, the order settles with
+  a short ease and is saved, and the bar auto-scrolls at its edge when the tabs overflow. Clicking a
+  tab still switches project; right-click, hover, ⌘1–⌘9 and the ⇧⌘P list follow the new order.
+### Changed
+- The top of the window is one full-width tab strip under a title bar that shows only the app name
+  **Backroom**; the current project's name and path no longer appear as a title block above or
+  beside the tabs (they stay in the tab tooltip and the ☰ menu).
+
 ## [0.5.2] - 2026-12-28
 ### Added
 - The task's plan is now a progress card above the input: while a part runs it folds to one

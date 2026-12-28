@@ -37,7 +37,6 @@ struct TaskPane: View {
 
     var body: some View {
         content
-            .navigationTitle(store.project(task.projectID)?.name ?? "Task")
             .modifier(DiscardTaskDialog(task: $discarding))
             .sheet(isPresented: Binding(get: { store.mergingTask == task.id }, set: { if !$0 { store.mergingTask = nil } })) {
                 MergeSheet(task: task)

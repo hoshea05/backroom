@@ -81,6 +81,20 @@ extension AppStore {
         reloadClaude()
     }
 
+    /// Moves a project to a place in the list by drag: `slot` 0 puts it before the first project
+    /// after General, `projects.count` at the end. General stays first and never moves.
+    @discardableResult
+    func moveProject(_ id: UUID, toSlot slot: Int) -> Bool {
+        guard id != Self.general.id, let from = projects.firstIndex(where: { $0.id == id }) else { return false }
+        let s = max(0, min(slot, projects.count))
+        let to = s > from ? s - 1 : s
+        guard to != from else { return false }
+        let p = projects.remove(at: from)
+        projects.insert(p, at: to)
+        ProjectStore.save(projects)
+        return true
+    }
+
     // MARK: Drag and drop
 
     static func dragID(project: UUID) -> String { "project:" + project.uuidString }

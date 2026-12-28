@@ -936,15 +936,13 @@ private struct DraftCard: View {
     }
 }
 
-/// Title and the toolbar items that do not belong to one conversation.
+/// The toolbar items that do not belong to one conversation. The window title stays the app name.
 struct PageToolbar: ViewModifier {
     @EnvironmentObject var store: AppStore
     let project: Project
 
     func body(content: Content) -> some View {
         content
-            .navigationTitle(project.name)
-            .navigationSubtitle(project.path.replacingOccurrences(of: Paths.home, with: "~"))
             .toolbar {
                 ToolbarItem {
                     Menu { CommonMenu() } label: { Label("More", systemImage: "ellipsis") }.menuIndicator(.hidden)

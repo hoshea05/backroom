@@ -153,6 +153,9 @@ struct WindowTheme: NSViewRepresentable {
         }
         func apply() {
             guard let window else { return }
+            // The top bar is the app name alone; the project is chosen in the tab row below it.
+            if window.title != "Backroom" { window.title = "Backroom" }
+            if window.subtitle.isEmpty == false { window.subtitle = "" }
             if theme.dark {
                 window.backgroundColor = NSColor(srgbRed: 13.0 / 255.0, green: 20.0 / 255.0, blue: 40.0 / 255.0, alpha: 1)
             } else {

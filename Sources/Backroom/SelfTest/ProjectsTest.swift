@@ -86,6 +86,25 @@ extension SelfTest {
             check("and back to the first", drag(a, b) == "abc")
             check("onto General: first", drag(c, AppStore.general.id) == "cab")
 
+            // Reordering by dragging a tab: slots count from 0 (after General) to the end.
+            check("a tab dragged to the front", { _ = store.moveProject(b, toSlot: 0); return store.projects.map(\.name).joined() }() == "bca")
+            check("a tab dragged to the end", { _ = store.moveProject(b, toSlot: 3); return store.projects.map(\.name).joined() }() == "cab")
+            check("General stays first", !store.moveProject(AppStore.general.id, toSlot: 0) && store.projects.map(\.name).joined() == "cab")
+            check("dropping a tab on its own place does nothing", !store.moveProject(a, toSlot: 1) && !store.moveProject(a, toSlot: 2))
+            let order = [c, a, b]
+            let frames = Dictionary(uniqueKeysWithValues: order.enumerated().map { i, id in
+                (id, CGRect(x: CGFloat(i) * 100, y: 0, width: 100, height: 30))
+            })
+            check("a pointer decides the slot between tabs", TabDrop.slot(at: 10, frames: frames, projects: order) == 0
+                  && TabDrop.slot(at: 120, frames: frames, projects: order) == 1
+                  && TabDrop.slot(at: 220, frames: frames, projects: order) == 2
+                  && TabDrop.slot(at: 999, frames: frames, projects: order) == 3)
+            check("a slot at the tab's own place is no move", !TabDrop.moves(from: 1, to: 1) && !TabDrop.moves(from: 1, to: 2)
+                  && TabDrop.moves(from: 1, to: 0) && TabDrop.moves(from: 1, to: 3))
+            check("the bar scrolls at its edges", TabDrop.edge(x: 10, width: 400) == -1 && TabDrop.edge(x: 390, width: 400) == 1
+                  && TabDrop.edge(x: 200, width: 400) == 0 && TabDrop.edge(x: 10, width: 60) == 0)
+            check("the quick-switch order follows the list", store.allProjects.map(\.name).joined() == "Generalcab")
+
             store.removeProject(a)
             check("nothing stays of a removed project", store.sessions.keys.allSatisfy { $0.projectID != a } && store.sessionLists[a] == nil
                   && !s.running && store.page != a)

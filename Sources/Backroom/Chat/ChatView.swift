@@ -92,8 +92,6 @@ struct ChatView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             NSApp.dockTile.badgeLabel = nil
         }
-        .navigationTitle(project.name)
-        .navigationSubtitle(project.path.replacingOccurrences(of: Paths.home, with: "~"))
         .toolbar {
             ToolbarItem { menu }
         }

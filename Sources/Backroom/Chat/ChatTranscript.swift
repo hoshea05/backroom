@@ -178,8 +178,6 @@ struct ImportedView: View {
             }
             .padding(12)
         }
-        .navigationTitle(info.title)
-        .navigationSubtitle(project.name)
     }
 }
 
