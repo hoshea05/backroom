@@ -38,6 +38,20 @@ extension SelfTest {
         @MainActor func ids(_ p: UUID) -> Set<String> { Set((store.sessionLists[p] ?? []).map(\.id)) }
 
         Task { @MainActor in
+            // The window's own title bar (Sources/Backroom/App/TitleBar.swift).
+            check("the title bar is 34pt, matching the mockup", TitleBarStyle.height == 34)
+            check("the dark palette matches the mockup", TitleBarStyle.palette(dark: true)
+                  == TitleBarPalette(top: 0x18223C, bottom: 0x121B33, title: 0xB8C3DE))
+            check("the light palette matches the mockup", TitleBarStyle.palette(dark: false)
+                  == TitleBarPalette(top: 0xF6F6F5, bottom: 0xEBEBE9, title: 0x3A3A3C))
+            check("double-click follows the system preference",
+                  TitleBarDoubleClickAction.systemPreference("minimize") == .minimize
+                  && TitleBarDoubleClickAction.systemPreference("Minimize") == .minimize
+                  && TitleBarDoubleClickAction.systemPreference("None") == .none
+                  && TitleBarDoubleClickAction.systemPreference("Maximize") == .zoom
+                  && TitleBarDoubleClickAction.systemPreference(nil) == .zoom
+                  && TitleBarDoubleClickAction.systemPreference("junk") == .zoom)
+
             check("the project's chat is found before the lists are read", store.triageSelection(a) == .session(project: a, id: "chat"))
             store.refresh(a)
             store.refresh(a)

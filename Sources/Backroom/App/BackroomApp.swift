@@ -17,6 +17,7 @@ struct BackroomApp: App {
                 .ui(13)   // base size; chat text and notes set their own
                 .frame(minWidth: 900, minHeight: 580)
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1440, height: 920)
         .commands {
             CommandGroup(after: .toolbar) {

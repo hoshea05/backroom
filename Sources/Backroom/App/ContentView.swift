@@ -37,11 +37,13 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            TitleBar()
             ProjectTabsBar(menu: { projectMenu($0) }) {
                 store.pickingProject = true
             }
             NavigationSplitView {
                 SidebarView(alert: $alert, renaming: $renaming, renameText: $renameText)
+                    .toolbar(removing: .sidebarToggle)
             } detail: {
                 if case .task(_, let id) = store.selection, let task = store.task(id) {
                     TaskPane(task: task).id(id)
@@ -74,7 +76,6 @@ struct ContentView: View {
                                            description: Text("Pick a project or General in the tabs above."))
                 }
             }
-            .background(WindowTheme(theme: theme))
             .tint(theme.accent)
             .sheet(isPresented: $store.pickingProject) {
                 ProjectList(current: store.page, look: SidebarLook(theme: theme), theme: theme, menu: { projectMenu($0) }) {
@@ -85,6 +86,8 @@ struct ContentView: View {
                 .environmentObject(store)
             }
         }
+        .background(WindowTheme(theme: theme))
+        .ignoresSafeArea(.container, edges: .top)
         .alert(alert ?? "", isPresented: Binding(get: { alert != nil }, set: { if !$0 { alert = nil } })) {
             Button("OK") { alert = nil }
         }

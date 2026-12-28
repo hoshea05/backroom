@@ -18,6 +18,11 @@ never rewritten.
 - The top of the window is one full-width tab strip under a title bar that shows only the app name
   **Backroom**; the current project's name and path no longer appear as a title block above or
   beside the tabs (they stay in the tab tooltip and the ☰ menu).
+- The top bar now matches `docs/design/project-tabs.html`: the system titlebar material and the
+  automatic sidebar-toggle button are gone, replaced by Backroom's own 34pt themed bar (dark navy
+  gradient in dark mode, light grey in light mode) with the real traffic lights on the left and
+  **Backroom** centred across the whole window; its empty area drags the window and double-click
+  zooms or minimises per the system preference, and full screen and zoom still work.
 ### Fixed
 - The Board matches its approved mock (`docs/design/board-ddl-compact.html`) again: a card is a
   clean title row (state dot, title over two lines, the **#N** number as a fixed pill at the top

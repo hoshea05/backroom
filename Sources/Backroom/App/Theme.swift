@@ -147,19 +147,82 @@ struct WindowTheme: NSViewRepresentable {
 
     final class View: NSView {
         var theme: AppTheme = .light
+        private var observers: [NSObjectProtocol] = []
+        private var scheduled = false
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            observeWindow()
             apply()
+            scheduleApply()
         }
+
+        deinit { removeObservers() }
+
+        private func observeWindow() {
+            removeObservers()
+            guard let window else { return }
+            let nc = NotificationCenter.default
+            let windowNames: [Notification.Name] = [
+                NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification,
+                NSWindow.didBecomeKeyNotification, NSWindow.didEnterFullScreenNotification,
+                NSWindow.didExitFullScreenNotification, NSWindow.didChangeBackingPropertiesNotification,
+            ]
+            for name in windowNames {
+                observers.append(nc.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    self?.scheduleApply()
+                })
+            }
+            // Sidebar and split resizes can recreate the split view's titlebar backgrounds.
+            observers.append(nc.addObserver(forName: NSSplitView.didResizeSubviewsNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.scheduleApply()
+            })
+        }
+
+        private func removeObservers() {
+            observers.forEach { NotificationCenter.default.removeObserver($0) }
+            observers.removeAll()
+        }
+
+        private func scheduleApply() {
+            guard !scheduled else { return }
+            scheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.scheduled = false
+                self.apply()
+            }
+        }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            scheduleApply()
+        }
+
         func apply() {
             guard let window else { return }
             // The top bar is the app name alone; the project is chosen in the tab row below it.
             if window.title != "Backroom" { window.title = "Backroom" }
             if window.subtitle.isEmpty == false { window.subtitle = "" }
+            if window.titleVisibility != .hidden { window.titleVisibility = .hidden }
+            if !window.titlebarAppearsTransparent { window.titlebarAppearsTransparent = true }
+            if !window.styleMask.contains(.fullSizeContentView) { window.styleMask.insert(.fullSizeContentView) }
+            Self.hideTitlebarMaterial(in: window)
             if theme.dark {
                 window.backgroundColor = NSColor(srgbRed: 13.0 / 255.0, green: 20.0 / 255.0, blue: 40.0 / 255.0, alpha: 1)
             } else {
                 window.backgroundColor = .white
+            }
+        }
+
+        /// `NavigationSplitView` puts a system titlebar material over each column. Hide it so the
+        /// window's own themed title bar shows through; the traffic-light buttons and toolbar
+        /// items stay.
+        static func hideTitlebarMaterial(in window: NSWindow) {
+            guard let titlebar = window.standardWindowButton(.closeButton)?.superview else { return }
+            for view in titlebar.subviews where view is NSVisualEffectView {
+                if !view.isHidden { view.isHidden = true }
+                if view.alphaValue != 0 { view.alphaValue = 0 }
             }
         }
     }
