@@ -1,0 +1,662 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Backroom — Plan progress card</title>
+<style>
+  :root{
+    --bg:#e8e8ec; --sidebar:#F3F3F1; --win:#ffffff; --text:#1D1D1F; --secondary:#86868B; --faint:#A0A0A8;
+    --line:rgba(0,0,0,.10); --line-soft:rgba(0,0,0,.07); --field:rgba(0,0,0,.04); --sel:rgba(0,0,0,.07); --hover:rgba(0,0,0,.04);
+    --blue:#2F7DF6; --blue-deep:#2B5FC7; --green:#23744A; --green-soft:#DDF1E4; --blue-soft:#E1ECFE;
+    --orange:#E8852A; --orange-soft:#FDEFDD; --orange-deep:#A45A12;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;min-height:100%}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Helvetica,Arial,sans-serif;
+    background:radial-gradient(1100px 560px at 50% -8%,#f5f5f7,#e7e7eb 58%,#e1e1e6);
+    color:var(--text);-webkit-font-smoothing:antialiased;font-size:13px;line-height:1.35;
+  }
+  button{font-family:inherit}
+  .page{max-width:1160px;margin:0 auto;padding:16px 20px 24px}
+  .page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap}
+  .page-head h1{margin:0;font-size:20px;font-weight:700;letter-spacing:-.01em}
+  .page-head .sub{margin:4px 0 0;font-size:12.5px;color:#6b6b70}
+  .tabtrack{display:inline-flex;gap:3px;padding:3px;background:#d6d6db;border-radius:11px;flex-wrap:wrap}
+  .tabbtn{border:none;background:transparent;font-size:12.5px;font-weight:500;color:#48484d;padding:6px 11px;border-radius:8px;cursor:pointer;white-space:nowrap;transition:background .12s,color .12s}
+  .tabbtn:hover{color:#1D1D1F}
+  .tabbtn.active{background:#fff;color:#1D1D1F;font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.14),0 0 0 .5px rgba(0,0,0,.06)}
+  .tabbtn .tn{font-weight:400;color:#6b6b70;margin-left:4px}
+  .tabbtn.active .tn{color:#6b6b70}
+
+  .subrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0 0}
+  .subrow .lbl{font-size:11px;font-weight:600;color:var(--secondary);letter-spacing:.03em;text-transform:uppercase}
+  .subtabs{display:inline-flex;gap:2px;padding:2px;background:rgba(0,0,0,.06);border-radius:9px}
+  .subbtn{border:none;background:transparent;font-size:12px;font-weight:500;color:#5a5a60;padding:4px 10px;border-radius:7px;cursor:pointer;white-space:nowrap}
+  .subbtn:hover{color:var(--text)}
+  .subbtn.active{background:#fff;color:var(--text);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.13),0 0 0 .5px rgba(0,0,0,.06)}
+  .subrow[hidden]{display:none}
+
+  .note{background:#fff;border:1px solid rgba(0,0,0,.07);border-radius:11px;padding:9px 14px;font-size:12.5px;line-height:1.6;color:#3c3c40;margin:12px 0 13px;box-shadow:0 1px 2px rgba(0,0,0,.03)}
+  .note b{color:var(--text);font-weight:600}
+  .plus{color:#1F8A4C;font-weight:600}.minus{color:#B45309;font-weight:600}
+
+  /* ---------- mock window ---------- */
+  .stage{position:relative;display:flex;justify-content:center}
+  .window{
+    width:100%;height:clamp(620px,calc(100vh - 250px),740px);min-height:620px;background:var(--win);border-radius:12px;
+    box-shadow:0 0 0 .5px rgba(0,0,0,.14),0 20px 50px rgba(0,0,0,.18),0 4px 12px rgba(0,0,0,.08);
+    display:flex;flex-direction:column;overflow:hidden;position:relative;
+  }
+  .titlebar{height:38px;flex:none;display:flex;align-items:center;padding:0 14px;background:linear-gradient(#f6f6f5,#eeeeec);border-bottom:1px solid rgba(0,0,0,.08);position:relative}
+  .lights{display:flex;gap:8px}
+  .light{width:12px;height:12px;border-radius:50%;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.12)}
+  .light.red{background:#FF5F57}.light.yellow{background:#FEBC2E}.light.green{background:#28C840}
+  .win-title{position:absolute;left:0;right:0;text-align:center;font-size:13px;font-weight:600;color:#3a3a3c;pointer-events:none}
+  .win-body{flex:1;min-height:0;display:flex}
+
+  /* ---------- sidebar ---------- */
+  .sidebar{width:224px;flex:none;background:var(--sidebar);display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line-soft)}
+  .sb-head{flex:none;display:flex;align-items:center;gap:8px;padding:11px 14px 9px}
+  .proj-badge{width:22px;height:22px;border-radius:6px;background:#6474D6;color:#fff;font-size:9.5px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex:none}
+  .sb-proj{font-size:14px;font-weight:600}
+  .sb-line{height:1px;background:var(--line);flex:none;margin:0 0 4px}
+  .sb-scroll{flex:1;min-height:0;overflow-y:auto;padding:4px 8px 12px}
+  .sb-label{font-size:11px;font-weight:600;color:var(--secondary);padding:12px 10px 4px;letter-spacing:.01em}
+  .sb-row{display:flex;align-items:center;gap:7px;padding:5px 8px 5px 10px;border-radius:7px;font-size:13px;color:var(--text);cursor:pointer;user-select:none}
+  .sb-row:hover{background:var(--hover)}
+  .sb-row.sel{background:var(--sel)}
+  .sb-row .ric{width:16px;display:inline-flex;justify-content:center;color:var(--secondary);flex:none}
+  .sb-row .ric svg{width:13px;height:13px;display:block}
+  .sb-row.sel .ric{color:var(--blue)}
+  .sb-row.muted{color:var(--secondary)}
+  .ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .balance{flex:none;height:38px;display:flex;align-items:center;padding:0 18px;border-top:1px solid var(--line-soft);font-size:12px;color:var(--secondary)}
+
+  .dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
+  .dot.unread{background:var(--orange)}
+  .dot.working{background:#3B82F6;position:relative}
+  .dot.working::after{content:'';position:absolute;inset:-3px;border-radius:50%;border:1.5px solid rgba(59,130,246,.42);animation:pulse 1.8s ease-out infinite}
+  .dot.next{background:#C7C7CC}
+
+  /* ---------- main / task header ---------- */
+  .content{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--win)}
+  .task-head{flex:none;display:flex;align-items:center;gap:10px;padding:11px 20px 10px;border-bottom:1px solid var(--line-soft)}
+  .backbtn{display:inline-flex;align-items:center;gap:3px;border:none;background:transparent;color:var(--text);font-size:13px;font-weight:500;padding:4px 6px;border-radius:7px;cursor:pointer;flex:none}
+  .backbtn:hover{background:var(--hover)}
+  .backbtn svg{width:11px;height:11px}
+  .th-main{min-width:0;flex:1}
+  .th-title{font-size:14px;font-weight:600;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .th-state{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--secondary);margin-top:2px}
+  .th-state.needs{color:#C26A12}.th-state.working{color:#2B6FD6}
+  .btn-soft{flex:none;display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);background:#fff;border-radius:7px;padding:5px 10px;font-size:12px;color:var(--text);cursor:pointer;white-space:nowrap}
+  .btn-soft:hover{background:rgba(0,0,0,.03)}
+  .mono{font-family:var(--mono)}
+  .diff-p{color:#1F8A4C;font-weight:600}
+  .diff-m{color:#C0392B;font-weight:600}
+
+  /* ---------- chat ---------- */
+  .chat{flex:1;min-height:0;display:flex;flex-direction:column}
+  .chat-scroll{flex:1;min-height:0;overflow-y:auto;padding:12px 28px 10px;display:flex;flex-direction:column;gap:10px}
+  .chat-scroll::-webkit-scrollbar{width:8px}
+  .chat-scroll::-webkit-scrollbar-thumb{background:rgba(0,0,0,.14);border-radius:4px;border:2px solid transparent;background-clip:padding-box}
+  .msg{display:flex;max-width:760px;width:100%;margin:0 auto;font-size:13.5px;line-height:1.5}
+  .msg.you{justify-content:flex-end}
+  .msg.you .bubble{background:#EDF2F9;border:1px solid #DFE7F2;border-bottom-right-radius:5px;padding:7px 11px;border-radius:12px;max-width:80%}
+  .msg.agent{padding:0 2px;color:var(--text);white-space:pre-wrap}
+  .working-row{display:flex;align-items:center;gap:8px;color:var(--secondary)}
+
+  .composer-wrap{flex:none;padding:8px 20px 16px}
+  .composer{display:flex;align-items:center;gap:8px;border:1px solid #DCDCDA;border-radius:12px;background:#fff;padding:6px 7px 6px 12px;max-width:760px;margin:0 auto;width:100%}
+  .composer:focus-within{border-color:rgba(47,125,246,.6);box-shadow:0 0 0 3px rgba(47,125,246,.14)}
+  .composer input{flex:1;border:none;outline:none;font-family:inherit;font-size:13px;background:transparent;min-width:0;color:var(--text)}
+  .composer input::placeholder{color:#9A9A9E}
+  .send{width:28px;height:28px;border-radius:50%;border:none;background:var(--blue);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex:none;padding:0}
+  .send:hover{filter:brightness(.94)}
+  .send svg{width:14px;height:14px}
+
+  /* ---------- plan card ---------- */
+  .cardwrap{flex:none;padding:8px 28px 2px;display:flex;justify-content:center}
+  .plan-card{
+    width:100%;max-width:760px;padding:11px 12px;border-radius:10px;
+    background:rgba(0,0,0,.042);border:1px solid rgba(0,0,0,.06);
+    cursor:pointer;outline:none;user-select:none;
+    transition:background .15s,border-color .15s,box-shadow .15s;
+  }
+  .plan-card:hover{background:rgba(0,0,0,.06);border-color:rgba(0,0,0,.13);box-shadow:0 1px 3px rgba(0,0,0,.05)}
+  .plan-card:active{background:rgba(0,0,0,.075)}
+  .plan-card:focus-visible{border-color:rgba(47,125,246,.7);box-shadow:0 0 0 3px rgba(47,125,246,.18)}
+
+  /* segmented strip */
+  .strip{display:flex;gap:5px;width:100%;margin-bottom:9px}
+  .seg{
+    flex:1;height:20px;border-radius:6px;position:relative;overflow:hidden;
+    display:flex;align-items:center;justify-content:center;
+    font-size:10.5px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1;
+    background:rgba(0,0,0,.055);color:#9a9aa0;transition:background .2s,color .2s;
+  }
+  .seg svg{width:11px;height:11px;display:block}
+  .seg.done{background:var(--green-soft);color:var(--green)}
+  .seg.current{background:var(--blue-soft);color:var(--blue-deep);box-shadow:inset 0 0 0 1px rgba(47,125,246,.36)}
+  .seg.current::after{
+    content:'';position:absolute;inset:0;pointer-events:none;
+    background:linear-gradient(100deg,transparent 22%,rgba(255,255,255,.78) 50%,transparent 78%);
+    transform:translateX(-100%);animation:sweep 1.8s ease-in-out infinite;
+  }
+  .seg.waiting{background:var(--orange-soft);color:var(--orange-deep);box-shadow:inset 0 0 0 1px rgba(232,133,42,.42)}
+  @keyframes sweep{0%{transform:translateX(-100%)}62%{transform:translateX(100%)}100%{transform:translateX(100%)}}
+
+  /* header row */
+  .phead{display:flex;align-items:center;gap:8px;min-height:22px}
+  .phead .lead{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex:none}
+  .phead .lead svg{width:14px;height:14px;display:block}
+  .phead-title{font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+  .phead-title b{font-weight:600}
+  .phead-title .sub{color:var(--secondary);font-weight:400}
+  .phead-meta{font-size:12px;color:var(--secondary);white-space:nowrap;font-variant-numeric:tabular-nums;flex:none;display:inline-flex;align-items:center;gap:5px}
+  .phead-meta .mono{font-size:12.5px}
+  .chevchip{
+    width:24px;height:24px;border-radius:50%;flex:none;display:inline-flex;align-items:center;justify-content:center;
+    background:rgba(0,0,0,.05);color:#6b6b70;transition:background .15s,color .15s;
+  }
+  .chevchip svg{width:12px;height:12px;display:block;transition:transform .16s ease}
+  .plan-card:hover .chevchip{background:#fff;color:var(--text);box-shadow:0 0 0 .5px rgba(0,0,0,.10),0 1px 2px rgba(0,0,0,.08)}
+  .plan-card.expanded .chevchip svg{transform:rotate(180deg)}
+
+  /* spinner */
+  .spinner{width:14px;height:14px;border-radius:50%;border:2px solid rgba(47,125,246,.22);border-top-color:var(--blue);animation:spin .8s linear infinite;flex:none}
+  .spinner.sm{width:12px;height:12px;border-width:1.8px}
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  /* expanded parts */
+  .parts{margin-top:9px;padding-top:6px;border-top:1px solid rgba(0,0,0,.07);display:flex;flex-direction:column;animation:fadein .15s ease-out}
+  @keyframes fadein{from{opacity:0;transform:translateY(-2px)}to{opacity:1;transform:none}}
+  .part{display:flex;align-items:flex-start;gap:9px;padding:6px 2px}
+  .part.cur{background:rgba(255,255,255,.55);border-radius:8px;padding:7px 8px;margin:2px -6px;box-shadow:0 0 0 .5px rgba(0,0,0,.05)}
+  .pbadge{
+    width:20px;height:20px;border-radius:50%;flex:none;margin-top:0;display:inline-flex;align-items:center;justify-content:center;
+    font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1;
+  }
+  .pbadge svg{width:11px;height:11px;display:block}
+  .pbadge.done{background:var(--green-soft);color:var(--green)}
+  .pbadge.waiting{background:var(--orange-soft);color:var(--orange-deep)}
+  .pbadge.num{background:rgba(0,0,0,.055);color:var(--secondary)}
+  .pbadge.cur{background:var(--blue-soft)}
+  .pbody{flex:1;min-width:0}
+  .ptitle{font-size:13px;line-height:1.35;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .part.cur .ptitle{font-weight:600}
+  .part.isdone .ptitle{color:#3c3c40}
+  .effort{
+    font-size:11px;font-weight:500;color:#6b6b70;background:rgba(0,0,0,.05);border-radius:5px;
+    padding:1px 6px;line-height:1.45;white-space:nowrap;flex:none;
+  }
+  .pfiles{font-family:var(--mono);font-size:11.5px;color:var(--secondary);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .summary{font-size:12.5px;color:#4a4a4f;margin-top:3px;line-height:1.42}
+  .criteria{font-size:11.5px;color:var(--secondary);margin-top:2px;line-height:1.42}
+  .criteria b{font-weight:500;color:#6b6b70}
+
+  /* time / lines bars */
+  .bars{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:8px;max-width:430px}
+  .bar-label{display:flex;justify-content:space-between;font-size:11.5px;color:#6b6b70;margin-bottom:4px;font-variant-numeric:tabular-nums}
+  .bar{height:4px;border-radius:2px;background:rgba(0,0,0,.085);overflow:hidden;position:relative}
+  .bar > i{display:block;height:100%;border-radius:2px;background:var(--blue);transition:width .25s ease}
+  .bar.idle{background:linear-gradient(90deg,rgba(0,0,0,.05) 0%,rgba(47,125,246,.28) 50%,rgba(0,0,0,.05) 100%);background-size:200% 100%;animation:barmove 1.4s linear infinite}
+  @keyframes barmove{from{background-position:200% 0}to{background-position:-200% 0}}
+  .bars-cap{font-size:11.5px;color:var(--secondary);margin-top:5px}
+
+  /* review result */
+  .result-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:5px;font-size:13px}
+  .checkbtn{display:inline-flex;align-items:center;gap:6px;border:none;background:transparent;padding:2px 5px;margin-left:-5px;border-radius:6px;cursor:pointer;font-size:13px;color:var(--text);font-family:inherit;text-align:left}
+  .checkbtn:hover{background:rgba(0,0,0,.055)}
+  .checkbtn .chk-ic{display:inline-flex;flex:none}
+  .checkbtn .chk-ic svg{width:14px;height:14px;display:block}
+  .checkbtn .chk-ic.ok{color:#2F9E63}
+  .checkbtn .cmd{font-family:var(--mono);font-size:12px;color:var(--secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:330px}
+  .checkbtn .chchev{display:inline-flex;color:var(--secondary);transition:transform .15s}
+  .checkbtn .chchev svg{width:10px;height:10px;display:block}
+  .checkbtn.open .chchev{transform:rotate(90deg)}
+  .checkout{
+    margin-top:6px;background:#F6F6F5;border:1px solid rgba(0,0,0,.06);border-radius:8px;
+    padding:8px 10px;font-family:var(--mono);font-size:11.5px;line-height:1.55;white-space:pre-wrap;
+    color:#3c3c40;max-height:140px;overflow:auto;user-select:text;cursor:text;
+  }
+
+  /* actions & notes */
+  .actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:9px}
+  .btn-prominent{border:none;background:var(--blue);color:#fff;border-radius:7px;padding:5px 12px;font-size:12.5px;font-weight:500;cursor:pointer}
+  .btn-prominent:hover{filter:brightness(.94)}
+  .actions .btn-soft{font-size:12.5px;padding:5px 11px}
+  .foot-note{font-size:12px;color:var(--secondary);margin-top:6px;line-height:1.45}
+  .expanded-hint{font-size:11.5px;color:var(--secondary);margin-top:4px}
+  .plan-card:hover .expanded-hint{color:#6b6b70}
+
+  /* toast */
+  .toast{position:absolute;left:50%;bottom:22px;transform:translate(-50%,10px);background:rgba(29,29,31,.93);color:#fff;font-size:12px;padding:7px 13px;border-radius:9px;opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;z-index:80;white-space:nowrap;box-shadow:0 8px 24px rgba(0,0,0,.22)}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="page-head">
+    <div>
+      <h1>Backroom — Plan progress card</h1>
+      <div class="sub">交互原型：点卡片任意位置展开 / 收起，切换上方状态看运行中、等确认、待开始三种样子。</div>
+    </div>
+    <div class="tabtrack" id="tabs" role="tablist"></div>
+  </div>
+  <div class="subrow" id="subrow">
+    <span class="lbl">Working sub-state</span>
+    <div class="subtabs" id="subtabs" role="group"></div>
+  </div>
+  <div class="note" id="note"></div>
+  <div class="stage">
+    <div class="window">
+      <div class="titlebar">
+        <div class="lights"><span class="light red"></span><span class="light yellow"></span><span class="light green"></span></div>
+        <div class="win-title">Backroom</div>
+      </div>
+      <div class="win-body">
+        <aside class="sidebar">
+          <div class="sb-head"><span class="proj-badge">BR</span><span class="sb-proj">Backroom</span></div>
+          <div class="sb-line"></div>
+          <div class="sb-scroll">
+            <div class="sb-row" data-act="toast" data-msg="Preview only"><span class="ric"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h10a1.5 1.5 0 0 1 1.5 1.5v5A1.5 1.5 0 0 1 13 11H8.5L5.5 13.6V11H3a1.5 1.5 0 0 1-1.5-1.5v-5A1.5 1.5 0 0 1 3 3z"/></svg></span><span class="ellipsis">Triage</span></div>
+            <div class="sb-row" data-act="toast" data-msg="Preview only"><span class="ric"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M5 6h6M5 9h4"/></svg></span><span class="ellipsis">Board</span></div>
+            <div class="sb-row" data-act="toast" data-msg="Preview only"><span class="ric"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3L8 4.5h4.5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/></svg></span><span class="ellipsis">Project</span></div>
+            <div class="sb-label">Working</div>
+            <div class="sb-row sel"><span class="dot working"></span><span class="ellipsis">Board view with Triage panel</span></div>
+            <div class="sb-row" data-act="toast" data-msg="Preview only"><span class="dot unread"></span><span class="ellipsis">Review side chat edge cases</span></div>
+            <div class="sb-label">Done</div>
+            <div class="sb-row muted"><span class="ric"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg></span><span class="ellipsis">Switch projects with top tabs</span></div>
+          </div>
+          <div class="balance">Balance $12.40</div>
+        </aside>
+        <main class="content" id="content"></main>
+      </div>
+      <div class="toast" id="toast"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ================= icons ================= */
+const SVG = (b, extra='') => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${b}</svg>`;
+const IC = {
+  check: SVG('<path d="M3.2 8.4l3.1 3.1 6.5-7.3"/>'),
+  checkCircle: SVG('<circle cx="8" cy="8" r="6"/><path d="M5.3 8.2l1.9 1.9 3.6-4.1"/>'),
+  chevDown: SVG('<path d="M4 6l4 4 4-4"/>'),
+  chevLeft: SVG('<path d="M10 3.5L5.5 8 10 12.5"/>'),
+  chevRight: SVG('<path d="M6 4l4 4-4 4"/>'),
+  list: SVG('<path d="M5.5 4h7.5M5.5 8h7.5M5.5 12h7.5"/><circle cx="3" cy="4" r=".7" fill="currentColor" stroke="none"/><circle cx="3" cy="8" r=".7" fill="currentColor" stroke="none"/><circle cx="3" cy="12" r=".7" fill="currentColor" stroke="none"/>'),
+  send: SVG('<path d="M8 12.5V3.5M4.5 7L8 3.5 11.5 7"/>')
+};
+
+/* ================= data ================= */
+const PARTS = [
+  { title:'Board lanes and card model',
+    files:['Sources/Backroom/Tasks/Board.swift','Sources/Backroom/Tasks/TaskCards.swift'],
+    done:'Board self-test lists every task in its lane.',
+    effort:'low',
+    summary:'Added BoardLane and task grouping with counts per lane. Self-test passes.' },
+  { title:'Board view: kanban columns',
+    files:['Sources/Backroom/Tasks/BoardView.swift'],
+    done:'Board shows five columns and scrolls at 900 px wide.',
+    effort:'high',
+    summary:'Five columns that scroll at any width; cards show role and progress. Check passes.' },
+  { title:'Board chat panel (Triage)',
+    files:['Sources/Backroom/Tasks/BoardChat.swift','Sources/Backroom/Chat/ChatView.swift'],
+    done:'Triage panel docks beside the board and follows the selected task.',
+    effort:'high',
+    summary:'Docked the Triage panel beside the board; it follows the selected task.' },
+  { title:'Board manual page and self-test',
+    files:['docs/manual/board.md','Sources/Backroom/SelfTest/BoardSelfTest.swift'],
+    done:'Manual page and board self-test pass.',
+    effort:'low',
+    summary:'Added the manual page and a headless board self-test.' }
+];
+const TASK_TITLE = 'Board view with Triage panel';
+const CHECK_CMD = 'swift build && ./scripts/selftest BOARD';
+const CHECK_OUT = '$ swift build && ./scripts/selftest BOARD\nBuild complete! (4.6s)\n[BOARD] 5 lanes · 12 tasks\n[BOARD] all checks passed';
+
+const ASK = 'Add a board view for tasks, like the kanban on the project page, and a Triage chat panel beside it.';
+const APPROACH = "In 4 parts. I'll first give tasks lanes and counts, then draw the board as five columns, then dock a Triage panel that follows the selected task, then add the manual page and a self-test. Each part leaves the app building; I'll run the board self-test after every part.";
+const P1 = 'Part 1 of 4: Board lanes and card model';
+const A1 = 'Added BoardLane and task grouping by lane, with counts per lane. Board self-test passes. Nothing unsure.';
+const P2 = 'Part 2 of 4: Board view: kanban columns';
+const A2 = 'Drew the board as five columns that scroll at any width; cards show role and progress. Check passes. Unsure: the layout below 900 px — noted in the manual.';
+const P3 = 'Part 3 of 4: Board chat panel (Triage)';
+const A3 = 'Docked the Triage panel beside the board; it follows the selected task. Build and board self-test pass (+38 −6). Unsure: whether the panel should remember its width.';
+
+const TABS = [
+  { id:'proposed', label:'Proposed', note:'等开始' },
+  { id:'working',  label:'Working',  note:'进行中' },
+  { id:'review',   label:'Review',   note:'完成待确认' }
+];
+const SUBS = [
+  { id:'zero',    label:'Just started · 0 of 8 min · 0 of 150 lines' },
+  { id:'partway', label:'Partway · 5 of 8 min · 64 of 150 lines' }
+];
+const NOTES = {
+  proposed:'<b>Proposed · 等待开始</b> — 计划刚提出，默认展开（和现在一样）。点卡片任意位置可收起成紧凑进度条，再点展开。第 1 个 part 的段是橙色（等你按 Start）。Start 只是示意。',
+  working:'<b>Working · 进行中</b> — 第 3 个 part 进行中，卡片默认收起成一条可点击的进度条：4 段进度（1-2 已完成 ✓，第 3 段蓝色流动 = 当前，第 4 段空）+ 标题 + 时间/行数。点卡片任意位置展开看全部 4 个 part；当前 part 展开后有两条细进度条。用上面 Work sub-state 切换刚起步（0/0）和进行一半。',
+  review:'<b>Review · 完成待确认</b> — 第 3 个 part 已完成、等你确认：文件变更 +/− 和检查结果直接显示（点检查那行展开输出）；点卡片展开看全部 part，第 3 段是橙色 ✓（需要你）。Continue / Look at the changes / Undo 只是示意。'
+};
+
+const STATE = { tab:'working', sub:'partway', expanded:false, checkOpen:false };
+
+const MIN_LIMIT = 8, LINE_LIMIT = 150;
+
+function stateData() {
+  if (STATE.tab === 'proposed') return { state:'proposed', current:0, progress:null, result:null };
+  if (STATE.tab === 'working') {
+    const progress = STATE.sub === 'zero' ? { min:0, lines:0 } : { min:5, lines:64 };
+    return { state:'working', current:2, progress, result:null };
+  }
+  return { state:'review', current:2, progress:null,
+           result:{ files:2, added:38, deleted:6, check:{ ok:true, command:CHECK_CMD, output:CHECK_OUT } } };
+}
+
+/* ================= helpers ================= */
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pct = (v, max) => Math.max(0, Math.min(100, (v / max) * 100));
+
+function diffHTML(added, removed) {
+  let h = '';
+  if (added > 0) h += `<span class="mono diff-p">+${added}</span>`;
+  if (removed > 0) h += `<span class="mono diff-m">−${removed}</span>`;
+  return h;
+}
+
+/* ================= transcript ================= */
+function transcriptHTML(st) {
+  let msgs = [];
+  const you = t => msgs.push({ who:'you', text:t });
+  const agent = t => msgs.push({ who:'agent', text:t });
+  you(ASK); agent(APPROACH);
+  if (STATE.tab === 'proposed') {
+    return msgs.map(msgHTML).join('');
+  }
+  you(P1); agent(A1);
+  you(P2); agent(A2);
+  you(P3);
+  if (STATE.tab === 'working') {
+    msgs.push({ who:'working' });
+  } else {
+    agent(A3);
+  }
+  return msgs.map(msgHTML).join('');
+}
+function msgHTML(m) {
+  if (m.who === 'you') return `<div class="msg you"><div class="bubble">${esc(m.text)}</div></div>`;
+  if (m.who === 'working') return `<div class="msg agent"><div class="working-row"><span class="spinner sm"></span><span>Working…</span></div></div>`;
+  return `<div class="msg agent">${esc(m.text)}</div>`;
+}
+
+/* ================= plan card ================= */
+function stripHTML(st) {
+  return `<div class="strip" aria-hidden="true">` + PARTS.map((p, i) => {
+    const n = i + 1;
+    let cls = '', inner = n, tip = `Part ${n} of ${PARTS.length} · ${p.title}`;
+    if (i < st.current) { cls = 'done'; inner = IC.check; tip += ' · done'; }
+    else if (i === st.current) {
+      if (st.state === 'working') { cls = 'current'; tip += ' · working'; }
+      else if (st.state === 'review') { cls = 'waiting'; inner = IC.check; tip += ' · finished, waiting for you'; }
+      else { cls = 'waiting'; tip += ' · waits for you'; }
+    } else if (i > st.current) { tip += ' · next'; }
+    return `<span class="seg ${cls}" title="${esc(tip)}">${inner}</span>`;
+  }).join('') + `</div>`;
+}
+
+function headHTML(st) {
+  const total = PARTS.length;
+  const cur = PARTS[st.current];
+  let lead = '', title = '', meta = '';
+  if (st.state === 'proposed') {
+    lead = `<span class="lead" style="color:var(--secondary)">${IC.list}</span>`;
+    title = `<b>Plan</b> <span class="sub">· ${total} parts</span>`;
+    meta = `Part 1 of ${total} waits for you`;
+  } else if (st.state === 'working') {
+    lead = `<span class="lead"><span class="spinner sm"></span></span>`;
+    title = `Part ${st.current + 1} of ${total} · ${esc(cur.title)}`;
+    meta = `${st.progress.min} of ${MIN_LIMIT} min · ${st.progress.lines} of ${LINE_LIMIT} lines`;
+  } else {
+    lead = `<span class="lead" style="color:#2F9E63">${IC.checkCircle}</span>`;
+    title = `<b>Part ${st.current + 1} of ${total} is finished</b>`;
+    const r = st.result;
+    meta = `${r.files} file${r.files === 1 ? '' : 's'} changed ${diffHTML(r.added, r.deleted)}`;
+  }
+  return `<div class="phead">
+    ${lead}
+    <div class="phead-title">${title}</div>
+    <div class="phead-meta">${meta}</div>
+    <span class="chevchip" title="${STATE.expanded ? 'Hide the plan' : 'Show all parts'}" aria-hidden="true">${IC.chevDown}</span>
+  </div>`;
+}
+
+function barsHTML(prog, idle) {
+  const tP = pct(prog.min, MIN_LIMIT), lP = pct(prog.lines, LINE_LIMIT);
+  return `<div class="bars">
+      <div class="bar-item">
+        <div class="bar-label"><span>Time</span><span>${prog.min} of ${MIN_LIMIT} min</span></div>
+        <div class="bar ${idle ? 'idle' : ''}">${idle ? '' : `<i style="width:${tP}%"></i>`}</div>
+      </div>
+      <div class="bar-item">
+        <div class="bar-label"><span>Lines</span><span>${prog.lines} of ${LINE_LIMIT} lines</span></div>
+        <div class="bar ${idle ? 'idle' : ''}">${idle ? '' : `<i style="width:${lP}%"></i>`}</div>
+      </div>
+    </div>
+    <div class="bars-cap">${idle ? 'Nothing changed yet — the part counts from the first edit.' : 'Then it checks its own work.'}</div>`;
+}
+
+function checkHTML(check) {
+  const open = STATE.checkOpen;
+  return `<button class="checkbtn ${open ? 'open' : ''}" data-act="toggle-check" aria-expanded="${open}">
+      <span class="chk-ic ${check.ok ? 'ok' : ''}">${check.ok ? IC.checkCircle : SVG('<circle cx="8" cy="8" r="6"/><path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4"/>')}</span>
+      <span>${check.ok ? 'Check passed' : 'Check failed'}</span>
+      <span class="cmd">${esc(check.command)}</span>
+      <span class="chchev">${IC.chevRight}</span>
+    </button>
+    ${open ? `<div class="checkout" data-stop="1">${esc(check.output)}</div>` : ''}`;
+}
+
+function partRowHTML(i, st) {
+  const p = PARTS[i];
+  const n = i + 1;
+  const isDone = i < st.current || (i === st.current && st.state === 'review');
+  const isCur = i === st.current;
+  let badge = '', rowCls = '';
+  if (isDone) {
+    badge = `<span class="pbadge ${isCur && st.state === 'review' ? 'waiting' : 'done'}">${IC.check}</span>`;
+    rowCls = isCur ? 'cur' : 'isdone';
+  } else if (isCur && st.state === 'working') {
+    badge = `<span class="pbadge cur"><span class="spinner sm"></span></span>`;
+    rowCls = 'cur';
+  } else if (isCur && st.state === 'proposed') {
+    badge = `<span class="pbadge waiting">${n}</span>`;
+    rowCls = '';
+  } else {
+    badge = `<span class="pbadge num">${n}</span>`;
+  }
+
+  let body = `<div class="ptitle"><span>${esc(p.title)}</span>${p.effort !== 'low' ? `<span class="effort" title="The agent expects this part to be hard">thinks more</span>` : ''}</div>`;
+  if (p.files.length) body += `<div class="pfiles" title="${esc(p.files.join('\n'))}">${esc(p.files.join(', '))}</div>`;
+
+  if (isDone) {
+    if (p.summary) body += `<div class="summary">${esc(p.summary)}</div>`;
+    if (isCur && st.state === 'review') {
+      const r = st.result;
+      body += `<div class="result-row"><span>${r.files} file${r.files === 1 ? '' : 's'} changed</span>${diffHTML(r.added, r.deleted)}</div>`;
+      if (r.check) body += `<div class="result-row">${checkHTML(r.check)}</div>`;
+    }
+  } else if (isCur && st.state === 'working') {
+    const idle = st.progress.min === 0 && st.progress.lines === 0;
+    body += barsHTML(st.progress, idle);
+    body += `<div class="criteria"><b>Finished when:</b> ${esc(p.done)}</div>`;
+  } else {
+    body += `<div class="criteria"><b>Finished when:</b> ${esc(p.done)}</div>`;
+  }
+  return `<div class="part ${rowCls}">${badge}<div class="pbody">${body}</div></div>`;
+}
+
+function actionsHTML(st) {
+  if (st.state === 'proposed') {
+    return `<div class="actions">
+        <button class="btn-prominent" data-act="toast" data-msg="Preview only — Start begins Part 1">Start</button>
+      </div>
+      <div class="foot-note">Or write below what should be different.</div>`;
+  }
+  if (st.state === 'working') {
+    if (STATE.expanded) return '';
+    return '';
+  }
+  const r = st.result;
+  const next = PARTS[st.current + 1];
+  return `<div class="actions">
+      <button class="btn-prominent" data-act="toast" data-msg="Preview only — Continue starts Part ${st.current + 2}: ${esc(next.title)}">Continue</button>
+      <button class="btn-soft" data-act="toast" data-msg="Preview only — Look at the changes">Look at the changes</button>
+      <button class="btn-soft" data-act="toast" data-msg="Preview only — Undo this part">Undo this part</button>
+    </div>
+    <div class="foot-note">Next: ${esc(next.title)}. Or write below what should be different.</div>`;
+}
+
+function cardHTML(st) {
+  const expanded = STATE.expanded;
+  let html = stripHTML(st) + headHTML(st);
+  if (expanded) {
+    html += `<div class="parts">` + PARTS.map((_, i) => partRowHTML(i, st)).join('') + `</div>`;
+  } else if (st.state === 'review' && st.result && st.result.check) {
+    html += `<div class="result-row">${checkHTML(st.result.check)}</div>`;
+  } else if (st.state === 'working' && !expanded) {
+    // compact: keep just the strip + title + numbers; chevron shows the rest
+  }
+  html += actionsHTML(st);
+  return html;
+}
+
+/* ================= task view ================= */
+function taskStateMeta(st) {
+  if (st.state === 'working') return { label:'Working', cls:'working', dot:'working' };
+  return { label:'Needs you', cls:'needs', dot:'unread' };
+}
+
+function render() {
+  // tabs + sub state
+  document.getElementById('tabs').innerHTML = TABS.map(t =>
+    `<button class="tabbtn ${STATE.tab === t.id ? 'active' : ''}" data-tab="${t.id}" role="tab" aria-selected="${STATE.tab === t.id}">${t.label}<span class="tn">${t.note}</span></button>`
+  ).join('');
+  const subrow = document.getElementById('subrow');
+  if (STATE.tab === 'working') {
+    subrow.hidden = false;
+    document.getElementById('subtabs').innerHTML = SUBS.map(s =>
+      `<button class="subbtn ${STATE.sub === s.id ? 'active' : ''}" data-sub="${s.id}">${s.label}</button>`
+    ).join('');
+  } else {
+    subrow.hidden = true;
+  }
+  document.getElementById('note').innerHTML = NOTES[STATE.tab];
+
+  const draft = (document.getElementById('composerInput') || {}).value || '';
+  const st = stateData();
+  const meta = taskStateMeta(st);
+  const diff = `<span class="mono diff-p">+52</span> <span class="mono diff-m">−18</span>`;
+  const content = document.getElementById('content');
+  content.innerHTML = `
+    <div class="task-head">
+      <button class="backbtn" data-act="toast" data-msg="Preview only — back to the project's chat">${IC.chevLeft}<span>Chat</span></button>
+      <div class="th-main">
+        <div class="th-title">${esc(TASK_TITLE)}</div>
+        <div class="th-state ${meta.cls}"><span class="dot ${meta.dot}"></span><span>${meta.label}</span></div>
+      </div>
+      <button class="btn-soft" data-act="toast" data-msg="Preview only — DeepSeek V4">DeepSeek V4 ▾</button>
+      <button class="btn-soft" data-act="toast" data-msg="Preview only — Changes">Changes ${diff}</button>
+    </div>
+    <div class="chat">
+      <div class="chat-scroll" id="chatScroll">${transcriptHTML(st)}</div>
+      <div class="cardwrap">
+        <div class="plan-card ${STATE.expanded ? 'expanded' : ''}" id="planCard" role="button" tabindex="0"
+             aria-expanded="${STATE.expanded}" aria-label="${STATE.expanded ? 'Hide the plan' : 'Show all parts'}">
+          ${cardHTML(st)}
+        </div>
+      </div>
+      <div class="composer-wrap">
+        <div class="composer">
+          <input id="composerInput" placeholder="Write to the task…" autocomplete="off">
+          <button class="send" data-act="send" title="Send">${IC.send}</button>
+        </div>
+      </div>
+    </div>`;
+  const sc = document.getElementById('chatScroll');
+  if (sc) sc.scrollTop = sc.scrollHeight;
+  const inp = document.getElementById('composerInput');
+  if (inp) inp.value = draft;
+}
+
+/* ================= events ================= */
+let toastTimer = null;
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 2100);
+}
+
+function toggleCard() {
+  STATE.expanded = !STATE.expanded;
+  render();
+  const card = document.getElementById('planCard');
+  if (card) card.focus({ preventScroll:true });
+}
+
+function switchTab(id) {
+  if (STATE.tab === id) return;
+  STATE.tab = id;
+  STATE.checkOpen = false;
+  // Proposed opens the full plan (as today); Working and Review start compact.
+  STATE.expanded = (id === 'proposed');
+  render();
+}
+
+document.addEventListener('click', (e) => {
+  const tabEl = e.target.closest('[data-tab]');
+  if (tabEl) { switchTab(tabEl.dataset.tab); return; }
+  const subEl = e.target.closest('[data-sub]');
+  if (subEl) { STATE.sub = subEl.dataset.sub; render(); return; }
+  if (e.target.closest('.checkout')) return; // allow selecting check output
+  const actEl = e.target.closest('[data-act]');
+  if (actEl) {
+    const act = actEl.dataset.act;
+    if (act === 'toggle-check') { STATE.checkOpen = !STATE.checkOpen; render(); return; }
+    if (act === 'send') {
+      const inp = document.getElementById('composerInput');
+      if (inp && inp.value.trim()) { showToast('Preview only — message not sent'); inp.value = ''; }
+      return;
+    }
+    if (act === 'toast') { showToast(actEl.dataset.msg || 'Preview only'); return; }
+  }
+  const card = e.target.closest('#planCard');
+  if (card) toggleCard();
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.id === 'composerInput') {
+    e.preventDefault();
+    const btn = document.querySelector('[data-act="send"]');
+    if (btn) btn.click();
+    return;
+  }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.id === 'planCard') {
+    e.preventDefault();
+    toggleCard();
+  }
+});
+
+/* ================= init ================= */
+STATE.expanded = false;
+render();
+</script>
+</body>
+</html>

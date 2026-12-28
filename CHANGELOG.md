@@ -5,6 +5,16 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Added
+- The task's plan is now a progress card above the input: while a part runs it folds to one
+  compact row — a segmented strip (done parts checked, the current one highlighted with a moving
+  gleam, the rest empty), the part's title, and its time/lines used — and a click anywhere on the
+  header opens it to every part (title, effort, files, what a finished part did, the current
+  part's time and lines bars, and the review's files +/− and check output). A new plan opens by
+  default, starting its part folds it back to the compact row, and the fold, chevron, bars and
+  gleam move with short, non-bouncy ease (instant under Reduce Motion). The look is archived in
+  `docs/design/task-plan-progress.html`.
+
 ### Changed
 - Projects now switch through a row of tabs across the top of the window (General first, then each
   project): one click turns the whole window to it, the active tab is a white pill with a blue

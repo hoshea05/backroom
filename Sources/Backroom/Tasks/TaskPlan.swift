@@ -10,6 +10,8 @@ struct TaskPlan: Codable, Equatable {
         /// How to tell that it is finished.
         var done = ""
         var effort = Thinking.low
+        /// What the agent said it did when the part ended. Optional so older saved plans still read.
+        var summary: String? = nil
 
         /// "Sources/App.swift", "Tests/" and "docs/*.md" all count. `path` may be absolute.
         func covers(_ path: String) -> Bool {
@@ -94,6 +96,8 @@ struct TaskPlan: Codable, Equatable {
 
     mutating func begin(_ index: Int, before tree: String) {
         current = index
+        // A part that runs again writes a new summary.
+        if parts.indices.contains(index) { parts[index].summary = nil }
         before = tree
         state = .working
         result = nil

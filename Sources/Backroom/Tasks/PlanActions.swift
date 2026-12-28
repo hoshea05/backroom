@@ -144,6 +144,7 @@ extension AppStore {
         defer { refreshTaskState(id) }
         guard let t = task(id), t.phase == .active, var plan = t.plan, plan.state == .working, let s = liveTaskSession(t),
               !s.isThinking, !taskBusy.contains(id) else { return }
+        let summary = lastWords(of: s).map { String($0.prefix(1200)) }
         guard case .success(var r) = found else {
             if case .failure(let e) = found { notice = "The changes of this part cannot be read.\n\n\(e.localizedDescription)" }
             updateTask(id) { $0.plan?.state = .review; $0.plan?.result = nil }
@@ -152,6 +153,8 @@ extension AppStore {
         let changed = plan.result?.tree != r.tree
         // An answer to Backroom counts too, even if no file had to change.
         let looked = changed || plan.asked
+        // What the agent said about the work stays on the part for the plan card.
+        if looked, let summary, plan.parts.indices.contains(plan.current) { plan.parts[plan.current].summary = summary }
         plan.asked = false
         switch outcome {
         case .finished: if looked { r.stopped = nil }
