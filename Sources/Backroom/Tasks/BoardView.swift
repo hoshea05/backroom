@@ -1,5 +1,5 @@
 import SwiftUI
-import UniformTypeIdentifiers
+import AppKit
 
 /// A project's board: a kanban of every task and everything that is still to do. Its columns
 /// are the sidebar's lanes. The timeline is always there (a slim hint until there are dates);
@@ -9,6 +9,7 @@ struct BoardView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openWindow) private var openWindow
     @Environment(\.textZoom) private var zoom
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let project: Project
     @State private var adding = ""
     @FocusState private var addingFocused: Bool
@@ -17,19 +18,32 @@ struct BoardView: View {
     @State private var detail: UUID?
     @State private var timelineCollapsed = false
     @AppStorage("timelineSpan") private var span = TimeSpan.fit
-    @State private var dropColumn: BoardRow.Column?
-    @State private var autoScrollEdge = 0
-    @State private var columnFrames: [BoardRow.Column: CGRect] = [:]
-    @State private var draggedID: UUID?
     /// The board's chat panel is open by default and remembered across launches.
     @AppStorage("boardChatOpen") private var boardChatOpen = true
+    /// The width the owner dragged the docked board chat to, remembered across launches.
+    @AppStorage("boardChatWidth") private var boardChatWidth = Double(BoardChatPane.defaultWidth)
+    // Pointer-driven card dragging: the lifted card follows the pointer, the target column shows
+    // a dashed gap where it will land, and the board scrolls at its sides.
+    @State private var drag: CardDrag?
+    @State private var dragPointer: CGPoint = .zero
+    @State private var dragOrigin: CGPoint = .zero
+    @State private var settling = false
+    @State private var dropTarget: BoardRow.Column?
+    @State private var dropEdge = 0
+    @State private var edgeTask: Task<Void, Never>?
+    @State private var columnFrames: [BoardRow.Column: CGRect] = [:]
+    @State private var cardFrames: [UUID: CGRect] = [:]
+    @State private var viewportFrame: CGRect = .zero
+    @State private var dropGapFrame: CGRect = .zero
 
     private var theme: AppTheme { .of(colorScheme) }
 
     var body: some View {
         GeometryReader { geo in
-            let below = boardChatOpen && geo.size.width < 850
-            let boardWidth = boardChatOpen && !below ? geo.size.width - chatSideWidth : geo.size.width
+            let below = boardChatOpen && geo.size.width < BoardChatPane.dockBelowWidth
+            let sideWidth = BoardChatPane.clamp(CGFloat(boardChatWidth), available: geo.size.width)
+            let boardWidth = boardChatOpen && !below
+                ? geo.size.width - sideWidth - BoardChatPane.handleWidth : geo.size.width
             Group {
                 if below {
                     VStack(spacing: 0) {
@@ -41,8 +55,11 @@ struct BoardView: View {
                     HStack(spacing: 0) {
                         boardContent(store.boardRows(project.id), size: CGSize(width: boardWidth, height: geo.size.height))
                         if boardChatOpen {
-                            Divider()
-                            chatSide
+                            BoardChatResizeHandle(theme: theme, width: sideWidth, available: geo.size.width,
+                                                  onChange: { boardChatWidth = Double($0) })
+                                .frame(width: BoardChatPane.handleWidth)
+                                .frame(maxHeight: .infinity)
+                            chatSide(width: sideWidth)
                         }
                     }
                 }
@@ -50,16 +67,17 @@ struct BoardView: View {
         }
         .background(ThemedBackground(theme: theme))
         .modifier(PageToolbar(project: project))
+        .onDisappear { cancelDrag() }
+        .onChange(of: project.id) { _, _ in cancelDrag() }
     }
 
     /// The chat panel docks beside the board on wide windows, below it on narrow ones.
-    private let chatSideWidth: CGFloat = 320
     private let chatBottomHeight: CGFloat = 190
 
-    @ViewBuilder private var chatSide: some View {
+    @ViewBuilder private func chatSide(width: CGFloat) -> some View {
         if let session = store.boardChatSession(project.id) {
             BoardChatPanel(session: session, project: project) { boardChatOpen = false }
-                .frame(width: chatSideWidth)
+                .frame(width: width)
         }
     }
 
@@ -70,16 +88,12 @@ struct BoardView: View {
         }
     }
 
-    /// The smallest width a column keeps before the board scrolls sideways instead of clipping.
-    private var minColumn: CGFloat { 118 * CGFloat(zoom) }
-
     private func boardContent(_ rows: [BoardRow], size: CGSize) -> some View {
-        let side: CGFloat = 16
-        let gap: CGFloat = 8
-        let viewport = size.width - side * 2
-        let fit = (viewport - gap * 4) / 5
-        let columnWidth = max(minColumn, fit)
-        let scrolling = columnWidth * 5 + gap * 4 > viewport
+        let side = BoardLayout.sidePadding
+        let gap = BoardLayout.gap
+        let metrics = BoardLayout.metrics(width: size.width, zoom: CGFloat(zoom))
+        let columnWidth = metrics.columnWidth
+        let scrolling = metrics.scrolling
         let dated = rows.filter { $0.item?.due != nil }.count
         let timelineCap = size.height * 0.35
         return VStack(alignment: .leading, spacing: 10) {
@@ -89,11 +103,15 @@ struct BoardView: View {
             }
             timeline(rows, dated: dated, cap: timelineCap)
             if rows.isEmpty { emptyBoard }
-            columns(rows, width: columnWidth, gap: gap, viewportWidth: viewport)
+            columns(rows, width: columnWidth, gap: gap)
                 .frame(maxHeight: .infinity)
         }
         .padding(.horizontal, side).padding(.vertical, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .coordinateSpace(name: BoardSpace.board)
+        .onPreferenceChange(CardFramesKey.self) { cardFrames = $0 }
+        .onPreferenceChange(DropGapKey.self) { dropGapFrame = $0 }
+        .overlay(alignment: .topLeading) { dragOverlay }
     }
 
     @ViewBuilder private func timeline(_ rows: [BoardRow], dated: Int, cap: CGFloat) -> some View {
@@ -132,30 +150,33 @@ struct BoardView: View {
 
     private func header(scrolling: Bool) -> some View {
         let busy = store.triageSelection(project.id).flatMap { store.chatState($0) } == .working
-        return HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Board").ui(24, .semibold).foregroundStyle(theme.text)
-                Text("Triage keeps this list from the work and from what you say.").ui(12).foregroundStyle(theme.secondary)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Board").ui(24, .semibold).foregroundStyle(theme.text)
+                    Text("Triage keeps this list from the work and from what you say.").ui(12).foregroundStyle(theme.secondary)
+                }
+                Spacer(minLength: 8)
+                if busy {
+                    ProgressView().controlSize(.small)
+                    Text("Triage is at work").ui(12).foregroundStyle(theme.secondary)
+                }
+                BoardActionButton(title: "Weekly Report", theme: theme) { openWindow(id: "week") }
+                    .help("A draft of the project's week on one page")
+                BoardActionButton(title: "Bring up to date", theme: theme, disabled: busy) { store.refreshBoard(project.id) }
+                    .help("Triage compares the list with your conversation, the tasks and the project's files. Costs one message.")
+                BoardActionButton(title: boardChatOpen ? "Board coordinator" : "Ask the coordinator", theme: theme,
+                                  icon: "bubble.left.and.bubble.right", chat: true, active: boardChatOpen) {
+                    boardChatOpen.toggle()
+                }
+                .help(boardChatOpen ? "Hide the board coordinator" : "Ask the board coordinator to arrange the board")
             }
-            Spacer(minLength: 8)
             if scrolling {
                 Label("Scroll sideways for all five columns", systemImage: "arrow.left.and.right")
                     .labelStyle(.titleAndIcon).ui(11).foregroundStyle(theme.secondary)
+                    .lineLimit(1)
                     .help("The window is too narrow for five readable columns; the board scrolls sideways instead of clipping.")
             }
-            if busy {
-                ProgressView().controlSize(.small)
-                Text("Triage is at work").ui(12).foregroundStyle(theme.secondary)
-            }
-            BoardActionButton(title: "Weekly Report", theme: theme) { openWindow(id: "week") }
-                .help("A draft of the project's week on one page")
-            BoardActionButton(title: "Bring up to date", theme: theme, disabled: busy) { store.refreshBoard(project.id) }
-                .help("Triage compares the list with your conversation, the tasks and the project's files. Costs one message.")
-            BoardActionButton(title: boardChatOpen ? "Board coordinator" : "Ask the coordinator", theme: theme,
-                              icon: "bubble.left.and.bubble.right", chat: true, active: boardChatOpen) {
-                boardChatOpen.toggle()
-            }
-            .help(boardChatOpen ? "Hide the board coordinator" : "Ask the board coordinator to arrange the board")
         }
     }
 
@@ -188,15 +209,15 @@ struct BoardView: View {
 
     // MARK: Columns
 
-    private func columns(_ rows: [BoardRow], width: CGFloat, gap: CGFloat, viewportWidth: CGFloat) -> some View {
+    private func columns(_ rows: [BoardRow], width: CGFloat, gap: CGFloat) -> some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: true) {
                 HStack(alignment: .top, spacing: gap) {
                     ForEach(BoardRow.Column.allCases, id: \.self) { column in
                         let count = rows.filter { $0.column == column }.count
                         KanbanColumn(title: column.rawValue, count: count, theme: theme,
-                                     targeted: dropColumn == column) {
-                            ForEach(list(column, rows)) { row in card(row) }
+                                     targeted: dropTarget == column) {
+                            columnCards(column, rows: rows, width: width, proxy: proxy)
                         } footer: {
                             footer(column, count)
                         }
@@ -204,7 +225,7 @@ struct BoardView: View {
                         .frame(maxHeight: .infinity, alignment: .top)
                         .background(GeometryReader { g in
                             Color.clear.preference(key: ColumnFramesKey.self,
-                                                   value: [column: g.frame(in: .named(BoardSpace.scroll))])
+                                                   value: [column: g.frame(in: .named(BoardSpace.board))])
                         })
                         .id(column)
                     }
@@ -212,17 +233,26 @@ struct BoardView: View {
                 .frame(maxHeight: .infinity, alignment: .top)
                 .padding(.bottom, 8)
             }
-            .coordinateSpace(name: BoardSpace.scroll)
             .scrollIndicators(.visible)
+            .background(GeometryReader { g in
+                Color.clear.preference(key: ViewportFrameKey.self, value: g.frame(in: .named(BoardSpace.board)))
+            })
             .onPreferenceChange(ColumnFramesKey.self) { columnFrames = $0 }
-            .onDrop(of: [UTType.boardCard], delegate: BoardDropDelegate(
-                viewportWidth: viewportWidth,
-                frames: { columnFrames },
-                setTarget: { dropColumn = $0 },
-                edge: { dir in autoscroll(dir, proxy: proxy) },
-                perform: { column in dropDragged(to: column) }))
+            .onPreferenceChange(ViewportFrameKey.self) { viewportFrame = $0 }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// The cards of one column, with the dashed gap where a dragged card will land.
+    @ViewBuilder private func columnCards(_ column: BoardRow.Column, rows: [BoardRow], width: CGFloat, proxy: ScrollViewProxy) -> some View {
+        let items = list(column, rows)
+        let compact = BoardLayout.isCompact(columnWidth: width, zoom: CGFloat(zoom))
+        let gapIndex = dropGapIndex(for: column, rows: rows)
+        ForEach(Array(items.enumerated()), id: \.element.id) { index, row in
+            if gapIndex == index { dropGap }
+            card(row, compact: compact, proxy: proxy)
+        }
+        if let gapIndex, gapIndex >= items.count { dropGap }
     }
 
     /// A column's rows in the order it shows them.
@@ -259,14 +289,16 @@ struct BoardView: View {
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(addingFocused ? theme.accent : (theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08))))
     }
 
-    private func card(_ row: BoardRow) -> some View {
-        BoardCard(row: row, theme: theme,
-                  open: { open(row) },
-                  openDetail: { dating = nil; detail = row.id },
-                  toggle: { toggle(row) },
-                  setDates: { detail = nil; dating = row.id },
-                  saveNote: { saveNote($0, on: row) },
-                  menu: { menu(row) })
+    private func card(_ row: BoardRow, compact: Bool, proxy: ScrollViewProxy) -> some View {
+        let source = drag?.id == row.id
+        let draggable = row.task == nil && row.item != nil
+        return BoardCard(row: row, theme: theme, compact: compact,
+                         open: { open(row) },
+                         openDetail: { dating = nil; detail = row.id },
+                         toggle: { toggle(row) },
+                         setDates: { detail = nil; dating = row.id },
+                         saveNote: { saveNote($0, on: row) },
+                         menu: { menu(row) })
             .popover(isPresented: Binding(get: { dating == row.id }, set: { if !$0 { dating = nil } }), arrowEdge: .bottom) { dateEditor(row) }
             .popover(isPresented: Binding(get: { detail == row.id }, set: { if !$0 { detail = nil } }), arrowEdge: .bottom) {
                 BoardItemEditor(row: row, theme: theme,
@@ -275,8 +307,18 @@ struct BoardView: View {
                                 remove: { if let item = row.item { store.removeFromBoard(item, in: project.id); detail = nil } })
             }
             .contextMenu { menu(row) }
-            .modifier(BoardDrag(item: row.task == nil ? row.item.map { BoardDragItem(id: $0.id) } : nil,
-                                onBegin: { draggedID = row.item?.id }))
+            .background(GeometryReader { g in
+                Color.clear.preference(key: CardFramesKey.self, value: [row.id: g.frame(in: .named(BoardSpace.board))])
+            })
+            .opacity(source ? 0.32 : 1)
+            .overlay {
+                if source {
+                    RoundedRectangle(cornerRadius: 9)
+                        .strokeBorder(theme.accent.opacity(0.75), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                        .allowsHitTesting(false)
+                }
+            }
+            .modifier(CardDragGesture(enabled: draggable, drag: dragGesture(for: row, compact: compact, proxy: proxy)))
     }
 
     /// A thing on the list moves between Later and Done; a task opens.
@@ -289,31 +331,163 @@ struct BoardView: View {
         store.setNote(text, on: row, in: project.id)
     }
 
-    private func dropDragged(to column: BoardRow.Column) -> Bool {
-        defer { draggedID = nil }
-        guard let id = draggedID else { return false }
-        return drop([BoardDragItem(id: id)], to: column)
+    // MARK: Dragging cards
+
+    /// The lifted card that follows the pointer while a Later or Done card is dragged.
+    @ViewBuilder private var dragOverlay: some View {
+        if let d = drag {
+            BoardCard(row: d.row, theme: theme, compact: d.compact,
+                      open: {}, openDetail: {}, toggle: {}, setDates: {}, saveNote: { _ in },
+                      menu: { EmptyView() })
+                .frame(width: d.size.width)
+                .scaleEffect(settling ? 1 : 1.03)
+                .shadow(color: Color.black.opacity(settling ? 0.08 : 0.20),
+                        radius: settling ? 2 : 12, x: 0, y: settling ? 1 : 6)
+                .offset(x: dragOrigin.x, y: dragOrigin.y)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
-    /// While a card is held at the side of the board, brings the column it is dragged to into view.
-    private func autoscroll(_ dir: Int, proxy: ScrollViewProxy) {
-        guard dir != 0 else { autoScrollEdge = 0; return }
-        guard autoScrollEdge != dir else { return }
-        autoScrollEdge = dir
-        let target: BoardRow.Column = dir > 0 ? .done : .later
-        withAnimation(.easeInOut(duration: 0.22)) {
+    private func dragGesture(for row: BoardRow, compact: Bool, proxy: ScrollViewProxy) -> some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .named(BoardSpace.board))
+            .onChanged { value in
+                guard !settling else { return }
+                if drag == nil {
+                    let frame = cardFrames[row.id] ?? CGRect(origin: value.startLocation, size: .zero)
+                    let grab = CGPoint(x: value.startLocation.x - frame.minX, y: value.startLocation.y - frame.minY)
+                    drag = CardDrag(id: row.id, row: row, compact: compact, size: frame.size,
+                                    grab: grab, origin: frame.origin)
+                    dragOrigin = frame.origin
+                }
+                guard drag?.id == row.id else { return }
+                moveDrag(value.location, proxy: proxy)
+            }
+            .onEnded { value in
+                guard drag?.id == row.id else { return }
+                endDrag(value.location)
+            }
+    }
+
+    private func moveDrag(_ point: CGPoint, proxy: ScrollViewProxy) {
+        dragPointer = point
+        if let d = drag {
+            dragOrigin = CGPoint(x: point.x - d.grab.x, y: point.y - d.grab.y)
+        }
+        refreshTarget()
+        refreshEdge(proxy: proxy)
+    }
+
+    /// The column the lifted card would land in right now, if it takes cards.
+    private func refreshTarget() {
+        guard let d = drag else {
+            if dropTarget != nil { dropTarget = nil }
+            return
+        }
+        let column = BoardDrop.column(at: dragPointer, frames: columnFrames)
+        let target = column.flatMap { c -> BoardRow.Column? in
+            BoardDrop.landingIndex(of: d.row, in: c, rows: store.boardRows(project.id)) != nil ? c : nil
+        }
+        if target != dropTarget { dropTarget = target }
+    }
+
+    private func dropGapIndex(for column: BoardRow.Column, rows: [BoardRow]) -> Int? {
+        guard let d = drag, dropTarget == column else { return nil }
+        return BoardDrop.landingIndex(of: d.row, in: column, rows: rows)
+    }
+
+    /// While a card is held at a side of the board, scrolls a column at a time toward it.
+    private func refreshEdge(proxy: ScrollViewProxy) {
+        guard viewportFrame.width > 0 else { return }
+        let dir = BoardDrop.edge(x: dragPointer.x - viewportFrame.minX, width: viewportFrame.width)
+        guard dir != dropEdge else { return }
+        dropEdge = dir
+        edgeTask?.cancel()
+        edgeTask = nil
+        guard dir != 0 else { return }
+        stepScroll(dir, proxy: proxy)
+        edgeTask = Task { @MainActor in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 280_000_000)
+                guard !Task.isCancelled, dropEdge == dir, drag != nil else { break }
+                stepScroll(dir, proxy: proxy)
+                refreshTarget()
+            }
+        }
+    }
+
+    private func stepScroll(_ dir: Int, proxy: ScrollViewProxy) {
+        let target: BoardRow.Column?
+        if dir > 0 {
+            target = BoardRow.Column.allCases.first { c in
+                guard let f = columnFrames[c] else { return false }
+                return f.maxX > viewportFrame.maxX + 1
+            }
+        } else {
+            target = BoardRow.Column.allCases.last { c in
+                guard let f = columnFrames[c] else { return false }
+                return f.minX < viewportFrame.minX - 1
+            }
+        }
+        guard let target else { return }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
             proxy.scrollTo(target, anchor: dir > 0 ? .trailing : .leading)
         }
     }
 
-    /// Takes a dropped card into Later or Done. Only things on the list move; a task's column
-    /// follows its work.
-    private func drop(_ items: [BoardDragItem], to column: BoardRow.Column) -> Bool {
-        guard column == .later || column == .done, let id = items.first?.id,
-              let row = store.boardRows(project.id).first(where: { $0.task == nil && $0.item?.id == id }),
-              row.column != column else { return false }
-        store.moveOnBoard(row, to: column, in: project.id)
-        return true
+    private func endDrag(_ point: CGPoint) {
+        edgeTask?.cancel()
+        edgeTask = nil
+        dropEdge = 0
+        guard let d = drag else { dropTarget = nil; return }
+        dragPointer = point
+        refreshTarget()
+        let gapValid = dropTarget != nil && dropGapFrame.width > 0
+        let target = gapValid ? dropTarget : nil
+        let destination = gapValid ? dropGapFrame.origin : (cardFrames[d.id]?.origin ?? d.origin)
+        let finish: () -> Void = {
+            guard drag?.id == d.id else { return }
+            if let target { store.moveOnBoard(d.row, to: target, in: project.id) }
+            drag = nil
+            settling = false
+            dropTarget = nil
+            dropGapFrame = .zero
+        }
+        if reduceMotion {
+            finish()
+        } else {
+            withAnimation(.easeOut(duration: 0.16)) {
+                settling = true
+                dragOrigin = destination
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { finish() }
+        }
+    }
+
+    private func cancelDrag() {
+        edgeTask?.cancel()
+        edgeTask = nil
+        dropEdge = 0
+        guard drag != nil else { return }
+        drag = nil
+        settling = false
+        dropTarget = nil
+        dropGapFrame = .zero
+    }
+
+    /// The dashed gap in the column a dragged card will drop into.
+    private var dropGap: some View {
+        RoundedRectangle(cornerRadius: 9)
+            .fill(theme.accent.opacity(theme.dark ? 0.10 : 0.07))
+            .overlay(RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                .foregroundStyle(theme.accent.opacity(0.8)))
+            .frame(height: max(36, drag?.size.height ?? 52))
+            .background(GeometryReader { g in
+                Color.clear.preference(key: DropGapKey.self, value: g.frame(in: .named(BoardSpace.board)))
+            })
+            .transition(.opacity)
+            .accessibilityHidden(true)
     }
 
     private func open(_ row: BoardRow) {
@@ -361,7 +535,7 @@ private struct BoardActionButton: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 if let icon { Image(systemName: icon).ui(12).accessibilityHidden(true) }
-                Text(title).ui(12, chat ? .semibold : .regular)
+                Text(title).ui(12, chat ? .semibold : .regular).lineLimit(1)
             }
             .foregroundStyle(foreground)
             .padding(.horizontal, 12).padding(.vertical, 5)
@@ -439,7 +613,7 @@ private struct KanbanColumn<Content: View, Footer: View>: View {
         .background(RoundedRectangle(cornerRadius: 12).fill(theme.dark ? Color.white.opacity(0.035) : Color.black.opacity(0.025)))
         .overlay(RoundedRectangle(cornerRadius: 12)
             .stroke(targeted ? theme.accent : theme.dark ? Color.white.opacity(0.07) : Color.black.opacity(0.07), lineWidth: targeted ? 2 : 1))
-        .animation(.easeOut(duration: 0.12), value: targeted)
+        .animation(Motion.quick, value: targeted)
     }
 }
 
@@ -450,6 +624,7 @@ private struct KanbanColumn<Content: View, Footer: View>: View {
 private struct BoardCard<MenuContent: View>: View {
     let row: BoardRow
     let theme: AppTheme
+    let compact: Bool
     let open: () -> Void
     let openDetail: () -> Void
     let toggle: () -> Void
@@ -526,30 +701,40 @@ private struct BoardCard<MenuContent: View>: View {
     }
 
     private var cardBody: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             titleRow
             meta
             if editingNote {
                 noteEditor
             } else if !detailText.isEmpty {
-                Text(detailText).ui(11.5).foregroundStyle(theme.secondary).lineLimit(3).truncationMode(.tail)
+                Text(detailText).ui(11.5).foregroundStyle(theme.secondary).lineLimit(2).truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .help(TooltipText.short(detailText))
             }
         }
-        .padding(.horizontal, 9).padding(.vertical, 7)
+        .padding(.horizontal, 9).padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .topTrailing) {
+            if !editingNote {
+                tools.padding(.top, 6).padding(.trailing, 7)
+            }
+        }
     }
 
-    /// The dot on a task, a green check on a done item, a hollow ring on a Later item. The title
-    /// takes the room that is left, so the number pill and the card's actions sit at the top right.
+    private var toolsVisible: Bool { (hover || focused) && !editingNote }
+
+    /// The dot on a task, a green check on a done item, a hollow ring on a Later item. The icon
+    /// and title take the row; the number pill stays on one line at the top right, and the hover
+    /// tools float over it instead of taking room from the title.
     private var titleRow: some View {
         HStack(alignment: .top, spacing: 6) {
             icon
-            Text(row.title).ui(12.5, .medium).foregroundStyle(theme.text).lineLimit(2)
+            Text(row.title).ui(12.5, .medium).foregroundStyle(theme.text)
+                .lineLimit(2)
+                .truncationMode(.tail)
+                .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if let n = row.number { numberBadge(n) }
-            tools
+            if let n = row.number { numberBadge(n).opacity(toolsVisible ? 0 : 1) }
         }
     }
 
@@ -568,35 +753,44 @@ private struct BoardCard<MenuContent: View>: View {
     private func numberBadge(_ n: Int) -> some View {
         Text("#\(n)").ui(10, .semibold)
             .foregroundStyle(theme.dark ? Color.white.opacity(0.5) : Color(hex: 0x8A8A90))
+            .lineLimit(1)
+            .fixedSize()
             .padding(.horizontal, 4).padding(.vertical, 1)
             .background(RoundedRectangle(cornerRadius: 4).fill(theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.045)))
             .help("Card \(row.badge)")
     }
 
-    /// The card's own actions — a note pencil, the ⋯ menu and the drag handle — are faint until the
-    /// card is hovered, so the title row stays clean; the ⋯ stays just visible, like the mock.
-    @ViewBuilder private var tools: some View {
-        if !editingNote {
-            HStack(spacing: 1) {
-                noteButton
-                Menu { menu() } label: {
-                    Image(systemName: "ellipsis").ui(10).foregroundStyle(theme.secondary)
-                        .frame(width: 16, height: 14)
-                        .contentShape(Rectangle())
-                }
-                .menuStyle(.borderlessButton)
-                .opacity(hover ? 1 : 0.55)
-                .fixedSize()
-                .help("Actions")
-                .accessibilityLabel("Actions for \(row.title)")
-                if draggable {
-                    Image(systemName: "line.3.horizontal").ui(9)
-                        .foregroundStyle(theme.secondary)
-                        .opacity(hover ? 0.9 : 0)
-                        .accessibilityHidden(true)
-                }
+    /// The card's own actions — a note pencil, the ⋯ menu and the drag handle — sit at the top
+    /// right in place of the number while the card is hovered or focused, so they never take
+    /// space from the title.
+    private var tools: some View {
+        HStack(spacing: 2) {
+            noteButton
+            Menu { menu() } label: {
+                Image(systemName: "ellipsis").ui(10).foregroundStyle(theme.secondary)
+                    .frame(width: 16, height: 15)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Actions")
+            .accessibilityLabel("Actions for \(row.title)")
+            if draggable {
+                Image(systemName: "line.3.horizontal").ui(9)
+                    .foregroundStyle(theme.secondary)
+                    .frame(width: 11, height: 15)
+                    .accessibilityHidden(true)
             }
         }
+        .padding(.horizontal, 3).padding(.vertical, 2)
+        .background {
+            if toolsVisible {
+                RoundedRectangle(cornerRadius: 5)
+                    .fill(theme.dark ? Color(hex: 0x1B2337) : Color.white)
+            }
+        }
+        .opacity(toolsVisible ? 1 : 0)
+        .allowsHitTesting(toolsVisible)
     }
 
     /// The meta row wraps onto another line when the column is too narrow for one.
@@ -629,10 +823,11 @@ private struct BoardCard<MenuContent: View>: View {
         let fill = late ? Color.red.opacity(theme.dark ? 0.22 : 0.12) : (theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05))
         let stroke = late ? Color.red.opacity(0.4) : (theme.dark ? Color.white.opacity(0.12) : Color.black.opacity(0.12))
         let tip = (late ? "Late · " : "") + (TooltipText.quote(row.item?.said) ?? "Set by you") + " · Click to change"
+        let label = compact ? DayText.chip(row.item?.start, due) : DayText.due(row.item?.start, due)
         return Button(action: setDates) {
             HStack(spacing: 4) {
                 Image(systemName: "calendar").ui(11)
-                Text(DayText.due(row.item?.start, due)).ui(11).lineLimit(1)
+                Text(label).ui(11).lineLimit(1)
             }
             .padding(.horizontal, 7).padding(.vertical, 2)
             .background(Capsule().fill(fill))
@@ -650,9 +845,9 @@ private struct BoardCard<MenuContent: View>: View {
         Button(action: setDates) {
             HStack(spacing: 4) {
                 Image(systemName: "calendar").ui(11)
-                Text("Add date").ui(11)
+                if !compact { Text("Add date").ui(11) }
             }
-            .padding(.horizontal, 7).padding(.vertical, 2)
+            .padding(.horizontal, compact ? 6 : 7).padding(.vertical, 2)
             .overlay(Capsule().strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3]))
                 .foregroundColor(theme.secondary.opacity(0.6)))
         }
@@ -880,7 +1075,154 @@ private struct ColumnFramesKey: PreferenceKey {
     }
 }
 
-private enum BoardSpace { static let scroll = "boardScroll" }
+private struct CardFramesKey: PreferenceKey {
+    static let defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
+private struct ViewportFrameKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+}
+
+private struct DropGapKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+}
+
+private enum BoardSpace { static let board = "boardBoard" }
+
+/// The board's column-width policy: five equal columns when there is room, and a readable minimum
+/// width with sideways scrolling when the viewport (after the chat pane) is narrow.
+enum BoardLayout {
+    static let sidePadding: CGFloat = 16
+    static let gap: CGFloat = 8
+    static let columns = 5
+    /// The narrowest a column gets before the board scrolls sideways: comfortable enough for a
+    /// card's title and pill, so five columns still fit a wide window but scroll instead of
+    /// squeezing into unreadable strips below it.
+    static let minColumn: CGFloat = 160
+    /// Below this a column uses its compact card variants (short date chip, icon-only add date).
+    static let compactBelow: CGFloat = 176
+
+    struct Metrics: Equatable {
+        var columnWidth: CGFloat
+        var scrolling: Bool
+    }
+
+    static func metrics(width: CGFloat, zoom: CGFloat) -> Metrics {
+        let viewport = max(0, width - sidePadding * 2)
+        let fit = (viewport - gap * CGFloat(columns - 1)) / CGFloat(columns)
+        let column = max(minColumn * zoom, fit)
+        let needed = column * CGFloat(columns) + gap * CGFloat(columns - 1)
+        return Metrics(columnWidth: column, scrolling: needed > viewport + 0.5)
+    }
+
+    static func isCompact(columnWidth: CGFloat, zoom: CGFloat) -> Bool {
+        columnWidth < compactBelow * zoom
+    }
+}
+
+/// The Board coordinator pane beside the board: default and remembered width, its drag limits,
+/// and where it docks below the board instead.
+enum BoardChatPane {
+    static let defaultWidth: CGFloat = 320
+    static let minWidth: CGFloat = 260
+    /// Hit target of the resize handle on the pane's left edge; its visible line is 1pt.
+    static let handleWidth: CGFloat = 8
+    /// Below this width the chat docks under the board instead of beside it.
+    static let dockBelowWidth: CGFloat = 850
+
+    /// Keeps the pane between `minWidth` and half the available width, so the board always has
+    /// room beside it.
+    static func clamp(_ width: CGFloat, available: CGFloat) -> CGFloat {
+        min(max(width, minWidth), max(minWidth, available / 2))
+    }
+
+    /// Width after dragging the handle by `dx` points (positive = wider, pointer moved left).
+    static func resized(from start: CGFloat, dx: CGFloat, available: CGFloat) -> CGFloat {
+        clamp(start + dx, available: available)
+    }
+}
+
+/// A card being dragged: what it is, how big it is, where it was picked up and where the pointer
+/// holds it.
+private struct CardDrag: Equatable {
+    let id: UUID
+    let row: BoardRow
+    let compact: Bool
+    let size: CGSize
+    let grab: CGPoint
+    let origin: CGPoint
+}
+
+/// Adds the pointer drag gesture only to the cards that can move (Later and Done items).
+private struct CardDragGesture<G: Gesture>: ViewModifier {
+    let enabled: Bool
+    let drag: G
+    func body(content: Content) -> some View {
+        if enabled { content.simultaneousGesture(drag) } else { content }
+    }
+}
+
+/// The drag handle on the left edge of the docked board chat: its visible line is one point wide,
+/// the grab area a few points wider. Dragging left widens the pane.
+private struct BoardChatResizeHandle: View {
+    let theme: AppTheme
+    let width: CGFloat
+    let available: CGFloat
+    let onChange: (CGFloat) -> Void
+    @State private var startWidth: CGFloat?
+    @State private var hovering = false
+
+    var body: some View {
+        ZStack {
+            Color.clear
+            Rectangle().fill(lineColor).frame(width: 1)
+        }
+        .frame(width: BoardChatPane.handleWidth)
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .onChanged { value in
+                    let start = startWidth ?? width
+                    if startWidth == nil {
+                        startWidth = start
+                        NSCursor.resizeLeftRight.set()
+                    }
+                    let dx = value.startLocation.x - value.location.x
+                    let next = BoardChatPane.resized(from: start, dx: dx, available: available).rounded()
+                    if next != width { onChange(next) }
+                }
+                .onEnded { _ in
+                    startWidth = nil
+                    if hovering { NSCursor.resizeLeftRight.set() } else { NSCursor.arrow.set() }
+                }
+        )
+        .onHover { inside in
+            hovering = inside
+            if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+        }
+        .onDisappear {
+            if hovering { NSCursor.pop(); hovering = false }
+        }
+        .help("Drag to resize the board chat")
+        .accessibilityLabel("Resize board chat")
+        .accessibilityValue("\(Int(width)) points wide")
+        .accessibilityAdjustableAction { direction in
+            let step: CGFloat = direction == .increment ? 20 : -20
+            onChange(BoardChatPane.resized(from: width, dx: step, available: available).rounded())
+        }
+    }
+
+    private var lineColor: Color {
+        if hovering || startWidth != nil { return theme.accent.opacity(0.7) }
+        return theme.dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)
+    }
+}
 
 /// Where a dragged card may land and how the board scrolls while it is dragged.
 enum BoardDrop {
@@ -897,68 +1239,18 @@ enum BoardDrop {
         if x <= threshold { return -1 }
         return 0
     }
-}
 
-private struct BoardDropDelegate: DropDelegate {
-    let viewportWidth: CGFloat
-    let frames: () -> [BoardRow.Column: CGRect]
-    let setTarget: (BoardRow.Column?) -> Void
-    let edge: (Int) -> Void
-    let perform: (BoardRow.Column) -> Bool
-
-    func validateDrop(info: DropInfo) -> Bool { true }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        let point = info.location
-        let column = BoardDrop.column(at: point, frames: frames())
-        let target = column.flatMap { BoardDrop.accepts($0) ? $0 : nil }
-        setTarget(target)
-        edge(BoardDrop.edge(x: point.x, width: viewportWidth))
-        return DropProposal(operation: target != nil ? .copy : .forbidden)
-    }
-
-    func dropExited(info: DropInfo) {
-        setTarget(nil)
-        edge(0)
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        let column = BoardDrop.column(at: info.location, frames: frames())
-        setTarget(nil)
-        edge(0)
-        guard let column, BoardDrop.accepts(column) else { return false }
-        return perform(column)
-    }
-}
-
-/// What a card of the list carries when dragged. A type of its own keeps it out of text fields.
-private extension UTType {
-    static let boardCard = UTType(exportedAs: "io.github.backroom.board-card")
-}
-
-private struct BoardDragItem: Codable {
-    let id: UUID
-}
-
-/// Lets the owner drag the things on Later and Done from one column to the other.
-private struct BoardDrag: ViewModifier {
-    let item: BoardDragItem?
-    let onBegin: () -> Void
-    func body(content: Content) -> some View {
-        if let item {
-            content.onDrag {
-                onBegin()
-                let data = (try? JSONEncoder().encode(item)) ?? Data()
-                let provider = NSItemProvider()
-                provider.registerDataRepresentation(forTypeIdentifier: UTType.boardCard.identifier, visibility: .all) { completion in
-                    completion(data, nil)
-                    return nil
-                }
-                return provider
-            }
-        } else {
-            content
-        }
+    /// Where a lifted card lands in `column`: the top of Done (newest first) or its place in
+    /// creation order in Later. nil when the column does not take the card (a task, its own
+    /// column, or a column that only follows work).
+    static func landingIndex(of row: BoardRow, in column: BoardRow.Column, rows: [BoardRow]) -> Int? {
+        guard accepts(column), row.task == nil, row.item != nil, row.column != column else { return nil }
+        let dest = rows.filter { $0.column == column && $0.id != row.id }
+        if column == .done { return 0 }
+        guard let mine = rows.firstIndex(where: { $0.id == row.id }) else { return dest.count }
+        return dest.filter { r in
+            (rows.firstIndex(where: { $0.id == r.id }) ?? Int.max) < mine
+        }.count
     }
 }
 
@@ -973,6 +1265,14 @@ enum DayText {
     /// As in a row of the board, next to the day something last happened.
     static func due(_ start: String?, _ due: String) -> String {
         start == nil || start == due ? "Due " + short(due) : range(start, due)
+    }
+    /// The short form on a compact card: "Dec 30", or "Dec 28–30" inside one month.
+    static func chip(_ start: String?, _ due: String) -> String {
+        guard let start, start != due else { return short(due) }
+        if start.prefix(7) == due.prefix(7), let d = Day.date(due) {
+            return short(start) + "–" + "\(Calendar.current.component(.day, from: d))"
+        }
+        return short(start) + "–" + short(due)
     }
 }
 

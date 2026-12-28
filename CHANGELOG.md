@@ -11,7 +11,10 @@ never rewritten.
   a short ease and is saved, and the bar auto-scrolls at its edge when the tabs overflow. Clicking a
   tab still switches project; right-click, hover, ⌘1–⌘9 and the ⇧⌘P list follow the new order.
 - The Board page's chat is now its own **Board coordinator**, a separate conversation per project instead of the project's Triage chat: it has its own session and rules (`BoardCoordinator`), its board/task context on every message (every card with its `#N`, column, note, dates, role/state/progress, open tasks), and a **Clear** (start over) action. Its session is kept per project in `~/.backroom/projects/<id>/board-chat.json` and resumed across restarts; old conversations stay out of Triage's transcript and the sidebar History, and Triage's messages stay out of it. It only arranges the board through the existing `board` entries and `takeBoard` path — tasks, messages and notes it tries to hand out are ignored, dates still need the owner's exact words, and it stays on the main model at low effort (never Pro). The toggle now reads **Board coordinator** / **Ask the coordinator**, and the panel reads "Coordinator is ready / at work", "Clearing" and Stop.
+- The docked Board coordinator pane is now resizable: a drag handle on its left edge resizes it live between 260pt and about half the window, and the chosen width is remembered across launches.
 ### Changed
+- Dragging a board card is now a pointer-driven drag instead of the system drag-and-drop: the card lifts (a little scale and shadow) and follows the pointer, a dashed gap shows where it will land (top of Done, its place in Later), other cards reflow with a short ease, dropping settles the card into place, and the board auto-scrolls at its sides. Only Later and Done items drag, the move rules stay the same, and Reduce Motion drops the animations.
+
 - The top of the window is one full-width tab strip under a title bar that shows only the app name
   **Backroom**; the current project's name and path no longer appear as a title block above or
   beside the tabs (they stay in the tab tooltip and the ☰ menu).
@@ -27,6 +30,11 @@ never rewritten.
   these days." when the chosen span has none. The board header buttons and column headers follow
   the mock (white **Weekly Report** / **Bring up to date**, accented **Board coordinator** /
   **Ask the coordinator** toggle).
+- Cards hold up at real window widths: the **#N** pill stays on one line, the title gets the full
+  row and wraps only at word boundaries (never mid-word like "Mak e B…"), and the hover tools
+  (pencil, **···**, drag handle) overlay the number instead of taking the title's space. Columns
+  keep a comfortable minimum width — five fit when there is room, and scroll sideways with a short
+  date chip and an icon-only *Add date* instead of squeezing into unreadable strips.
 
 ## [0.5.2] - 2026-12-28
 ### Added

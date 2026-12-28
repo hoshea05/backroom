@@ -261,6 +261,7 @@ extension SelfTest {
             await wait("the owner sees that there is something new") { store.triageUnread.contains(id) }
             draw("board")
             draw("board-narrow", width: 820)
+            draw("board-compact", width: 1100)
             check("the board has every task and what is for later", {
                 let rows = store.boardRows(id)
                 func column(_ t: String) -> BoardRow.Column? { rows.first { $0.title == t }?.column }
@@ -352,6 +353,39 @@ extension SelfTest {
                   BoardDrop.accepts(.later) && BoardDrop.accepts(.done) && !BoardDrop.accepts(.next) && !BoardDrop.accepts(.needsYou)
                   && BoardDrop.edge(x: 20, width: 600) == -1 && BoardDrop.edge(x: 580, width: 600) == 1
                   && BoardDrop.edge(x: 300, width: 600) == 0 && BoardDrop.edge(x: 10, width: 60) == 0)
+
+            // Column width policy: five readable columns when there is room, sideways scroll with a
+            // sane minimum when the viewport (after the chat pane) is narrow.
+            let wide = BoardLayout.metrics(width: 1200, zoom: 1)
+            let narrow = BoardLayout.metrics(width: 600, zoom: 1)
+            check("five columns fit a wide board without scrolling, and scroll with a sane minimum when narrow",
+                  !wide.scrolling && wide.columnWidth >= BoardLayout.minColumn && wide.columnWidth > narrow.columnWidth
+                  && narrow.scrolling && narrow.columnWidth == BoardLayout.minColumn
+                  && BoardLayout.isCompact(columnWidth: narrow.columnWidth, zoom: 1)
+                  && !BoardLayout.isCompact(columnWidth: wide.columnWidth, zoom: 1))
+            let zoomed = BoardLayout.metrics(width: 1200, zoom: 1.5)
+            check("text zoom widens the minimum before the board scrolls",
+                  zoomed.columnWidth == BoardLayout.minColumn * 1.5)
+
+            // The chat pane keeps between its minimum and half the window, and drag resizes it.
+            check("the board chat clamps to a resizable range",
+                  BoardChatPane.clamp(240, available: 1400) == BoardChatPane.minWidth
+                  && BoardChatPane.clamp(900, available: 1200) == 600
+                  && BoardChatPane.resized(from: 320, dx: 80, available: 1400) == 400
+                  && BoardChatPane.resized(from: 320, dx: -200, available: 1400) == BoardChatPane.minWidth)
+
+            // Where a dragged card lands: the top of Done, its place in Later, and nowhere for a task.
+            let later1 = BoardRow(item: Board.Item(title: "a"), task: nil, state: nil, column: .later, number: 1)
+            let later2 = BoardRow(item: Board.Item(title: "b"), task: nil, state: nil, column: .later, number: 2)
+            let done1 = BoardRow(item: Board.Item(title: "c"), task: nil, state: nil, column: .done, number: 3)
+            let ordered = [later1, later2, done1]
+            check("a card lands at the top of Done, its place in Later, and nowhere else",
+                  BoardDrop.landingIndex(of: later1, in: .done, rows: ordered) == 0
+                  && BoardDrop.landingIndex(of: done1, in: .later, rows: ordered) == 2
+                  && BoardDrop.landingIndex(of: later2, in: .done, rows: ordered) == 0
+                  && BoardDrop.landingIndex(of: later1, in: .needsYou, rows: ordered) == nil
+                  && BoardDrop.landingIndex(of: later1, in: .later, rows: ordered) == nil
+                  && BoardDrop.landingIndex(of: later2, in: .later, rows: ordered) == nil)
 
             // A board file that cannot be read or saved is reported, and the unreadable one kept aside.
             let other = AppStore()
