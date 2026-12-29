@@ -508,8 +508,7 @@ private struct KanbanColumn<Content: View, Footer: View>: View {
                 Text(hint ?? "\(count)").ui(11, .medium).lineLimit(1)
                     .foregroundStyle(hint == nil ? theme.secondary : theme.accent)
                     .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Capsule().fill(hint != nil ? theme.accent.opacity(0.14)
-                                               : theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05)))
+                    .background(Capsule().fill(countFill))
             }
             .padding(.horizontal, 4)
             ScrollView(.vertical, showsIndicators: false) {
@@ -522,9 +521,24 @@ private struct KanbanColumn<Content: View, Footer: View>: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(shape.fill(hint != nil ? theme.accent.opacity(theme.dark ? 0.10 : 0.06)
-                               : theme.dark ? Color.white.opacity(0.035) : Color.black.opacity(0.025)))
-        .overlay(shape.strokeBorder(hint != nil ? theme.accent : theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.07)))
+        .background(shape.fill(fill))
+        .overlay(shape.strokeBorder(border))
+    }
+
+    // Outside `body`: with these inside it, Swift 6.2 gives up on type-checking the expression.
+    private var countFill: Color {
+        if hint != nil { return theme.accent.opacity(0.14) }
+        return theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05)
+    }
+
+    private var fill: Color {
+        if hint != nil { return theme.accent.opacity(theme.dark ? 0.10 : 0.06) }
+        return theme.dark ? Color.white.opacity(0.035) : Color.black.opacity(0.025)
+    }
+
+    private var border: Color {
+        if hint != nil { return theme.accent }
+        return theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.07)
     }
 }
 
@@ -568,8 +582,7 @@ private struct BoardCard: View {
         .padding(.horizontal, 11).padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(shape.fill(theme.dark ? Color(hex: 0x1F2A42) : Color.white))
-        .overlay(shape.strokeBorder(focused || hover ? theme.accent.opacity(focused ? 1 : 0.6)
-                                    : theme.dark ? Color.white.opacity(0.10) : Color.black.opacity(0.10)))
+        .overlay(shape.strokeBorder(border))
         .contentShape(shape)
         .onTapGesture(perform: openDetail)
         .focusable()
@@ -582,6 +595,11 @@ private struct BoardCard: View {
         .accessibilityLabel(spoken)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { openDetail() }
+    }
+
+    private var border: Color {
+        if focused || hover { return theme.accent.opacity(focused ? 1 : 0.6) }
+        return theme.dark ? Color.white.opacity(0.10) : Color.black.opacity(0.10)
     }
 
     private var extras: some View {
