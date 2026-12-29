@@ -25,6 +25,9 @@ struct ProjectTabsBar<Menu: View>: View {
     /// Where the lifted tab would be inserted among the other projects right now (0...count-1).
     @State private var dropSlot: Int?
     @State private var settling = false
+    /// True while the mouse holds a tab. It also resets when the system takes the drag away, and
+    /// then no end is reported.
+    @GestureState private var held = false
     @State private var tabFrames: [UUID: CGRect] = [:]
     @State private var viewport: CGRect = .zero
     @State private var scrollEdge = 0
@@ -97,6 +100,10 @@ struct ProjectTabsBar<Menu: View>: View {
         .coordinateSpace(name: Self.barSpace)
         .overlay(alignment: .topLeading) { dragOverlay }
         .onDisappear { cancelDrag() }
+        .onChange(of: held) { _, now in
+            // A drag that ended as usual is settling by then.
+            if !now { DispatchQueue.main.async { if !held, !settling { cancelDrag() } } }
+        }
     }
 
     /// One tab: its badge, name and needs-you dot in a hover/active pill. While it is being
@@ -109,6 +116,7 @@ struct ProjectTabsBar<Menu: View>: View {
         let draggable = p.id != AppStore.general.id
         let lifting = drag?.id == p.id
         let gesture = DragGesture(minimumDistance: 4, coordinateSpace: .named(Self.barSpace))
+            .updating($held) { _, held, _ in held = true }
             .onChanged { value in dragChanged(p, value, proxy: proxy) }
             .onEnded { value in dragEnded(p, value) }
         // A plain view with a high-priority drag, not a Button: a Button tracks the mouse itself
@@ -217,7 +225,7 @@ struct ProjectTabsBar<Menu: View>: View {
     }
 
     private func dragChanged(_ p: Project, _ value: DragGesture.Value, proxy: ScrollViewProxy) {
-        guard p.id != AppStore.general.id else { return }
+        guard p.id != AppStore.general.id, !settling else { return }
         let x = value.location.x
         if drag == nil {
             let frame = tabFrames[p.id]
@@ -235,7 +243,7 @@ struct ProjectTabsBar<Menu: View>: View {
     }
 
     private func dragEnded(_ p: Project, _ value: DragGesture.Value) {
-        guard let d = drag, d.id == p.id else { return }
+        guard let d = drag, d.id == p.id, !settling else { return }
         let x = value.location.x
         dragX = x
         edgeTask?.cancel()
@@ -327,12 +335,12 @@ struct ProjectTabsBar<Menu: View>: View {
         if dir > 0 {
             target = ids.first { id in
                 guard let f = tabFrames[id] else { return false }
-                return f.minX >= viewport.maxX - 1
+                return f.maxX > viewport.maxX + 1
             }
         } else {
             target = ids.last { id in
                 guard let f = tabFrames[id] else { return false }
-                return f.maxX <= viewport.minX + 1
+                return f.minX < viewport.minX - 1
             }
         }
         guard let target else { return }

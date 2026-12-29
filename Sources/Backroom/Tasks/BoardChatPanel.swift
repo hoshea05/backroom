@@ -128,6 +128,11 @@ struct BoardChatPanel: View {
                     .textFieldStyle(.plain).ui(13).lineLimit(1...5)
                     .focused($typing)
                     .onSubmit(send)
+                    .onKeyPress(.escape) {
+                        guard session.busy, session.pending.isEmpty else { return .ignored }
+                        session.interrupt()
+                        return .handled
+                    }
                     .disabled(!hasKey || session.loading || !session.pending.isEmpty || clearing)
                 Button(action: send) {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 20))
