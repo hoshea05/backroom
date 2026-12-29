@@ -385,10 +385,8 @@ struct BoardView: View {
             if dropTarget != nil { dropTarget = nil }
             return
         }
-        let column = BoardDrop.column(at: dragPointer, frames: columnFrames)
-        let target = column.flatMap { c -> BoardRow.Column? in
-            BoardDrop.landingIndex(of: d.row, in: c, rows: store.boardRows(project.id)) != nil ? c : nil
-        }
+        let target = BoardDrop.target(at: dragPointer, frames: columnFrames,
+                                      row: d.row, rows: store.boardRows(project.id))
         if target != dropTarget { dropTarget = target }
     }
 
@@ -443,9 +441,18 @@ struct BoardView: View {
         guard let d = drag else { dropTarget = nil; return }
         dragPointer = point
         refreshTarget()
-        let gapValid = dropTarget != nil && dropGapFrame.width > 0
-        let target = gapValid ? dropTarget : nil
-        let destination = gapValid ? dropGapFrame.origin : (cardFrames[d.id]?.origin ?? d.origin)
+        let target = dropTarget
+        let gapShown = dropGapFrame.width > 0 && dropGapFrame.height > 0
+        let destination: CGPoint
+        if target != nil, gapShown {
+            destination = CGPoint(x: dropGapFrame.minX, y: dropGapFrame.minY)
+        } else if let target, let column = columnFrames[target] {
+            // The pointer reached the target column and was released before the gap was laid
+            // out; still drop, settling toward the column's top.
+            destination = CGPoint(x: column.minX, y: column.minY)
+        } else {
+            destination = cardFrames[d.id]?.origin ?? d.origin
+        }
         let finish: () -> Void = {
             guard drag?.id == d.id else { return }
             if let target { store.moveOnBoard(d.row, to: target, in: project.id) }
@@ -1354,11 +1361,15 @@ private struct CardDrag: Equatable {
 }
 
 /// Adds the pointer drag gesture only to the cards that can move (Later and Done items).
+/// `.highPriorityGesture` wins the pointer over the card's tap and the column/board ScrollViews'
+/// pan, so a press-and-drag lifts the card (the same fix that made project tabs draggable).
+/// The card's own small controls — pencil, ⋯ menu, date chip — are Buttons that track the mouse
+/// themselves and never hand it to this gesture, so they keep their clicks.
 private struct CardDragGesture<G: Gesture>: ViewModifier {
     let enabled: Bool
     let drag: G
     func body(content: Content) -> some View {
-        if enabled { content.simultaneousGesture(drag) } else { content }
+        if enabled { content.highPriorityGesture(drag) } else { content }
     }
 }
 
@@ -1425,6 +1436,14 @@ enum BoardDrop {
 
     static func column(at point: CGPoint, frames: [BoardRow.Column: CGRect]) -> BoardRow.Column? {
         BoardRow.Column.allCases.first { frames[$0]?.contains(point) ?? false }
+    }
+
+    /// The column a dragged card drops into when released at `point`: the column under the
+    /// pointer, if it takes the card (Later or Done, and not the card's own column).
+    static func target(at point: CGPoint, frames: [BoardRow.Column: CGRect],
+                       row: BoardRow, rows: [BoardRow]) -> BoardRow.Column? {
+        guard let column = column(at: point, frames: frames) else { return nil }
+        return landingIndex(of: row, in: column, rows: rows) != nil ? column : nil
     }
 
     /// -1 at the leading edge, +1 at the trailing edge, 0 elsewhere.

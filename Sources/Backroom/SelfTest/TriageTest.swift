@@ -404,6 +404,19 @@ extension SelfTest {
                   BoardDrop.column(at: CGPoint(x: 450, y: 30), frames: frames) == .later
                   && BoardDrop.column(at: CGPoint(x: 560, y: 290), frames: frames) == .done
                   && BoardDrop.column(at: CGPoint(x: 100, y: 30), frames: frames) == .needsYou)
+            // The drop target: only the other accepting column, never the same one, a task lane
+            // or the empty space outside the board.
+            let dropLater = BoardRow(item: Board.Item(title: "Move me"), task: nil, state: nil, column: .later, number: 1)
+            let dropDone = BoardRow(item: Board.Item(title: "Done"), task: nil, state: nil, column: .done, number: 2)
+            let dropTask = BoardRow(item: Board.Item(title: "Task"), task: sample, state: .working, column: .working, number: 3)
+            let dropRows = [dropLater, dropDone, dropTask]
+            check("a released card targets only the other accepting column",
+                  BoardDrop.target(at: CGPoint(x: 560, y: 30), frames: frames, row: dropLater, rows: dropRows) == .done
+                  && BoardDrop.target(at: CGPoint(x: 450, y: 30), frames: frames, row: dropDone, rows: dropRows) == .later
+                  && BoardDrop.target(at: CGPoint(x: 450, y: 30), frames: frames, row: dropLater, rows: dropRows) == nil
+                  && BoardDrop.target(at: CGPoint(x: 100, y: 30), frames: frames, row: dropLater, rows: dropRows) == nil
+                  && BoardDrop.target(at: CGPoint(x: 560, y: 30), frames: frames, row: dropTask, rows: dropRows) == nil
+                  && BoardDrop.target(at: CGPoint(x: 900, y: 30), frames: frames, row: dropLater, rows: dropRows) == nil)
             check("only Later and Done take a drop, and the sides scroll the board",
                   BoardDrop.accepts(.later) && BoardDrop.accepts(.done) && !BoardDrop.accepts(.next) && !BoardDrop.accepts(.needsYou)
                   && BoardDrop.edge(x: 20, width: 600) == -1 && BoardDrop.edge(x: 580, width: 600) == 1

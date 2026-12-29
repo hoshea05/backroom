@@ -57,6 +57,11 @@ never rewritten.
   ready / at work**, **Needs your answer**, **Clearing**) now sit on two lines, so the full words
   show at the default and wider pane widths while the Clear and close buttons stay reachable at the
   right.
+- Dragging a **Later** / **Done** card to the other column works again: the card's drag is now a
+  high-priority gesture (the same fix that made project tabs draggable), so a press-and-drag lifts
+  it over the column's own scroll and the click-to-open-detail tap; the pencil, **···** menu and
+  date chip still take their own clicks, and a card released over its target column still drops
+  even before the dashed gap has finished laying out.
 
 ## [0.5.2] - 2026-12-28
 ### Added
