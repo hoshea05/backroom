@@ -68,6 +68,8 @@ struct ProjectTabsBar<Menu: View>: View {
                     .padding(.vertical, 2)
                     .animation(quick, value: dropSlot)
                 }
+                // The bar keeps its natural height no matter what a tab does while dragged.
+                .fixedSize(horizontal: false, vertical: true)
                 .scrollIndicators(.hidden)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(GeometryReader { g in
@@ -116,14 +118,18 @@ struct ProjectTabsBar<Menu: View>: View {
             tabLabel(p, active: active, waiting: waiting)
                 .opacity(lifting ? 0 : 1)
             if lifting {
+                // Fixed height like tabLabel: a Shape is greedy and would stretch the whole row
+                // (and with the horizontal ScrollView the window) to fill the available height.
                 RoundedRectangle(cornerRadius: 8)
                     .fill(tabs.blue.opacity(theme.dark ? 0.16 : 0.10))
                     .overlay(RoundedRectangle(cornerRadius: 8)
                         .strokeBorder(tabs.blue.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
+                    .frame(height: 30)
                     .opacity(settling ? 0 : 1)
                     .accessibilityHidden(true)
             }
         }
+        .frame(height: 30)
         .background {
             if !lifting {
                 let shape = RoundedRectangle(cornerRadius: 8)

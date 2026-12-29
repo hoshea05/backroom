@@ -27,6 +27,7 @@ never rewritten.
   **Backroom** centred across the whole window; its empty area drags the window and double-click
   zooms or minimises per the system preference, and full screen and zoom still work.
 ### Fixed
+- Dragging a project tab no longer blows up the tab bar: the dashed drop slot keeps the tab's own 30pt height and the tab row stays at its normal height, so the title bar, sidebar and chat no longer get pushed down while a tab is carried.
 - The Board matches its approved mock (`docs/design/board-ddl-compact.html`) again: a card is a
   clean title row (state dot, title over two lines, the **#N** number as a fixed pill at the top
   right) with the role tag, coloured state word and due-date chip on the next line and the note
