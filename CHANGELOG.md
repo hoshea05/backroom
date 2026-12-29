@@ -35,6 +35,11 @@ never rewritten.
   **Backroom** centred across the whole window; its empty area drags the window and double-click
   zooms or minimises per the system preference, and full screen and zoom still work.
 ### Fixed
+- A tab half hidden at the edge of the bar can be reached while another tab is dragged there, and a
+  drag the system breaks off no longer leaves the lifted tab hanging over the bar.
+- The **…** menu of a conversation shows what is chosen now (effort, stops, model, permissions, side
+  chat, details), not what was chosen when the page opened.
+- Esc stops the Board coordinator, as its Stop button says.
 - Dragging a project tab no longer blows up the tab bar: the dashed drop slot keeps the tab's own 30pt height and the tab row stays at its normal height, so the title bar, sidebar and chat no longer get pushed down while a tab is carried.
 - The Board's timeline is always at the top — a slim **Timeline — set dates on cards** row until dates exist — and with
   dates it has a chevron collapse toggle, the **Timeline · N dated** count (with its date range when collapsed), a **Show**
