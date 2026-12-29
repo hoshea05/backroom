@@ -10,7 +10,7 @@ enum SelfTest {
     static var timer: Timer?
 
     private static let tests: [String: (String) -> Void] = [
-        "BILL": runBillTest, "COST": runCostTest, "DISPATCH": runDispatchTest, "TRIAGE": runTriageTest, "INCOGNITO": runIncognitoTest,
+        "BILL": runBillTest, "BOARD_DRAG": runBoardDragTest, "COST": runCostTest, "DISPATCH": runDispatchTest, "TRIAGE": runTriageTest, "INCOGNITO": runIncognitoTest,
         "MANUAL": { _ in runManualTest() }, "MARKDOWN": { _ in runMarkdownTest() }, "MERGE": runMergeTest, "MODEL": runModelTest,
         "PERF": runPerfTest, "PLAN": runPlanTest, "PROJECTS": runProjectsTest, "QUEUE": runQueueTest,
         "SAFETY": runSafetyTest, "SCROLL": { dir in Task { await runScrollTest(dir) } }, "SESSION": runSessionTest,

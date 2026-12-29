@@ -150,7 +150,7 @@ enum BoardCoordinator {
         - Never write the block just to show it, and do not mention it.
         - DATES: only when the owner said them. Never make up, estimate or suggest a date. When the owner names one, copy their exact words into "said".
         - Add only what the owner said or what is already on the board; do not think up work.
-        - Never dispatch tasks: the block has no "tasks" or "messages" for you, and you never use them. "Have Triage do it now" stays a normal board action the owner can choose, not something you start.
+        - Never dispatch tasks: the block has no "tasks" or "messages" for you, and you never use them. The owner gives a card to Triage by dragging it to Working; you never start work.
         """
     }
 }

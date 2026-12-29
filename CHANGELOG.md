@@ -15,7 +15,15 @@ never rewritten.
 - The Board page's chat is now its own **Board coordinator**, a separate conversation per project instead of the project's Triage chat: it has its own session and rules (`BoardCoordinator`), its board/task context on every message (every card with its `#N`, column, note, dates, role/state/progress, open tasks), and a **Clear** (start over) action. Its session is kept per project in `~/.backroom/projects/<id>/board-chat.json` and resumed across restarts; old conversations stay out of Triage's transcript and the sidebar History, and Triage's messages stay out of it. It only arranges the board through the existing `board` entries and `takeBoard` path — tasks, messages and notes it tries to hand out are ignored, dates still need the owner's exact words, and it stays on the main model at low effort (never Pro). The toggle now reads **Board coordinator** / **Ask the coordinator**, and the panel reads "Coordinator is ready / at work", "Clearing" and Stop.
 - The docked Board coordinator pane is now resizable: a drag handle on its left edge resizes it live between 260pt and about half the window, and the chosen width is remembered across launches.
 ### Changed
-- Dragging a board card is now a pointer-driven drag instead of the system drag-and-drop: the card lifts (a little scale and shadow) and follows the pointer, a dashed gap shows where it will land (top of Done, its place in Later), other cards reflow with a short ease, dropping settles the card into place, and the board auto-scrolls at its sides. Only Later and Done items drag, the move rules stay the same, and Reduce Motion drops the animations.
+- The Board is simpler to look at and every card on it can be dragged. A card is its title and number, and adds one small
+  line only when there is something to know: a due date, a note, or a state its list does not say. Grab a card anywhere
+  and it follows the pointer; the list that takes it lights up and says what the drop does, the ones that do not step
+  back, and letting go does it at once: a thing for later dropped on **Working** or **Next** goes to Triage (one message),
+  a waiting task starts, an interrupted one continues, a ready one is told what to do next or starts its next part, a
+  working one dropped on **Next** stops, a closed one reopens, and one dropped on **Done** is merged after a look at the
+  commit message (or closed when it changed nothing). **Needs you** takes nothing, and tasks do not go to **Later**. The
+  pencil, **···**, drag handle, dashed gap and *Add date* chip are gone from the cards: notes and dates are in the
+  details a click opens and in the right-click menu, which has the same moves.
 - Dragging a project tab is now a lifted, pointer-driven drag instead of a dimmed tab with a thin blue line: the tab itself lifts out of the row (badge, name and needs-you dot in a slightly raised, scaled pill) and follows the pointer 1:1, the other tabs slide aside live around a dashed slot where it will land, the tab settles into place with a short ease on release and the order is saved, and the bar still auto-scrolls at its edges when the tabs overflow. General stays first, a click without dragging still switches, hover/tooltip/right-click/⌘1–⌘9 are unchanged, the cursor shows an open/closed hand, and Reduce Motion drops the animations.
 
 - The top of the window is one full-width tab strip under a title bar that shows only the app name
@@ -28,22 +36,11 @@ never rewritten.
   zooms or minimises per the system preference, and full screen and zoom still work.
 ### Fixed
 - Dragging a project tab no longer blows up the tab bar: the dashed drop slot keeps the tab's own 30pt height and the tab row stays at its normal height, so the title bar, sidebar and chat no longer get pushed down while a tab is carried.
-- The Board matches its approved mock (`docs/design/board-ddl-compact.html`) again: a card is a
-  clean title row (state dot, title over two lines, the **#N** number as a fixed pill at the top
-  right) with the role tag, coloured state word and due-date chip on the next line and the note
-  below; the pencil, **···** menu and drag handle sit at the top right and show on hover, so narrow
-  columns no longer crush the title or the number. The timeline is always at the top — a slim
-  **Timeline — set dates on cards** row until dates exist — and with dates it has the mock's
-  chevron collapse toggle, **Timeline · N dated** count (with its date range when collapsed) and
-  **Show** span picker, the mock's bar sizes and red/orange/grey/green colours, and "No dates inside
-  these days." when the chosen span has none. The board header buttons and column headers follow
-  the mock (white **Weekly Report** / **Bring up to date**, accented **Board coordinator** /
-  **Ask the coordinator** toggle).
-- Cards hold up at real window widths: the **#N** pill stays on one line, the title gets the full
-  row and wraps only at word boundaries (never mid-word like "Mak e B…"), and the hover tools
-  (pencil, **···**, drag handle) overlay the number instead of taking the title's space. Columns
-  keep a comfortable minimum width — five fit when there is room, and scroll sideways with a short
-  date chip and an icon-only *Add date* instead of squeezing into unreadable strips.
+- The Board's timeline is always at the top — a slim **Timeline — set dates on cards** row until dates exist — and with
+  dates it has a chevron collapse toggle, the **Timeline · N dated** count (with its date range when collapsed), a **Show**
+  span picker, and "No dates inside these days." when the chosen span has none.
+- Cards hold up at real window widths: the **#N** stays on one line and the title wraps only at word boundaries. Columns
+  keep a comfortable minimum width: five fit when there is room, and the board scrolls sideways when there is not.
 - The **…** menu no longer floats over the middle of the title bar: it sits at the far right of
   Backroom's own 34pt title bar (small, in the theme's text colour) on the chat, project and board
   pages, instead of a system toolbar item the hidden title bar drew centred over the **Backroom**
@@ -57,11 +54,7 @@ never rewritten.
   ready / at work**, **Needs your answer**, **Clearing**) now sit on two lines, so the full words
   show at the default and wider pane widths while the Clear and close buttons stay reachable at the
   right.
-- Dragging a **Later** / **Done** card to the other column works again: the card's drag is now a
-  high-priority gesture (the same fix that made project tabs draggable), so a press-and-drag lifts
-  it over the column's own scroll and the click-to-open-detail tap; the pencil, **···** menu and
-  date chip still take their own clicks, and a card released over its target column still drops
-  even before the dashed gap has finished laying out.
+- A board card no longer hangs in the air when macOS takes a drag away half-way.
 
 ## [0.5.2] - 2026-12-28
 ### Added

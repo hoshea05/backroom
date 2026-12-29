@@ -122,6 +122,8 @@ final class AppStore: ObservableObject {
 
     // The boards, read when first needed (see BoardActions.swift).
     @Published var boards: [UUID: Board] = [:]
+    /// Things on the list that were dragged to work and wait for Triage's answer.
+    @Published var boardHanded: [UUID: Set<UUID>] = [:]
     /// A board file that could not be read or a change that could not be saved, shown on the board.
     @Published var boardProblems: [UUID: BoardStore.Problem] = [:]
     /// Dates Triage gave without the owner's words, until it has been told.

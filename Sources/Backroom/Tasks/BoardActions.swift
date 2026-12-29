@@ -26,7 +26,9 @@ extension AppStore {
 
     /// Everything on the board, grouped the way it is shown.
     func boardRows(_ id: UUID) -> [BoardRow] {
-        BoardRow.rows(board(id), tasks: tasks(in: id, open: true) + tasks(in: id, open: false)) { taskStates[$0.id] ?? taskState($0) }
+        BoardRow.rows(board(id), tasks: tasks(in: id, open: true) + tasks(in: id, open: false), handed: boardHanded[id] ?? []) {
+            taskStates[$0.id] ?? taskState($0)
+        }
     }
 
     /// What Triage wants changed, after its new tasks exist.
@@ -161,22 +163,14 @@ extension AppStore {
         }
     }
 
-    /// Dragging a thing on the list between Later and Done. Tasks follow their own work.
-    func moveOnBoard(_ row: BoardRow, to column: BoardRow.Column, in id: UUID) {
-        guard row.task == nil, let item = row.item, row.column != column else { return }
-        switch column {
-        case .later: setDone(item, false, in: id)
-        case .done: setDone(item, true, in: id)
-        default: break
-        }
-    }
-
     func removeFromBoard(_ item: Board.Item, in id: UUID) {
         changeBoard(id) { $0.items.removeAll { $0.id == item.id } }
     }
 
     /// Hands something from the list to Triage, who makes a task of it.
     func startItem(_ item: Board.Item, in id: UUID) {
-        openChat(id, message: Self.fromBoard + item.title + (item.note.map { "\n\($0)" } ?? ""))
+        openChat(id, message: Self.boardMessage(item))
     }
+
+    static func boardMessage(_ item: Board.Item) -> String { fromBoard + item.title + (item.note.map { "\n\($0)" } ?? "") }
 }

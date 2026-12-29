@@ -319,7 +319,7 @@ struct BoardRow: Identifiable, Equatable {
         return item?.note ?? ""
     }
 
-    static func rows(_ board: Board, tasks: [WorkTask], state: (WorkTask) -> TaskState) -> [BoardRow] {
+    static func rows(_ board: Board, tasks: [WorkTask], handed: Set<UUID> = [], state: (WorkTask) -> TaskState) -> [BoardRow] {
         var out = tasks.map { t in
             let s = state(t)
             let item = board.item(for: t.id)
@@ -329,7 +329,7 @@ struct BoardRow: Identifiable, Equatable {
         for i in board.items where i.task.map { !known.contains($0) } ?? true {
             // Its task was taken off the list: what is left of it is history.
             if i.task != nil { continue }
-            out.append(BoardRow(item: i, column: i.doneAt == nil ? .later : .done, number: board.number(item: i)))
+            out.append(BoardRow(item: i, column: i.doneAt != nil ? .done : handed.contains(i.id) ? .next : .later, number: board.number(item: i)))
         }
         return out
     }

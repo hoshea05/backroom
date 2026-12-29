@@ -72,6 +72,9 @@ extension AppStore {
     /// The chat has ended a turn: start what it handed out.
     func takeWork(_ id: UUID, from s: ClaudeSession) {
         let alone = reportTurns.remove(id) != nil
+        // What it did not make a task of goes back to Later.
+        var creating = false
+        defer { if !creating { boardHanded[id] = nil } }
         if alone { spokeUp(id, s.turnText) }
         // Stopped or failed: the owner did not want it to go on.
         guard s.turnOutcome == .finished || s.turnOutcome == .wrappedUp else { return }
@@ -89,7 +92,9 @@ extension AppStore {
             }
             startedAlone[id] = (startedAlone[id] ?? 0) + work.tasks.count
         }
+        creating = true
         Task {
+            defer { boardHanded[id] = nil }
             if !work.tasks.isEmpty { await createTasks(work.tasks, in: id, from: s) }
             // Afterwards: it may set the date of a task that is new.
             if !work.board.isEmpty { takeBoard(work.board, in: id, from: s) }
