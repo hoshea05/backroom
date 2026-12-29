@@ -127,6 +127,21 @@ extension SelfTest {
                   && TabDrop.slot(at: 999, frames: frames, projects: order) == 3)
             check("a slot at the tab's own place is no move", !TabDrop.moves(from: 1, to: 1) && !TabDrop.moves(from: 1, to: 2)
                   && TabDrop.moves(from: 1, to: 0) && TabDrop.moves(from: 1, to: 3))
+            // The lifted-tab drag's live slot: the number of other tabs whose midpoint the pointer
+            // has passed (dragging a = index 1 in [c, a, b]).
+            check("the live slot follows the pointer across the other tabs",
+                  TabDrop.liveSlot(at: 50, dragging: a, frames: frames, projects: order) == 1
+                  && TabDrop.liveSlot(at: 150, dragging: a, frames: frames, projects: order) == 1
+                  && TabDrop.liveSlot(at: 260, dragging: a, frames: frames, projects: order) == 2
+                  && TabDrop.liveSlot(at: 999, dragging: b, frames: frames, projects: order) == 2)
+            check("the dragged tab is reinserted at the live slot",
+                  TabDrop.order(dragging: a, slot: 0, projects: order) == [a, c, b]
+                  && TabDrop.order(dragging: a, slot: 2, projects: order) == [c, b, a]
+                  && TabDrop.order(dragging: a, slot: 1, projects: order) == [c, a, b])
+            check("a live slot maps to the original-list slot for saving",
+                  TabDrop.moveSlot(from: 1, restSlot: 0) == 0
+                  && TabDrop.moveSlot(from: 1, restSlot: 1) == 1
+                  && TabDrop.moveSlot(from: 1, restSlot: 2) == 3)
             check("the bar scrolls at its edges", TabDrop.edge(x: 10, width: 400) == -1 && TabDrop.edge(x: 390, width: 400) == 1
                   && TabDrop.edge(x: 200, width: 400) == 0 && TabDrop.edge(x: 10, width: 60) == 0)
             check("the quick-switch order follows the list", store.allProjects.map(\.name).joined() == "Generalcab")
