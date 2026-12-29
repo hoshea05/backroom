@@ -99,6 +99,61 @@ extension SelfTest {
               BoardRow.rows(Board(items: [.init(title: "One")]), tasks: [], state: { _ in .ready }).first?.column == .later
               && BoardRow.rows(Board(items: [.init(title: "Two", doneAt: Date())]), tasks: [], state: { _ in .ready }).first?.column == .done)
 
+        // Card details: every card opens one detail popover on the board instead of navigating;
+        // the task page is a button inside it.
+        var planned = sample
+        planned.title = "Login page"
+        planned.request = "Build the login page"
+        planned.role = .coder
+        planned.plan = TaskPlan(parts: [.init(title: "Read"), .init(title: "Form"), .init(title: "Errors")])
+        planned.plan?.current = 1
+        let plannedItem = Board.Item(title: "Login page", note: "等设计稿", task: planned.id,
+                                     start: "2026-12-30", due: "2027-01-01")
+        let plannedRow = BoardRow(item: plannedItem, task: planned, state: .working, column: .working, number: 4)
+        let laterRow = BoardRow(item: .init(title: "Later one", due: "2027-02-03"), task: nil, state: nil, column: .later, number: 5)
+        let doneRow = BoardRow(item: .init(title: "Done one", doneAt: Date()), task: nil, state: nil, column: .done, number: 6)
+        let doneTask = BoardRow(item: nil, task: sample, state: .done, column: .done, number: 7)
+        check("task and list cards both route to the detail popover, never straight to the task page",
+              BoardCardRoute.primary(for: plannedRow) == .detail
+              && BoardCardRoute.primary(for: doneTask) == .detail
+              && BoardCardRoute.primary(for: laterRow) == .detail
+              && BoardCardRoute.primary(for: doneRow) == .detail)
+
+        let plannedDetail = BoardCardDetail(plannedRow)
+        check("a task card's details show title, badge, role, state, dates, progress, part and summary",
+              plannedDetail.isTask && plannedDetail.title == "Login page" && plannedDetail.badge == "#4"
+              && plannedDetail.role == .coder && plannedDetail.state == .working && !plannedDetail.done
+              && plannedDetail.dates == DayText.due("2026-12-30", "2027-01-01") && !plannedDetail.late
+              && plannedDetail.progress == "Part 2 of 3: Form" && plannedDetail.part == "Part 2 of 3"
+              && plannedDetail.partNumber == 2 && plannedDetail.partCount == 3
+              && plannedDetail.summary == "Build the login page" && plannedDetail.note == "等设计稿"
+              && plannedDetail.canSetDates && plannedDetail.actions == [.openTask],
+              "\(String(describing: plannedDetail))")
+
+        let questionRow = BoardRow(item: nil, task: sample, state: .needsYou, column: .needsYou, number: 8)
+        let questionDetail = BoardCardDetail(questionRow)
+        check("a task without a multi-part plan has no part indicator, and its question and summary show",
+              questionDetail.progress == "It has a question for you." && questionDetail.part == nil
+              && questionDetail.summary == "r" && questionDetail.dates == nil
+              && questionDetail.canSetDates && questionDetail.actions == [.openTask],
+              "\(String(describing: questionDetail))")
+
+        let doneDetail = BoardCardDetail(doneTask)
+        check("a done task card still opens its details and offers the task page, without setting dates",
+              doneDetail.state == .done && !doneDetail.canSetDates && doneDetail.actions == [.openTask])
+
+        let laterDetail = BoardCardDetail(laterRow)
+        check("a Later card's details show its dates and offer move to Done, set dates and remove",
+              !laterDetail.isTask && laterDetail.badge == "#5" && laterDetail.state == nil && !laterDetail.done
+              && laterDetail.role == nil && laterDetail.progress == nil && laterDetail.part == nil
+              && laterDetail.dates == DayText.due(nil, "2027-02-03") && laterDetail.canSetDates
+              && laterDetail.actions == [.moveToDone, .remove], "\(String(describing: laterDetail))")
+
+        let doneItemDetail = BoardCardDetail(doneRow)
+        check("a Done card's details offer move to Later and remove, with no dates button",
+              doneItemDetail.done && !doneItemDetail.canSetDates
+              && doneItemDetail.actions == [.moveToLater, .remove], "\(String(describing: doneItemDetail))")
+
         let said = "好。\n\n" + Dispatch.fence + """
 
         {"tasks": [{"title": "Check it", "request": "Look.", "role": "reviewer", "about": "abc123"}],

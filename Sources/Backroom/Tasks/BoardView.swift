@@ -293,7 +293,6 @@ struct BoardView: View {
         let source = drag?.id == row.id
         let draggable = row.task == nil && row.item != nil
         return BoardCard(row: row, theme: theme, compact: compact,
-                         open: { open(row) },
                          openDetail: { dating = nil; detail = row.id },
                          toggle: { toggle(row) },
                          setDates: { detail = nil; dating = row.id },
@@ -301,10 +300,12 @@ struct BoardView: View {
                          menu: { menu(row) })
             .popover(isPresented: Binding(get: { dating == row.id }, set: { if !$0 { dating = nil } }), arrowEdge: .bottom) { dateEditor(row) }
             .popover(isPresented: Binding(get: { detail == row.id }, set: { if !$0 { detail = nil } }), arrowEdge: .bottom) {
-                BoardItemEditor(row: row, theme: theme,
-                                saveNote: { text in saveNote(text, on: row); detail = nil },
-                                setDone: { done in if let item = row.item { store.setDone(item, done, in: project.id); detail = nil } },
-                                remove: { if let item = row.item { store.removeFromBoard(item, in: project.id); detail = nil } })
+                BoardCardDetailPopover(detail: BoardCardDetail(row), theme: theme,
+                                       saveNote: { text in saveNote(text, on: row); detail = nil },
+                                       setDates: { detail = nil; DispatchQueue.main.async { dating = row.id } },
+                                       openTask: { detail = nil; open(row) },
+                                       setDone: { done in if let item = row.item { store.setDone(item, done, in: project.id); detail = nil } },
+                                       remove: { if let item = row.item { store.removeFromBoard(item, in: project.id); detail = nil } })
             }
             .contextMenu { menu(row) }
             .background(GeometryReader { g in
@@ -321,7 +322,7 @@ struct BoardView: View {
             .modifier(CardDragGesture(enabled: draggable, drag: dragGesture(for: row, compact: compact, proxy: proxy)))
     }
 
-    /// A thing on the list moves between Later and Done; a task opens.
+    /// A thing on the list moves between Later and Done; a task follows its own work.
     private func toggle(_ row: BoardRow) {
         guard row.task == nil else { return }
         store.moveOnBoard(row, to: row.column == .done ? .later : .done, in: project.id)
@@ -337,7 +338,7 @@ struct BoardView: View {
     @ViewBuilder private var dragOverlay: some View {
         if let d = drag {
             BoardCard(row: d.row, theme: theme, compact: d.compact,
-                      open: {}, openDetail: {}, toggle: {}, setDates: {}, saveNote: { _ in },
+                      openDetail: {}, toggle: {}, setDates: {}, saveNote: { _ in },
                       menu: { EmptyView() })
                 .frame(width: d.size.width)
                 .scaleEffect(settling ? 1 : 1.03)
@@ -618,14 +619,14 @@ private struct KanbanColumn<Content: View, Footer: View>: View {
 }
 
 /// A compact card: what it is, who works on it, where it stands, and its note or one line of
-/// progress. The whole card is one button — a task opens, a Later item opens its details — and the
-/// calendar, note affordance and drag handle are their own small buttons, so a click on them is not
-/// taken for a card click and the drag still works.
+/// progress. Clicking the card (or Return/Space, or VoiceOver activate) opens its detail popover
+/// on the board — for tasks and for things on the list alike — and the calendar, note pencil,
+/// ⋯ menu and drag handle are their own small controls, so a click on them is not taken for a
+/// card click and the drag still works.
 private struct BoardCard<MenuContent: View>: View {
     let row: BoardRow
     let theme: AppTheme
     let compact: Bool
-    let open: () -> Void
     let openDetail: () -> Void
     let toggle: () -> Void
     let setDates: () -> Void
@@ -681,7 +682,9 @@ private struct BoardCard<MenuContent: View>: View {
     }
 
     private func primary() {
-        if row.task != nil { open() } else { openDetail() }
+        switch BoardCardRoute.primary(for: row) {
+        case .detail: openDetail()
+        }
     }
 
     private func startEditingNote() {
@@ -912,7 +915,7 @@ private struct BoardCard<MenuContent: View>: View {
 
     private var helpText: String {
         if editingNote { return "Return to save, Escape to cancel" }
-        if row.task != nil { return "Click to open the task (its column follows its work, so it is not dragged)" }
+        if row.task != nil { return "Click to see details and write a note; open the task page from there" }
         return done ? "Drag to Later, or click to see details and write a note"
                     : "Drag to Done, or click to see details and write a note"
     }
@@ -927,35 +930,227 @@ private struct BoardNoteAction: ViewModifier {
     }
 }
 
-/// The popover a Later item opens: its note, and the ways to move or remove it. Dates stay on the
-/// card's calendar button and in the right-click menu.
-private struct BoardItemEditor: View {
-    let row: BoardRow
+/// What clicking a card does: every card — a task in any column, or a thing on the list in Later
+/// or Done — opens its detail popover on the board. The task page is a button inside it, not a
+/// card click.
+enum BoardCardRoute: Equatable {
+    case detail
+
+    static func primary(for row: BoardRow) -> BoardCardRoute {
+        .detail
+    }
+}
+
+/// What a card's detail popover shows, worked out from the row so the headless self-test can
+/// check both kinds of card without a window.
+struct BoardCardDetail: Equatable {
+    enum Action: Equatable {
+        case openTask, moveToDone, moveToLater, remove
+    }
+
+    let isTask: Bool
+    let title: String
+    /// "#12", when the card has a number.
+    let badge: String?
+    let role: WorkTask.Role?
+    /// The task's state word, coloured like its dot; nil for a thing on the list.
+    let state: TaskState?
+    /// A thing on the list is Done; false for Later and for every task.
+    let done: Bool
+    /// "Due Dec 31" or the start–due range, the same wording as the card, when a due date is set.
+    let dates: String?
+    let late: Bool
+    /// A task's latest progress or detail line (question, Pro hold, current part title, summary).
+    let progress: String?
+    /// "Part 2 of 3" when the task has a plan of several parts.
+    let part: String?
+    let partNumber: Int?
+    let partCount: Int?
+    /// The task's summary when it adds something the progress line does not already say.
+    let summary: String?
+    /// The card's current note, as the popover's field starts.
+    let note: String
+    let canSetDates: Bool
+    let actions: [Action]
+
+    init(_ row: BoardRow) {
+        let task = row.task
+        isTask = task != nil
+        title = row.title
+        badge = row.number.map { "#\($0)" }
+        role = task?.role
+        state = row.state
+        done = task == nil && row.column == .done
+        if let due = row.item?.due {
+            dates = DayText.due(row.item?.start, due)
+            late = row.isLate
+        } else {
+            dates = nil
+            late = false
+        }
+        if let task {
+            let line = row.detail
+            progress = line.isEmpty ? nil : line
+            if let plan = task.plan, plan.parts.count > 1 {
+                let index = min(max(plan.current, 0), plan.parts.count - 1)
+                partNumber = index + 1
+                partCount = plan.parts.count
+                part = "Part \(index + 1) of \(plan.parts.count)"
+            } else {
+                part = nil
+                partNumber = nil
+                partCount = nil
+            }
+            let s = task.summary
+            summary = !s.isEmpty && s != line ? s : nil
+        } else {
+            progress = nil
+            part = nil
+            partNumber = nil
+            partCount = nil
+            summary = nil
+        }
+        note = row.note
+        canSetDates = row.column != .done
+        if task != nil {
+            actions = [.openTask]
+        } else if done {
+            actions = [.moveToLater, .remove]
+        } else {
+            actions = [.moveToDone, .remove]
+        }
+    }
+}
+
+/// The popover every card opens on the board: its title, badge, role, state and dates, a task's
+/// progress, part indicator and summary, an editable note with Save, and its actions — open the
+/// task page, set dates, move between Later and Done, or remove.
+private struct BoardCardDetailPopover: View {
+    let detail: BoardCardDetail
     let theme: AppTheme
     let saveNote: (String) -> Void
+    let setDates: () -> Void
+    let openTask: () -> Void
     let setDone: (Bool) -> Void
     let remove: () -> Void
     @State private var note = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(row.title).ui(13, .semibold).foregroundStyle(theme.text).lineLimit(2)
+            header
+            if detail.progress != nil || detail.part != nil || detail.summary != nil { details }
+            noteSection
+            Divider()
+            actions
+        }
+        .padding(14).frame(width: 300)
+        .onAppear { note = detail.note }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                Text(detail.title).ui(14, .semibold).foregroundStyle(theme.text)
+                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if let badge = detail.badge {
+                    Text(badge).ui(10, .semibold)
+                        .foregroundStyle(theme.dark ? Color.white.opacity(0.5) : Color(hex: 0x8A8A90))
+                        .lineLimit(1).fixedSize()
+                        .padding(.horizontal, 4).padding(.vertical, 1)
+                        .background(RoundedRectangle(cornerRadius: 4)
+                            .fill(theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.045)))
+                        .help("Card \(badge)")
+                }
+            }
+            MetaFlow(spacing: 6) {
+                if let role = detail.role { RoleTag(role: role) }
+                if let state = detail.state {
+                    Text(state.label).ui(11).lineLimit(1).fixedSize()
+                        .foregroundStyle(state == .waiting || state == .discarded ? theme.secondary : TaskDot.color(state, theme: theme))
+                } else {
+                    Text(detail.done ? "Done" : "Later").ui(11).lineLimit(1).fixedSize()
+                        .foregroundStyle(detail.done ? TaskDot.color(.done, theme: theme) : theme.secondary)
+                }
+                if let dates = detail.dates {
+                    HStack(spacing: 4) {
+                        Image(systemName: "calendar").ui(11)
+                        Text(dates).ui(11).lineLimit(1)
+                    }
+                    .foregroundStyle(detail.late ? Color.red : theme.secondary)
+                }
+            }
+        }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let progress = detail.progress {
+                Text(progress).ui(12).foregroundStyle(theme.text)
+                    .lineLimit(4).fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            if let part = detail.part, let n = detail.partNumber, let count = detail.partCount {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(part).ui(11, .medium).foregroundStyle(theme.secondary)
+                    ProgressView(value: Double(n), total: Double(max(count, 1)))
+                        .progressViewStyle(.linear)
+                        .tint(theme.accent)
+                        .controlSize(.small)
+                        .accessibilityLabel("Plan progress")
+                        .accessibilityValue(part)
+                }
+            }
+            if let summary = detail.summary {
+                Text(summary).ui(11.5).foregroundStyle(theme.secondary)
+                    .lineLimit(4).fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        }
+    }
+
+    private var noteSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Note").ui(11, .medium).foregroundStyle(theme.secondary)
             TextField("Note", text: $note, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
-                .lineLimit(2...6)
+                .lineLimit(3...6)
                 .ui(12)
+                .accessibilityLabel("Note for \(detail.title)")
             HStack(spacing: 8) {
-                Button("Save") { saveNote(note) }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                if row.item?.doneAt == nil {
-                    Button("Move to Done") { setDone(true) }
-                } else {
+                Button("Save") { saveNote(note) }
+                    .keyboardShortcut(.defaultAction)
+                    .help("Save the note")
+                Spacer(minLength: 0)
+                Text("Return saves · Esc closes").ui(10.5).foregroundStyle(theme.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
+        HStack(spacing: 8) {
+            if detail.isTask {
+                Button("Open task page") { openTask() }
+                    .buttonStyle(.borderedProminent)
+                    .help("Open the task's conversation and details")
+                Spacer(minLength: 0)
+                if detail.canSetDates { setDatesButton }
+            } else {
+                if detail.done {
                     Button("Move to Later") { setDone(false) }
+                } else {
+                    Button("Move to Done") { setDone(true) }
                 }
+                if detail.canSetDates { setDatesButton }
+                Spacer(minLength: 0)
                 Button("Remove", role: .destructive) { remove() }
             }
         }
-        .padding(14).frame(width: 280)
-        .onAppear { note = row.note }
+    }
+
+    private var setDatesButton: some View {
+        Button("Set dates…") { setDates() }
+            .help("Choose the start and due dates for this card")
     }
 }
 

@@ -6,6 +6,8 @@ never rewritten.
 
 ## [Unreleased]
 ### Added
+- Clicking any board card now opens a detail popover anchored on the card instead of navigating away: task cards and Later/Done items alike show the title, `#N` pill, role tag and coloured state word (or Done/Later), the dates in the card's own wording, a task's latest progress line, part indicator and summary, an editable note with **Save**, and the card's actions — a task card has **Open task page** (the old click), items keep **Move to Done / Move to Later** and **Remove**, and non-Done cards get **Set dates…**, which opens the date editor right from the details. The board stays where it is, Esc or a click outside closes it, and keyboard Return/Space and VoiceOver still open it.
+### Changed
 - Project tabs can be dragged sideways to reorder projects: the General tab stays first and is not
   draggable, a blue line between tabs shows where the dragged tab will land, the order settles with
   a short ease and is saved, and the bar auto-scrolls at its edge when the tabs overflow. Clicking a
