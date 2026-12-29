@@ -388,9 +388,12 @@ extension SelfTest {
                   store.boardRows(id).first { $0.title == "深色模式" }?.column == .later
                   && BoardStore.load(id)?.items.first { $0.title == "深色模式" }?.doneAt == nil)
             let taskRow = store.boardRows(id).first { $0.title == "登录页" }
-            if let taskRow { store.moveOnBoard(taskRow, to: .done, in: id) }
-            check("a task stays in its own lane",
-                  taskRow?.column == .next && store.boardRows(id).first { $0.title == "登录页" }?.column == .next)
+            check("a finished task dropped on Done stays until the owner has merged or closed it",
+                  taskRow.flatMap { store.moveOnBoard($0, to: .done, in: id) } == .close
+                  && store.boardRows(id).first { $0.title == "登录页" }?.column == .next)
+            check("a card is not moved where it does not belong",
+                  taskRow.flatMap { store.moveOnBoard($0, to: .later, in: id) } == nil
+                  && taskRow.flatMap { store.moveOnBoard($0, to: .needsYou, in: id) } == nil)
 
             // The drag path: the column under the pointer, the columns that take a card, and edge autoscroll.
             let frames: [BoardRow.Column: CGRect] = [
@@ -404,23 +407,41 @@ extension SelfTest {
                   BoardDrop.column(at: CGPoint(x: 450, y: 30), frames: frames) == .later
                   && BoardDrop.column(at: CGPoint(x: 560, y: 290), frames: frames) == .done
                   && BoardDrop.column(at: CGPoint(x: 100, y: 30), frames: frames) == .needsYou)
-            // The drop target: only the other accepting column, never the same one, a task lane
-            // or the empty space outside the board.
             let dropLater = BoardRow(item: Board.Item(title: "Move me"), task: nil, state: nil, column: .later, number: 1)
             let dropDone = BoardRow(item: Board.Item(title: "Done"), task: nil, state: nil, column: .done, number: 2)
             let dropTask = BoardRow(item: Board.Item(title: "Task"), task: sample, state: .working, column: .working, number: 3)
-            let dropRows = [dropLater, dropDone, dropTask]
-            check("a released card targets only the other accepting column",
-                  BoardDrop.target(at: CGPoint(x: 560, y: 30), frames: frames, row: dropLater, rows: dropRows) == .done
-                  && BoardDrop.target(at: CGPoint(x: 450, y: 30), frames: frames, row: dropDone, rows: dropRows) == .later
-                  && BoardDrop.target(at: CGPoint(x: 450, y: 30), frames: frames, row: dropLater, rows: dropRows) == nil
-                  && BoardDrop.target(at: CGPoint(x: 100, y: 30), frames: frames, row: dropLater, rows: dropRows) == nil
-                  && BoardDrop.target(at: CGPoint(x: 560, y: 30), frames: frames, row: dropTask, rows: dropRows) == nil
-                  && BoardDrop.target(at: CGPoint(x: 900, y: 30), frames: frames, row: dropLater, rows: dropRows) == nil)
-            check("only Later and Done take a drop, and the sides scroll the board",
-                  BoardDrop.accepts(.later) && BoardDrop.accepts(.done) && !BoardDrop.accepts(.next) && !BoardDrop.accepts(.needsYou)
-                  && BoardDrop.edge(x: 20, width: 600) == -1 && BoardDrop.edge(x: 580, width: 600) == 1
+            check("a released card goes to the column under it, if that column takes it",
+                  BoardDrop.target(at: CGPoint(x: 560, y: 30), frames: frames, row: dropLater) == .done
+                  && BoardDrop.target(at: CGPoint(x: 450, y: 30), frames: frames, row: dropDone) == .later
+                  && BoardDrop.target(at: CGPoint(x: 450, y: 30), frames: frames, row: dropLater) == nil
+                  && BoardDrop.target(at: CGPoint(x: 100, y: 30), frames: frames, row: dropLater) == nil
+                  && BoardDrop.target(at: CGPoint(x: 300, y: 30), frames: frames, row: dropTask) == .next
+                  && BoardDrop.target(at: CGPoint(x: 900, y: 30), frames: frames, row: dropLater) == nil)
+            check("the sides scroll the board",
+                  BoardDrop.edge(x: 20, width: 600) == -1 && BoardDrop.edge(x: 580, width: 600) == 1
                   && BoardDrop.edge(x: 300, width: 600) == 0 && BoardDrop.edge(x: 10, width: 60) == 0)
+
+            // What a drop does, for every kind of card.
+            func move(_ state: TaskState, _ column: BoardRow.Column, _ to: BoardRow.Column, plan: TaskPlan? = nil) -> BoardMove? {
+                var t = sample
+                t.plan = plan
+                return BoardMove.of(BoardRow(item: nil, task: t, state: state, column: column), to: to)
+            }
+            check("a thing on the list goes to Triage when it is dragged to work",
+                  BoardMove.of(dropLater, to: .working) == .handOver && BoardMove.of(dropDone, to: .next) == .handOver
+                  && BoardMove.of(BoardRow(item: dropLater.item, column: .next), to: .done) == nil)
+            check("a task dragged to Working starts or goes on",
+                  move(.waiting, .next, .working) == .start && move(.interrupted, .needsYou, .working) == .goOn
+                  && move(.setupFailed, .needsYou, .working) == .tryAgain && move(.ready, .next, .working) == .tellMore
+                  && move(.ready, .next, .working, plan: TaskPlan(parts: [.init(title: "One")])) == .nextPart)
+            check("a working task stops, a closed one opens again, a merged one stays",
+                  move(.working, .working, .next) == .stop && move(.working, .working, .done) == nil
+                  && move(.discarded, .done, .next) == .reopen && move(.merged, .done, .next) == nil)
+            check("Done finishes a task, and a question has to be answered first",
+                  move(.ready, .next, .done) == .close && move(.waiting, .next, .done) == .close
+                  && move(.needsYou, .needsYou, .done) == nil && move(.needsYou, .needsYou, .working) == nil)
+            check("a thing handed to Triage waits in Next",
+                  BoardRow.rows(Board(items: [dropLater.item!]), tasks: [], handed: [dropLater.id], state: { _ in .ready }).first?.column == .next)
 
             // Column width policy: five readable columns when there is room, sideways scroll with a
             // sane minimum when the viewport (after the chat pane) is narrow.
@@ -428,9 +449,7 @@ extension SelfTest {
             let narrow = BoardLayout.metrics(width: 600, zoom: 1)
             check("five columns fit a wide board without scrolling, and scroll with a sane minimum when narrow",
                   !wide.scrolling && wide.columnWidth >= BoardLayout.minColumn && wide.columnWidth > narrow.columnWidth
-                  && narrow.scrolling && narrow.columnWidth == BoardLayout.minColumn
-                  && BoardLayout.isCompact(columnWidth: narrow.columnWidth, zoom: 1)
-                  && !BoardLayout.isCompact(columnWidth: wide.columnWidth, zoom: 1))
+                  && narrow.scrolling && narrow.columnWidth == BoardLayout.minColumn)
             let zoomed = BoardLayout.metrics(width: 1200, zoom: 1.5)
             check("text zoom widens the minimum before the board scrolls",
                   zoomed.columnWidth == BoardLayout.minColumn * 1.5)
@@ -441,19 +460,6 @@ extension SelfTest {
                   && BoardChatPane.clamp(900, available: 1200) == 600
                   && BoardChatPane.resized(from: 320, dx: 80, available: 1400) == 400
                   && BoardChatPane.resized(from: 320, dx: -200, available: 1400) == BoardChatPane.minWidth)
-
-            // Where a dragged card lands: the top of Done, its place in Later, and nowhere for a task.
-            let later1 = BoardRow(item: Board.Item(title: "a"), task: nil, state: nil, column: .later, number: 1)
-            let later2 = BoardRow(item: Board.Item(title: "b"), task: nil, state: nil, column: .later, number: 2)
-            let done1 = BoardRow(item: Board.Item(title: "c"), task: nil, state: nil, column: .done, number: 3)
-            let ordered = [later1, later2, done1]
-            check("a card lands at the top of Done, its place in Later, and nowhere else",
-                  BoardDrop.landingIndex(of: later1, in: .done, rows: ordered) == 0
-                  && BoardDrop.landingIndex(of: done1, in: .later, rows: ordered) == 2
-                  && BoardDrop.landingIndex(of: later2, in: .done, rows: ordered) == 0
-                  && BoardDrop.landingIndex(of: later1, in: .needsYou, rows: ordered) == nil
-                  && BoardDrop.landingIndex(of: later1, in: .later, rows: ordered) == nil
-                  && BoardDrop.landingIndex(of: later2, in: .later, rows: ordered) == nil)
 
             // A board file that cannot be read or saved is reported, and the unreadable one kept aside.
             let other = AppStore()

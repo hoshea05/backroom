@@ -122,12 +122,14 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
 - `FollowUp.swift`: Triage speaks up by itself. `watchTasks` looks at the tasks every 20 seconds, without a model, and sends a
   `<backroom-report>` when one made progress, waits for an answer or is silent (`FollowPace`); `DispatchActions` does it when one
   ends or was cut off. Triage answers `NOTHING-NEW`, which is not shown, when there is nothing to tell.
-- `Board.swift`, `BoardActions.swift`, `BoardView.swift`: a project's board (`Selection.board`), a kanban whose columns are
-  the sidebar's lanes (Needs you, Working, Next, Later, Done) with compact cards; dragging moves things on the list between
-  Later and Done (`moveOnBoard`). Tasks are on it by themselves; `board.json` beside the setup holds what is for later, and
+- `Board.swift`, `BoardMove.swift`, `BoardActions.swift`, `BoardView.swift`: a project's board (`Selection.board`), a kanban whose columns are
+  the sidebar's lanes (Needs you, Working, Next, Later, Done). Any card can be dragged; `BoardMove.of` is the one table of what a
+  drop on a column means (nil: not taken) and `moveOnBoard` does it, so a card's column always follows the real state. A thing
+  handed to Triage waits in Next (`AppStore.boardHanded`, not saved) until Triage's turn ends. The pointer lives in `BoardLift`,
+  outside the view's state, so a drag redraws only the lifted card. Tasks are on it by themselves; `board.json` beside the setup holds what is for later, and
   dates. Every card has a stable per-project number (`#N`), kept as `nextNumber` + a UUID map in `board.json` and assigned
   in creation order when an older board is read (`Board.assignNumbers`); the number survives moves and task/item linking, and
-  Triage resolves `#N` names in chat and its board block. Non-done cards show an always-visible due-date chip (red when late),
+  Triage resolves `#N` names in chat and its board block. A card shows its due date only when it has one (red when late),
   and a docked Board coordinator chat (`BoardChatPanel`, `BoardChat.swift`) sits beside the board or, on narrow windows, below
   it. The coordinator is its own per-project `ClaudeSession` (`Selection.boardChat`, role `board`) with the prompt
   `BoardCoordinator.prompt`; its session id is kept in `~/.backroom/projects/<id>/board-chat.json` (`BoardChatStore`), old ids

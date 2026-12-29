@@ -9,7 +9,6 @@ struct BoardView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openWindow) private var openWindow
     @Environment(\.textZoom) private var zoom
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let project: Project
     @State private var adding = ""
     @FocusState private var addingFocused: Bool
@@ -22,19 +21,18 @@ struct BoardView: View {
     @AppStorage("boardChatOpen") private var boardChatOpen = true
     /// The width the owner dragged the docked board chat to, remembered across launches.
     @AppStorage("boardChatWidth") private var boardChatWidth = Double(BoardChatPane.defaultWidth)
-    // Pointer-driven card dragging: the lifted card follows the pointer, the target column shows
-    // a dashed gap where it will land, and the board scrolls at its sides.
+    // Any card can be picked up anywhere on it. It follows the pointer, the column that takes it
+    // lights up, and a drop is done at once. The pointer lives in `lift`, outside the view's state,
+    // so moving the mouse redraws the lifted card and not the whole board.
+    @State private var lift = BoardLift()
     @State private var drag: CardDrag?
-    @State private var dragPointer: CGPoint = .zero
-    @State private var dragOrigin: CGPoint = .zero
-    @State private var settling = false
+    /// True while the mouse holds a card; it also resets when the system takes the drag away.
+    @GestureState private var held = false
     @State private var dropTarget: BoardRow.Column?
-    @State private var dropEdge = 0
     @State private var edgeTask: Task<Void, Never>?
-    @State private var columnFrames: [BoardRow.Column: CGRect] = [:]
-    @State private var cardFrames: [UUID: CGRect] = [:]
-    @State private var viewportFrame: CGRect = .zero
-    @State private var dropGapFrame: CGRect = .zero
+    // Drops that need a word from the owner first.
+    @State private var discarding: WorkTask?
+    @State private var telling: WorkTask?
 
     private var theme: AppTheme { .of(colorScheme) }
 
@@ -67,7 +65,16 @@ struct BoardView: View {
         }
         .background(ThemedBackground(theme: theme))
         .modifier(PageToolbar(project: project))
+        .modifier(DiscardTaskDialog(task: $discarding))
+        .sheet(isPresented: Binding(get: { store.mergingTask != nil }, set: { if !$0 { store.mergingTask = nil } })) {
+            if let task = store.mergingTask.flatMap(store.task) { MergeSheet(task: task) }
+        }
+        .sheet(item: $telling) { TellTaskSheet(task: $0) }
         .onDisappear { cancelDrag() }
+        .onChange(of: held) { _, now in
+            // After a normal end `endDrag` has run by then.
+            if !now { DispatchQueue.main.async { if !held { cancelDrag() } } }
+        }
         .onChange(of: project.id) { _, _ in cancelDrag() }
     }
 
@@ -93,11 +100,10 @@ struct BoardView: View {
         let gap = BoardLayout.gap
         let metrics = BoardLayout.metrics(width: size.width, zoom: CGFloat(zoom))
         let columnWidth = metrics.columnWidth
-        let scrolling = metrics.scrolling
         let dated = rows.filter { $0.item?.due != nil }.count
         let timelineCap = size.height * 0.35
         return VStack(alignment: .leading, spacing: 10) {
-            header(scrolling: scrolling)
+            header
             if let problem = store.boardProblems[project.id], !problem.isEmpty {
                 problemBanner(problem)
             }
@@ -109,9 +115,14 @@ struct BoardView: View {
         .padding(.horizontal, side).padding(.vertical, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .coordinateSpace(name: BoardSpace.board)
-        .onPreferenceChange(CardFramesKey.self) { cardFrames = $0 }
-        .onPreferenceChange(DropGapKey.self) { dropGapFrame = $0 }
-        .overlay(alignment: .topLeading) { dragOverlay }
+        .onPreferenceChange(CardFramesKey.self) { [lift] frames in MainActor.assumeIsolated { lift.cards = frames } }
+        .overlay(alignment: .topLeading) {
+            if let drag {
+                LiftedCard(lift: lift) {
+                    BoardCard(row: drag.row, theme: theme, openDetail: {}).frame(width: drag.size.width)
+                }
+            }
+        }
     }
 
     @ViewBuilder private func timeline(_ rows: [BoardRow], dated: Int, cap: CGFloat) -> some View {
@@ -148,35 +159,27 @@ struct BoardView: View {
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(theme.dark ? Color.white.opacity(0.07) : Color.black.opacity(0.07)))
     }
 
-    private func header(scrolling: Bool) -> some View {
+    private var header: some View {
         let busy = store.triageSelection(project.id).flatMap { store.chatState($0) } == .working
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Board").ui(24, .semibold).foregroundStyle(theme.text)
-                    Text("Triage keeps this list from the work and from what you say.").ui(12).foregroundStyle(theme.secondary)
-                }
-                Spacer(minLength: 8)
-                if busy {
-                    ProgressView().controlSize(.small)
-                    Text("Triage is at work").ui(12).foregroundStyle(theme.secondary)
-                }
-                BoardActionButton(title: "Weekly Report", theme: theme) { openWindow(id: "week") }
-                    .help("A draft of the project's week on one page")
-                BoardActionButton(title: "Bring up to date", theme: theme, disabled: busy) { store.refreshBoard(project.id) }
-                    .help("Triage compares the list with your conversation, the tasks and the project's files. Costs one message.")
-                BoardActionButton(title: boardChatOpen ? "Board coordinator" : "Ask the coordinator", theme: theme,
-                                  icon: "bubble.left.and.bubble.right", chat: true, active: boardChatOpen) {
-                    boardChatOpen.toggle()
-                }
-                .help(boardChatOpen ? "Hide the board coordinator" : "Ask the board coordinator to arrange the board")
+        return HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Board").ui(20, .bold).foregroundStyle(theme.text)
+                Text("Drag cards between lists. Click a card for its details.").ui(12).foregroundStyle(theme.secondary)
             }
-            if scrolling {
-                Label("Scroll sideways for all five columns", systemImage: "arrow.left.and.right")
-                    .labelStyle(.titleAndIcon).ui(11).foregroundStyle(theme.secondary)
-                    .lineLimit(1)
-                    .help("The window is too narrow for five readable columns; the board scrolls sideways instead of clipping.")
+            Spacer(minLength: 8)
+            if busy {
+                ProgressView().controlSize(.small)
+                Text("Triage is at work").ui(12).foregroundStyle(theme.secondary)
             }
+            BoardActionButton(title: "Weekly Report", theme: theme) { openWindow(id: "week") }
+                .help("A draft of the project's week on one page")
+            BoardActionButton(title: "Bring up to date", theme: theme, disabled: busy) { store.refreshBoard(project.id) }
+                .help("Triage compares the list with your conversation, the tasks and the project's files. Costs one message.")
+            BoardActionButton(title: boardChatOpen ? "Board coordinator" : "Ask the coordinator", theme: theme,
+                              icon: "bubble.left.and.bubble.right", chat: true, active: boardChatOpen) {
+                boardChatOpen.toggle()
+            }
+            .help(boardChatOpen ? "Hide the board coordinator" : "Ask the board coordinator to arrange the board")
         }
     }
 
@@ -215,12 +218,20 @@ struct BoardView: View {
                 HStack(alignment: .top, spacing: gap) {
                     ForEach(BoardRow.Column.allCases, id: \.self) { column in
                         let count = rows.filter { $0.column == column }.count
+                        let cards = list(column, rows)
+                        let move = drag.flatMap { BoardMove.of($0.row, to: column) }
                         KanbanColumn(title: column.rawValue, count: count, theme: theme,
-                                     targeted: dropTarget == column) {
-                            columnCards(column, rows: rows, width: width, proxy: proxy)
+                                     hint: dropTarget == column ? move?.hint : nil) {
+                            ForEach(cards) { card($0, proxy: proxy) }
+                            if cards.isEmpty {
+                                Text(move == nil ? "Nothing here" : "Drop here").ui(12).foregroundStyle(theme.secondary)
+                                    .frame(maxWidth: .infinity).padding(.vertical, 20)
+                            }
                         } footer: {
                             footer(column, count)
                         }
+                        // While a card is held, the columns that do not take it step back.
+                        .opacity(drag == nil || move != nil || drag?.row.column == column ? 1 : 0.45)
                         .frame(width: width)
                         .frame(maxHeight: .infinity, alignment: .top)
                         .background(GeometryReader { g in
@@ -233,26 +244,13 @@ struct BoardView: View {
                 .frame(maxHeight: .infinity, alignment: .top)
                 .padding(.bottom, 8)
             }
-            .scrollIndicators(.visible)
             .background(GeometryReader { g in
                 Color.clear.preference(key: ViewportFrameKey.self, value: g.frame(in: .named(BoardSpace.board)))
             })
-            .onPreferenceChange(ColumnFramesKey.self) { columnFrames = $0 }
-            .onPreferenceChange(ViewportFrameKey.self) { viewportFrame = $0 }
+            .onPreferenceChange(ColumnFramesKey.self) { [lift] frames in MainActor.assumeIsolated { lift.columns = frames } }
+            .onPreferenceChange(ViewportFrameKey.self) { [lift] frame in MainActor.assumeIsolated { lift.viewport = frame } }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    /// The cards of one column, with the dashed gap where a dragged card will land.
-    @ViewBuilder private func columnCards(_ column: BoardRow.Column, rows: [BoardRow], width: CGFloat, proxy: ScrollViewProxy) -> some View {
-        let items = list(column, rows)
-        let compact = BoardLayout.isCompact(columnWidth: width, zoom: CGFloat(zoom))
-        let gapIndex = dropGapIndex(for: column, rows: rows)
-        ForEach(Array(items.enumerated()), id: \.element.id) { index, row in
-            if gapIndex == index { dropGap }
-            card(row, compact: compact, proxy: proxy)
-        }
-        if let gapIndex, gapIndex >= items.count { dropGap }
     }
 
     /// A column's rows in the order it shows them.
@@ -289,15 +287,13 @@ struct BoardView: View {
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(addingFocused ? theme.accent : (theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08))))
     }
 
-    private func card(_ row: BoardRow, compact: Bool, proxy: ScrollViewProxy) -> some View {
+    private func card(_ row: BoardRow, proxy: ScrollViewProxy) -> some View {
         let source = drag?.id == row.id
-        let draggable = row.task == nil && row.item != nil
-        return BoardCard(row: row, theme: theme, compact: compact,
-                         openDetail: { dating = nil; detail = row.id },
-                         toggle: { toggle(row) },
-                         setDates: { detail = nil; dating = row.id },
-                         saveNote: { saveNote($0, on: row) },
-                         menu: { menu(row) })
+        return BoardCard(row: row, theme: theme, openDetail: { dating = nil; detail = row.id })
+            .accessibilityActions {
+                moves(row)
+                if row.column != .done { Button("Set dates") { detail = nil; dating = row.id } }
+            }
             .popover(isPresented: Binding(get: { dating == row.id }, set: { if !$0 { dating = nil } }), arrowEdge: .bottom) { dateEditor(row) }
             .popover(isPresented: Binding(get: { detail == row.id }, set: { if !$0 { detail = nil } }), arrowEdge: .bottom) {
                 BoardCardDetailPopover(detail: BoardCardDetail(row), theme: theme,
@@ -311,21 +307,12 @@ struct BoardView: View {
             .background(GeometryReader { g in
                 Color.clear.preference(key: CardFramesKey.self, value: [row.id: g.frame(in: .named(BoardSpace.board))])
             })
-            .opacity(source ? 0.32 : 1)
-            .overlay {
-                if source {
-                    RoundedRectangle(cornerRadius: 9)
-                        .strokeBorder(theme.accent.opacity(0.75), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
-                        .allowsHitTesting(false)
-                }
+            .opacity(source ? 0.4 : 1)
+            .onHover { inside in
+                if drag == nil { (inside ? NSCursor.openHand : NSCursor.arrow).set() }
             }
-            .modifier(CardDragGesture(enabled: draggable, drag: dragGesture(for: row, compact: compact, proxy: proxy)))
-    }
-
-    /// A thing on the list moves between Later and Done; a task follows its own work.
-    private func toggle(_ row: BoardRow) {
-        guard row.task == nil else { return }
-        store.moveOnBoard(row, to: row.column == .done ? .later : .done, in: project.id)
+            // Wins the pointer over the card's click and the scroll views around it.
+            .highPriorityGesture(dragGesture(for: row, proxy: proxy))
     }
 
     private func saveNote(_ text: String, on row: BoardRow) {
@@ -334,184 +321,104 @@ struct BoardView: View {
 
     // MARK: Dragging cards
 
-    /// The lifted card that follows the pointer while a Later or Done card is dragged.
-    @ViewBuilder private var dragOverlay: some View {
-        if let d = drag {
-            BoardCard(row: d.row, theme: theme, compact: d.compact,
-                      openDetail: {}, toggle: {}, setDates: {}, saveNote: { _ in },
-                      menu: { EmptyView() })
-                .frame(width: d.size.width)
-                .scaleEffect(settling ? 1 : 1.03)
-                .shadow(color: Color.black.opacity(settling ? 0.08 : 0.20),
-                        radius: settling ? 2 : 12, x: 0, y: settling ? 1 : 6)
-                .offset(x: dragOrigin.x, y: dragOrigin.y)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-    }
-
-    private func dragGesture(for row: BoardRow, compact: Bool, proxy: ScrollViewProxy) -> some Gesture {
-        DragGesture(minimumDistance: 4, coordinateSpace: .named(BoardSpace.board))
+    private func dragGesture(for row: BoardRow, proxy: ScrollViewProxy) -> some Gesture {
+        DragGesture(minimumDistance: 3, coordinateSpace: .named(BoardSpace.board))
+            .updating($held) { _, held, _ in held = true }
             .onChanged { value in
-                guard !settling else { return }
                 if drag == nil {
-                    let frame = cardFrames[row.id] ?? CGRect(origin: value.startLocation, size: .zero)
-                    let grab = CGPoint(x: value.startLocation.x - frame.minX, y: value.startLocation.y - frame.minY)
-                    drag = CardDrag(id: row.id, row: row, compact: compact, size: frame.size,
-                                    grab: grab, origin: frame.origin)
-                    dragOrigin = frame.origin
+                    let frame = lift.cards[row.id] ?? CGRect(origin: value.startLocation, size: CGSize(width: 200, height: 40))
+                    detail = nil
+                    dating = nil
+                    lift.grab = CGPoint(x: value.startLocation.x - frame.minX, y: value.startLocation.y - frame.minY)
+                    lift.pointer = value.location
+                    drag = CardDrag(row: row, size: frame.size)
+                    NSCursor.closedHand.set()
                 }
                 guard drag?.id == row.id else { return }
-                moveDrag(value.location, proxy: proxy)
+                lift.pointer = value.location
+                refreshTarget()
+                refreshEdge(proxy: proxy)
             }
             .onEnded { value in
                 guard drag?.id == row.id else { return }
-                endDrag(value.location)
+                lift.pointer = value.location
+                refreshTarget()
+                let target = dropTarget
+                cancelDrag()
+                if let target { drop(row, on: target) }
             }
     }
 
-    private func moveDrag(_ point: CGPoint, proxy: ScrollViewProxy) {
-        dragPointer = point
-        if let d = drag {
-            dragOrigin = CGPoint(x: point.x - d.grab.x, y: point.y - d.grab.y)
+    private func drop(_ row: BoardRow, on column: BoardRow.Column) {
+        let move = store.moveOnBoard(row, to: column, in: project.id)
+        guard let id = row.task?.id else { return }
+        switch move {
+        case .close: Task { if await store.finishFromBoard(id) { discarding = store.task(id) } }
+        case .tellMore: telling = store.task(id)
+        default: break
         }
-        refreshTarget()
-        refreshEdge(proxy: proxy)
     }
 
-    /// The column the lifted card would land in right now, if it takes cards.
+    /// The column the held card would go to right now, if it takes it.
     private func refreshTarget() {
-        guard let d = drag else {
-            if dropTarget != nil { dropTarget = nil }
-            return
-        }
-        let target = BoardDrop.target(at: dragPointer, frames: columnFrames,
-                                      row: d.row, rows: store.boardRows(project.id))
+        let target = drag.flatMap { BoardDrop.target(at: lift.pointer, frames: lift.columns, row: $0.row) }
         if target != dropTarget { dropTarget = target }
-    }
-
-    private func dropGapIndex(for column: BoardRow.Column, rows: [BoardRow]) -> Int? {
-        guard let d = drag, dropTarget == column else { return nil }
-        return BoardDrop.landingIndex(of: d.row, in: column, rows: rows)
     }
 
     /// While a card is held at a side of the board, scrolls a column at a time toward it.
     private func refreshEdge(proxy: ScrollViewProxy) {
-        guard viewportFrame.width > 0 else { return }
-        let dir = BoardDrop.edge(x: dragPointer.x - viewportFrame.minX, width: viewportFrame.width)
-        guard dir != dropEdge else { return }
-        dropEdge = dir
+        guard lift.viewport.width > 0 else { return }
+        let dir = BoardDrop.edge(x: lift.pointer.x - lift.viewport.minX, width: lift.viewport.width)
+        guard dir != lift.edge else { return }
+        lift.edge = dir
         edgeTask?.cancel()
         edgeTask = nil
         guard dir != 0 else { return }
-        stepScroll(dir, proxy: proxy)
         edgeTask = Task { @MainActor in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 280_000_000)
-                guard !Task.isCancelled, dropEdge == dir, drag != nil else { break }
+            while !Task.isCancelled, lift.edge == dir, drag != nil {
                 stepScroll(dir, proxy: proxy)
+                try? await Task.sleep(nanoseconds: 280_000_000)
+                guard !Task.isCancelled else { return }
                 refreshTarget()
             }
         }
     }
 
     private func stepScroll(_ dir: Int, proxy: ScrollViewProxy) {
-        let target: BoardRow.Column?
-        if dir > 0 {
-            target = BoardRow.Column.allCases.first { c in
-                guard let f = columnFrames[c] else { return false }
-                return f.maxX > viewportFrame.maxX + 1
-            }
-        } else {
-            target = BoardRow.Column.allCases.last { c in
-                guard let f = columnFrames[c] else { return false }
-                return f.minX < viewportFrame.minX - 1
-            }
-        }
+        let all = BoardRow.Column.allCases, view = lift.viewport
+        let target = dir > 0 ? all.first { (lift.columns[$0]?.maxX ?? 0) > view.maxX + 1 }
+            : all.last { (lift.columns[$0]?.minX ?? .infinity) < view.minX - 1 }
         guard let target else { return }
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
-            proxy.scrollTo(target, anchor: dir > 0 ? .trailing : .leading)
-        }
-    }
-
-    private func endDrag(_ point: CGPoint) {
-        edgeTask?.cancel()
-        edgeTask = nil
-        dropEdge = 0
-        guard let d = drag else { dropTarget = nil; return }
-        dragPointer = point
-        refreshTarget()
-        let target = dropTarget
-        let gapShown = dropGapFrame.width > 0 && dropGapFrame.height > 0
-        let destination: CGPoint
-        if target != nil, gapShown {
-            destination = CGPoint(x: dropGapFrame.minX, y: dropGapFrame.minY)
-        } else if let target, let column = columnFrames[target] {
-            // The pointer reached the target column and was released before the gap was laid
-            // out; still drop, settling toward the column's top.
-            destination = CGPoint(x: column.minX, y: column.minY)
-        } else {
-            destination = cardFrames[d.id]?.origin ?? d.origin
-        }
-        let finish: () -> Void = {
-            guard drag?.id == d.id else { return }
-            if let target { store.moveOnBoard(d.row, to: target, in: project.id) }
-            drag = nil
-            settling = false
-            dropTarget = nil
-            dropGapFrame = .zero
-        }
-        if reduceMotion {
-            finish()
-        } else {
-            withAnimation(.easeOut(duration: 0.16)) {
-                settling = true
-                dragOrigin = destination
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { finish() }
-        }
+        withAnimation(Motion.quick) { proxy.scrollTo(target, anchor: dir > 0 ? .trailing : .leading) }
     }
 
     private func cancelDrag() {
         edgeTask?.cancel()
         edgeTask = nil
-        dropEdge = 0
+        lift.edge = 0
         guard drag != nil else { return }
         drag = nil
-        settling = false
         dropTarget = nil
-        dropGapFrame = .zero
-    }
-
-    /// The dashed gap in the column a dragged card will drop into.
-    private var dropGap: some View {
-        RoundedRectangle(cornerRadius: 9)
-            .fill(theme.accent.opacity(theme.dark ? 0.10 : 0.07))
-            .overlay(RoundedRectangle(cornerRadius: 9)
-                .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
-                .foregroundStyle(theme.accent.opacity(0.8)))
-            .frame(height: max(36, drag?.size.height ?? 52))
-            .background(GeometryReader { g in
-                Color.clear.preference(key: DropGapKey.self, value: g.frame(in: .named(BoardSpace.board)))
-            })
-            .transition(.opacity)
-            .accessibilityHidden(true)
+        NSCursor.arrow.set()
     }
 
     private func open(_ row: BoardRow) {
         if let t = row.task { store.selection = .task(project: project.id, id: t.id) }
     }
 
-    @ViewBuilder private func menu(_ row: BoardRow) -> some View {
-        if row.task != nil { Button("Open") { open(row) } }
-        if let item = row.item, row.task == nil {
-            if item.doneAt == nil {
-                Button("Have Triage do it now") { store.startItem(item, in: project.id) }
-                Button("Move to Done") { store.moveOnBoard(row, to: .done, in: project.id) }
-            } else {
-                Button("Move to Later") { store.moveOnBoard(row, to: .later, in: project.id) }
+    /// The same moves as dragging, for the menu and VoiceOver.
+    @ViewBuilder private func moves(_ row: BoardRow) -> some View {
+        ForEach(BoardRow.Column.allCases, id: \.self) { column in
+            if let move = BoardMove.of(row, to: column) {
+                Button("Move to \(column.rawValue) (\(move.hint))") { drop(row, on: column) }
             }
         }
+    }
+
+    @ViewBuilder private func menu(_ row: BoardRow) -> some View {
+        if row.task != nil { Button("Open") { open(row) } }
+        moves(row)
+        Divider()
         if row.column != .done { Button("Set dates…") { detail = nil; dating = row.id } }
         if row.item?.due != nil { Button("Remove dates") { store.setDates(row, start: nil, due: nil, in: project.id) } }
         if let item = row.item, row.task == nil {
@@ -582,358 +489,189 @@ private struct BoardActionButton: View {
     }
 }
 
-/// One column of the board. Later and Done take cards dragged from the other.
+/// One column of the board: its name, how many cards it has, and the cards. The whole column takes
+/// a drop; `hint` says what the drop would do.
 private struct KanbanColumn<Content: View, Footer: View>: View {
     let title: String
     let count: Int
     let theme: AppTheme
-    let targeted: Bool
-    let content: Content
-    let footer: Footer
-
-    init(title: String, count: Int, theme: AppTheme, targeted: Bool,
-         @ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer) {
-        self.title = title
-        self.count = count
-        self.theme = theme
-        self.targeted = targeted
-        self.content = content()
-        self.footer = footer()
-    }
+    let hint: String?
+    @ViewBuilder let content: Content
+    @ViewBuilder let footer: Footer
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let shape = RoundedRectangle(cornerRadius: 14)
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Text(title).ui(13, .semibold).foregroundStyle(theme.text)
-                if count > 0 { Text("\(count)").ui(11).foregroundStyle(theme.secondary) }
+                Text(title).ui(13, .semibold).foregroundStyle(theme.text).lineLimit(1)
                 Spacer(minLength: 0)
+                Text(hint ?? "\(count)").ui(11, .medium).lineLimit(1)
+                    .foregroundStyle(hint == nil ? theme.secondary : theme.accent)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(Capsule().fill(hint != nil ? theme.accent.opacity(0.14)
+                                               : theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05)))
             }
-            .padding(.horizontal, 2)
+            .padding(.horizontal, 4)
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 8) { content }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(1)
             }
             .frame(maxHeight: .infinity)
             footer
         }
-        .padding(8)
+        .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 12).fill(theme.dark ? Color.white.opacity(0.035) : Color.black.opacity(0.025)))
-        .overlay(RoundedRectangle(cornerRadius: 12)
-            .stroke(targeted ? theme.accent : theme.dark ? Color.white.opacity(0.07) : Color.black.opacity(0.07), lineWidth: targeted ? 2 : 1))
-        .animation(Motion.quick, value: targeted)
+        .background(shape.fill(hint != nil ? theme.accent.opacity(theme.dark ? 0.10 : 0.06)
+                               : theme.dark ? Color.white.opacity(0.035) : Color.black.opacity(0.025)))
+        .overlay(shape.strokeBorder(hint != nil ? theme.accent : theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.07)))
     }
 }
 
-/// A compact card: what it is, who works on it, where it stands, and its note or one line of
-/// progress. Clicking the card (or Return/Space, or VoiceOver activate) opens its detail popover
-/// on the board — for tasks and for things on the list alike — and the calendar, note pencil,
-/// ⋯ menu and drag handle are their own small controls, so a click on them is not taken for a
-/// card click and the drag still works.
-private struct BoardCard<MenuContent: View>: View {
+/// A card shows what it is and nothing else, unless there is something to know: a due date, a note,
+/// or a state its column does not say. A click (or Return, Space, VoiceOver) opens the details.
+private struct BoardCard: View {
     let row: BoardRow
     let theme: AppTheme
-    let compact: Bool
     let openDetail: () -> Void
-    let toggle: () -> Void
-    let setDates: () -> Void
-    let saveNote: (String) -> Void
-    @ViewBuilder let menu: () -> MenuContent
     @State private var hover = false
-    @State private var editingNote = false
-    @State private var noteDraft = ""
     @FocusState private var focused: Bool
-    @FocusState private var noteFocused: Bool
 
-    private var draggable: Bool { row.task == nil && row.item != nil }
     private var done: Bool { row.column == .done }
-    private var note: String { row.item?.note ?? "" }
-    /// What fills the line under the meta: the owner's note, else a task's progress, else nothing.
-    private var detailText: String {
-        if !note.isEmpty { return note }
-        return row.task != nil ? row.detail : ""
+
+    /// What the column's name leaves out.
+    private var status: (text: String, color: Color)? {
+        guard let state = row.state else { return row.column == .next ? ("With Triage", theme.secondary) : nil }
+        switch state {
+        case .waiting, .working, .needsYou, .done, .merged: break
+        default: return (state.label, state == .discarded ? theme.secondary : TaskDot.color(state, theme: theme))
+        }
+        if state == .working, let plan = row.task?.plan, plan.parts.count > 1 {
+            return ("Part \(min(plan.current + 1, plan.parts.count)) of \(plan.parts.count)", theme.secondary)
+        }
+        return nil
     }
 
     var body: some View {
-        Group {
-            if editingNote {
-                cardBody
-                    .background(RoundedRectangle(cornerRadius: 9).fill(theme.dark ? Color.white.opacity(0.06) : Color.white))
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(theme.accent, lineWidth: 2))
-                    .contentShape(RoundedRectangle(cornerRadius: 9))
-            } else {
-                cardBody
-                    .background(RoundedRectangle(cornerRadius: 9).fill(theme.dark ? Color.white.opacity(0.06) : Color.white))
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(borderColor, lineWidth: focused ? 2 : 1))
-                    .shadow(color: hover ? Color.black.opacity(0.06) : .clear, radius: 2, y: 1)
-                    .contentShape(RoundedRectangle(cornerRadius: 9))
-                    .onTapGesture(perform: primary)
-                    .focusable()
-                    .focused($focused)
-                    .focusEffectDisabled()
-                    .onKeyPress(.return) { primary(); return .handled }
-                    .onKeyPress(.space) { primary(); return .handled }
-                    .modifier(BoardCardA11y(label: accessibilityText, activate: primary,
-                                            row: row, toggle: toggle, setDates: setDates))
-                    .modifier(BoardNoteAction(label: note.isEmpty ? "Write a note" : "Edit note", edit: startEditingNote))
-            }
-        }
-        .onHover { hover = $0 }
-        .help(helpText)
-    }
-
-    private var borderColor: Color {
-        if focused { return theme.accent }
-        if hover { return theme.accent.opacity(0.6) }
-        return theme.dark ? Color.white.opacity(0.09) : Color.black.opacity(0.09)
-    }
-
-    private func primary() {
-        switch BoardCardRoute.primary(for: row) {
-        case .detail: openDetail()
-        }
-    }
-
-    private func startEditingNote() {
-        noteDraft = note
-        editingNote = true
-    }
-
-    private func commitNote() {
-        guard editingNote else { return }
-        editingNote = false
-        saveNote(noteDraft)
-    }
-
-    private func cancelNote() {
-        editingNote = false
-        noteDraft = ""
-    }
-
-    private var cardBody: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            titleRow
-            meta
-            if editingNote {
-                noteEditor
-            } else if !detailText.isEmpty {
-                Text(detailText).ui(11.5).foregroundStyle(theme.secondary).lineLimit(2).truncationMode(.tail)
+        let shape = RoundedRectangle(cornerRadius: 8)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(row.title).ui(13, .medium).foregroundStyle(done ? theme.secondary : theme.text)
+                    .lineLimit(3).multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .help(TooltipText.short(detailText))
+                if let n = row.number {
+                    Text("#\(n)").ui(11).monospacedDigit().foregroundStyle(theme.secondary.opacity(0.8)).fixedSize()
+                }
             }
+            if status != nil || (row.item?.due != nil && !done) || !row.note.isEmpty { extras }
         }
-        .padding(.horizontal, 9).padding(.vertical, 8)
+        .padding(.horizontal, 11).padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .topTrailing) {
-            if !editingNote {
-                tools.padding(.top, 6).padding(.trailing, 7)
+        .background(shape.fill(theme.dark ? Color(hex: 0x1F2A42) : Color.white))
+        .overlay(shape.strokeBorder(focused || hover ? theme.accent.opacity(focused ? 1 : 0.6)
+                                    : theme.dark ? Color.white.opacity(0.10) : Color.black.opacity(0.10)))
+        .contentShape(shape)
+        .onTapGesture(perform: openDetail)
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        .onKeyPress(.return) { openDetail(); return .handled }
+        .onKeyPress(.space) { openDetail(); return .handled }
+        .onHover { hover = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { openDetail() }
+    }
+
+    private var extras: some View {
+        HStack(spacing: 8) {
+            if let status { Text(status.text).foregroundStyle(status.color) }
+            if let due = row.item?.due, !done {
+                Label(DayText.chip(row.item?.start, due), systemImage: "calendar")
+                    .labelStyle(TightLabel())
+                    .foregroundStyle(row.isLate ? Color.red : theme.secondary)
+            }
+            if !row.note.isEmpty {
+                Image(systemName: "text.alignleft").foregroundStyle(theme.secondary).help(TooltipText.short(row.note))
             }
         }
+        .ui(11).lineLimit(1)
     }
 
-    private var toolsVisible: Bool { (hover || focused) && !editingNote }
-
-    /// The dot on a task, a green check on a done item, a hollow ring on a Later item. The icon
-    /// and title take the row; the number pill stays on one line at the top right, and the hover
-    /// tools float over it instead of taking room from the title.
-    private var titleRow: some View {
-        HStack(alignment: .top, spacing: 6) {
-            icon
-            Text(row.title).ui(12.5, .medium).foregroundStyle(theme.text)
-                .lineLimit(2)
-                .truncationMode(.tail)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if let n = row.number { numberBadge(n).opacity(toolsVisible ? 0 : 1) }
-        }
-    }
-
-    @ViewBuilder private var icon: some View {
-        if let state = row.state {
-            TaskDot(state: state, unread: true).padding(.top, 4)
-        } else {
-            Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                .ui(11)
-                .foregroundStyle(done ? TaskDot.color(.done, theme: theme) : theme.dark ? Color.white.opacity(0.45) : Color(hex: 0xA8A8AD))
-                .padding(.top, 4)
-        }
-    }
-
-    /// The stable card number as a small pill, top right — as in the mock, kept out of the way.
-    private func numberBadge(_ n: Int) -> some View {
-        Text("#\(n)").ui(10, .semibold)
-            .foregroundStyle(theme.dark ? Color.white.opacity(0.5) : Color(hex: 0x8A8A90))
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, 4).padding(.vertical, 1)
-            .background(RoundedRectangle(cornerRadius: 4).fill(theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.045)))
-            .help("Card \(row.badge)")
-    }
-
-    /// The card's own actions — a note pencil, the ⋯ menu and the drag handle — sit at the top
-    /// right in place of the number while the card is hovered or focused, so they never take
-    /// space from the title.
-    private var tools: some View {
-        HStack(spacing: 2) {
-            noteButton
-            Menu { menu() } label: {
-                Image(systemName: "ellipsis").ui(10).foregroundStyle(theme.secondary)
-                    .frame(width: 16, height: 15)
-                    .contentShape(Rectangle())
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help("Actions")
-            .accessibilityLabel("Actions for \(row.title)")
-            if draggable {
-                Image(systemName: "line.3.horizontal").ui(9)
-                    .foregroundStyle(theme.secondary)
-                    .frame(width: 11, height: 15)
-                    .accessibilityHidden(true)
-            }
-        }
-        .padding(.horizontal, 3).padding(.vertical, 2)
-        .background {
-            if toolsVisible {
-                RoundedRectangle(cornerRadius: 5)
-                    .fill(theme.dark ? Color(hex: 0x1B2337) : Color.white)
-            }
-        }
-        .opacity(toolsVisible ? 1 : 0)
-        .allowsHitTesting(toolsVisible)
-    }
-
-    /// The meta row wraps onto another line when the column is too narrow for one.
-    private var meta: some View {
-        MetaFlow(spacing: 6) {
-            if let role = row.task?.role { RoleTag(role: role) }
-            if let state = row.state {
-                Text(state.label).ui(11).lineLimit(1).fixedSize()
-                    .foregroundStyle(state == .waiting || state == .discarded ? theme.secondary : TaskDot.color(state, theme: theme))
-            } else {
-                Text(done ? "Done" : "Later").ui(11).lineLimit(1).fixedSize()
-                    .foregroundStyle(done ? TaskDot.color(.done, theme: theme) : theme.secondary)
-            }
-            dateChip
-        }
-    }
-
-    /// The due date on every card that is not done: a pill with a calendar, red when late. A card
-    /// without a date shows a subtle add-date chip on hover. Done cards have none.
-    @ViewBuilder private var dateChip: some View {
-        if let due = row.item?.due, !done {
-            dueChip(due)
-        } else if row.column != .done {
-            addDateChip
-        }
-    }
-
-    private func dueChip(_ due: String) -> some View {
-        let late = row.isLate
-        let fill = late ? Color.red.opacity(theme.dark ? 0.22 : 0.12) : (theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05))
-        let stroke = late ? Color.red.opacity(0.4) : (theme.dark ? Color.white.opacity(0.12) : Color.black.opacity(0.12))
-        let tip = (late ? "Late · " : "") + (TooltipText.quote(row.item?.said) ?? "Set by you") + " · Click to change"
-        let label = compact ? DayText.chip(row.item?.start, due) : DayText.due(row.item?.start, due)
-        return Button(action: setDates) {
-            HStack(spacing: 4) {
-                Image(systemName: "calendar").ui(11)
-                Text(label).ui(11).lineLimit(1)
-            }
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(Capsule().fill(fill))
-            .overlay(Capsule().stroke(stroke))
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(late ? Color.red : theme.secondary)
-        .fixedSize()
-        .help(tip)
-        .accessibilityLabel(DayText.due(row.item?.start, due) + (late ? ", late" : "") + ". Change dates for \(row.title)")
-        .layoutValue(key: MetaTrailing.self, value: true)
-    }
-
-    private var addDateChip: some View {
-        Button(action: setDates) {
-            HStack(spacing: 4) {
-                Image(systemName: "calendar").ui(11)
-                if !compact { Text("Add date").ui(11) }
-            }
-            .padding(.horizontal, compact ? 6 : 7).padding(.vertical, 2)
-            .overlay(Capsule().strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3]))
-                .foregroundColor(theme.secondary.opacity(0.6)))
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(theme.secondary)
-        .fixedSize()
-        .opacity(hover ? 1 : 0)
-        .animation(.easeOut(duration: 0.12), value: hover)
-        .help("Set dates").accessibilityLabel("Set dates for \(row.title)")
-        .layoutValue(key: MetaTrailing.self, value: true)
-    }
-
-    private var noteButton: some View {
-        Button(action: startEditingNote) {
-            Image(systemName: "square.and.pencil")
-                .ui(9)
-                .foregroundStyle(theme.secondary)
-                .frame(width: 14, height: 14)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .opacity(hover ? 1 : 0)
-        .help(note.isEmpty ? "Write a note" : "Edit note")
-    }
-
-    private var noteEditor: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            TextField("Note", text: $noteDraft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .ui(12)
-                .lineLimit(2...5)
-                .focused($noteFocused)
-                .onSubmit(commitNote)
-                .onKeyPress(.escape) { cancelNote(); return .handled }
-            HStack(spacing: 8) {
-                Spacer(minLength: 0)
-                Button(action: commitNote) { Image(systemName: "checkmark.circle.fill").ui(12).foregroundStyle(theme.accent) }
-                    .buttonStyle(.plain).help("Save note (Return)")
-            }
-        }
-        .padding(7)
-        .background(RoundedRectangle(cornerRadius: 7).fill(theme.dark ? Color.white.opacity(0.05) : Color.black.opacity(0.03)))
-        .onChange(of: noteFocused) { _, now in if !now && editingNote { commitNote() } }
-        .onAppear { DispatchQueue.main.async { noteFocused = true } }
-    }
-
-    private var accessibilityText: String {
+    private var spoken: String {
         var parts = [String]()
         if let n = row.number { parts.append("#\(n)") }
         parts.append(row.title)
         if let role = row.task?.role { parts.append(role.label) }
-        if let state = row.state {
-            parts.append(state.label)
-        } else {
-            parts.append(done ? "Done" : "Later")
-        }
-        if let due = row.item?.due { parts.append(DayText.due(row.item?.start, due)) }
-        if !note.isEmpty { parts.append("Note: \(note)") }
-        else if !row.detail.isEmpty { parts.append(row.detail) }
+        parts.append(row.state?.label ?? row.column.rawValue)
+        if let due = row.item?.due { parts.append(DayText.due(row.item?.start, due) + (row.isLate ? ", late" : "")) }
+        if !row.note.isEmpty { parts.append("Note: \(row.note)") } else if !row.detail.isEmpty { parts.append(row.detail) }
         return parts.joined(separator: ", ")
-    }
-
-    private var helpText: String {
-        if editingNote { return "Return to save, Escape to cancel" }
-        if row.task != nil { return "Click to see details and write a note; open the task page from there" }
-        return done ? "Drag to Later, or click to see details and write a note"
-                    : "Drag to Done, or click to see details and write a note"
     }
 }
 
-/// The extra "write a note" action a card offers through VoiceOver or the keyboard.
-private struct BoardNoteAction: ViewModifier {
-    let label: String
-    let edit: () -> Void
-    func body(content: Content) -> some View {
-        content.accessibilityAction(named: Text(label)) { edit() }
+private struct TightLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 3) { configuration.icon; configuration.title }
+    }
+}
+
+/// Where everything is while a card is held. Only the lifted card watches the pointer.
+@MainActor private final class BoardLift: ObservableObject {
+    @Published var pointer: CGPoint = .zero
+    /// Where on the card it was picked up.
+    var grab: CGPoint = .zero
+    var edge = 0
+    var cards: [UUID: CGRect] = [:]
+    var columns: [BoardRow.Column: CGRect] = [:]
+    var viewport: CGRect = .zero
+}
+
+/// The held card under the pointer.
+private struct LiftedCard<Card: View>: View {
+    @ObservedObject var lift: BoardLift
+    @ViewBuilder let card: Card
+
+    var body: some View {
+        card
+            .shadow(color: .black.opacity(0.22), radius: 10, y: 5)
+            .offset(x: lift.pointer.x - lift.grab.x, y: lift.pointer.y - lift.grab.y)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A finished task was dragged back to Working: the agent has to know what to do.
+private struct TellTaskSheet: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    let task: WorkTask
+    @State private var text = ""
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("What should “\(task.title)” do next?").ui(16, .semibold).fixedSize(horizontal: false, vertical: true)
+            TextField("For example: also cover the empty list", text: $text, axis: .vertical)
+                .textFieldStyle(.roundedBorder).ui(13).lineLimit(2...6)
+                .focused($typing)
+                .onSubmit(send)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Send", action: send).keyboardShortcut(.defaultAction)
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20).frame(width: 420)
+        .onAppear { typing = true }
+    }
+
+    private func send() {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        store.tellTask(task.id, text)
+        dismiss()
     }
 }
 
@@ -1161,54 +899,7 @@ private struct BoardCardDetailPopover: View {
     }
 }
 
-private struct BoardCardA11y: ViewModifier {
-    let label: String
-    let activate: () -> Void
-    let row: BoardRow
-    let toggle: () -> Void
-    let setDates: () -> Void
-
-    func body(content: Content) -> some View {
-        content
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(label)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { activate() }
-            .modifier(BoardCardActions(row: row, toggle: toggle, setDates: setDates))
-    }
-}
-
-/// The extra actions a card offers besides its main one.
-private struct BoardCardActions: ViewModifier {
-    let row: BoardRow
-    let toggle: () -> Void
-    let setDates: () -> Void
-
-    func body(content: Content) -> some View {
-        if row.task == nil, row.item != nil {
-            content
-                .accessibilityAction(named: Text(row.column == .done ? "Move to Later" : "Move to Done")) { toggle() }
-                .modifier(BoardDateAction(row: row, setDates: setDates))
-        } else {
-            content.modifier(BoardDateAction(row: row, setDates: setDates))
-        }
-    }
-}
-
-private struct BoardDateAction: ViewModifier {
-    let row: BoardRow
-    let setDates: () -> Void
-
-    func body(content: Content) -> some View {
-        if row.column != .done {
-            content.accessibilityAction(named: Text("Set dates")) { setDates() }
-        } else {
-            content
-        }
-    }
-}
-
-/// A meta row that wraps. The last item (a date or the calendar) stays at the trailing side when room allows.
+/// A meta row that wraps.
 private struct MetaFlow: Layout {
     var spacing: CGFloat = 6
     private struct Row { var indices: [Int]; var sizes: [CGSize]; var height: CGFloat }
@@ -1250,14 +941,6 @@ private struct MetaFlow: Layout {
             var xs: [CGFloat] = []
             var x = bounds.minX
             for s in row.sizes { xs.append(x); x += s.width + spacing }
-            if let last = row.indices.last, subviews[last][MetaTrailing.self] {
-                let w = row.sizes[row.sizes.count - 1].width
-                let trailingX = bounds.maxX - w
-                let prevEnd = row.sizes.count >= 2
-                    ? xs[row.sizes.count - 2] + row.sizes[row.sizes.count - 2].width + spacing
-                    : bounds.minX
-                if trailingX >= prevEnd - 0.5 { xs[xs.count - 1] = trailingX }
-            }
             for (k, idx) in row.indices.enumerated() {
                 let s = row.sizes[k]
                 subviews[idx].place(at: CGPoint(x: xs[k], y: y + (row.height - s.height) / 2),
@@ -1267,8 +950,6 @@ private struct MetaFlow: Layout {
         }
     }
 }
-
-private struct MetaTrailing: LayoutValueKey { static let defaultValue = false }
 
 private struct ColumnFramesKey: PreferenceKey {
     static let defaultValue: [BoardRow.Column: CGRect] = [:]
@@ -1289,26 +970,18 @@ private struct ViewportFrameKey: PreferenceKey {
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
 }
 
-private struct DropGapKey: PreferenceKey {
-    static let defaultValue: CGRect = .zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
-}
-
 private enum BoardSpace { static let board = "boardBoard" }
 
 /// The board's column-width policy: five equal columns when there is room, and a readable minimum
 /// width with sideways scrolling when the viewport (after the chat pane) is narrow.
 enum BoardLayout {
     static let sidePadding: CGFloat = 16
-    static let gap: CGFloat = 8
+    static let gap: CGFloat = 12
     static let columns = 5
     /// The narrowest a column gets before the board scrolls sideways: comfortable enough for a
     /// card's title and pill, so five columns still fit a wide window but scroll instead of
     /// squeezing into unreadable strips below it.
     static let minColumn: CGFloat = 160
-    /// Below this a column uses its compact card variants (short date chip, icon-only add date).
-    static let compactBelow: CGFloat = 176
-
     struct Metrics: Equatable {
         var columnWidth: CGFloat
         var scrolling: Bool
@@ -1322,9 +995,6 @@ enum BoardLayout {
         return Metrics(columnWidth: column, scrolling: needed > viewport + 0.5)
     }
 
-    static func isCompact(columnWidth: CGFloat, zoom: CGFloat) -> Bool {
-        columnWidth < compactBelow * zoom
-    }
 }
 
 /// The Board coordinator pane beside the board: default and remembered width, its drag limits,
@@ -1349,28 +1019,11 @@ enum BoardChatPane {
     }
 }
 
-/// A card being dragged: what it is, how big it is, where it was picked up and where the pointer
-/// holds it.
+/// A card being dragged, and how big it is.
 private struct CardDrag: Equatable {
-    let id: UUID
     let row: BoardRow
-    let compact: Bool
     let size: CGSize
-    let grab: CGPoint
-    let origin: CGPoint
-}
-
-/// Adds the pointer drag gesture only to the cards that can move (Later and Done items).
-/// `.highPriorityGesture` wins the pointer over the card's tap and the column/board ScrollViews'
-/// pan, so a press-and-drag lifts the card (the same fix that made project tabs draggable).
-/// The card's own small controls — pencil, ⋯ menu, date chip — are Buttons that track the mouse
-/// themselves and never hand it to this gesture, so they keep their clicks.
-private struct CardDragGesture<G: Gesture>: ViewModifier {
-    let enabled: Bool
-    let drag: G
-    func body(content: Content) -> some View {
-        if enabled { content.highPriorityGesture(drag) } else { content }
-    }
+    var id: UUID { row.id }
 }
 
 /// The drag handle on the left edge of the docked board chat: its visible line is one point wide,
@@ -1432,18 +1085,13 @@ private struct BoardChatResizeHandle: View {
 
 /// Where a dragged card may land and how the board scrolls while it is dragged.
 enum BoardDrop {
-    static func accepts(_ column: BoardRow.Column) -> Bool { column == .later || column == .done }
-
     static func column(at point: CGPoint, frames: [BoardRow.Column: CGRect]) -> BoardRow.Column? {
         BoardRow.Column.allCases.first { frames[$0]?.contains(point) ?? false }
     }
 
-    /// The column a dragged card drops into when released at `point`: the column under the
-    /// pointer, if it takes the card (Later or Done, and not the card's own column).
-    static func target(at point: CGPoint, frames: [BoardRow.Column: CGRect],
-                       row: BoardRow, rows: [BoardRow]) -> BoardRow.Column? {
-        guard let column = column(at: point, frames: frames) else { return nil }
-        return landingIndex(of: row, in: column, rows: rows) != nil ? column : nil
+    /// The column under the pointer, if it takes the card.
+    static func target(at point: CGPoint, frames: [BoardRow.Column: CGRect], row: BoardRow) -> BoardRow.Column? {
+        column(at: point, frames: frames).flatMap { BoardMove.of(row, to: $0) == nil ? nil : $0 }
     }
 
     /// -1 at the leading edge, +1 at the trailing edge, 0 elsewhere.
@@ -1454,18 +1102,6 @@ enum BoardDrop {
         return 0
     }
 
-    /// Where a lifted card lands in `column`: the top of Done (newest first) or its place in
-    /// creation order in Later. nil when the column does not take the card (a task, its own
-    /// column, or a column that only follows work).
-    static func landingIndex(of row: BoardRow, in column: BoardRow.Column, rows: [BoardRow]) -> Int? {
-        guard accepts(column), row.task == nil, row.item != nil, row.column != column else { return nil }
-        let dest = rows.filter { $0.column == column && $0.id != row.id }
-        if column == .done { return 0 }
-        guard let mine = rows.firstIndex(where: { $0.id == row.id }) else { return dest.count }
-        return dest.filter { r in
-            (rows.firstIndex(where: { $0.id == r.id }) ?? Int.max) < mine
-        }.count
-    }
 }
 
 enum DayText {
