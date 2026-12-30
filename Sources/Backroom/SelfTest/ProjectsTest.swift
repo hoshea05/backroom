@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 
@@ -41,10 +42,18 @@ extension SelfTest {
         Task { @MainActor in
             // The window's own title bar (Sources/Backroom/App/TitleBar.swift).
             check("the title bar is 34pt, matching the mockup", TitleBarStyle.height == 34)
-            check("the dark palette matches the mockup", TitleBarStyle.palette(dark: true)
-                  == TitleBarPalette(top: 0x18223C, bottom: 0x121B33, title: 0xB8C3DE))
+            check("the dark palette matches the Ink mockup", TitleBarStyle.palette(dark: true)
+                  == TitleBarPalette(top: 0x0F1219, bottom: 0x0F1219, title: 0x9BA6BC))
             check("the light palette matches the mockup", TitleBarStyle.palette(dark: false)
                   == TitleBarPalette(top: 0xF6F6F5, bottom: 0xEBEBE9, title: 0x3A3A3C))
+            func rgb(_ c: Color) -> UInt32? {
+                guard let ns = NSColor(c).usingColorSpace(.sRGB) else { return nil }
+                return UInt32((ns.redComponent * 255).rounded()) << 16
+                    | UInt32((ns.greenComponent * 255).rounded()) << 8
+                    | UInt32((ns.blueComponent * 255).rounded())
+            }
+            check("the dark theme is Ink: ice-blue accent on a matte blue-black background",
+                  rgb(AppTheme.dark.accent) == 0x7FB2FF && rgb(AppTheme.dark.windowBG) == 0x0B0E15)
             check("double-click follows the system preference",
                   TitleBarDoubleClickAction.systemPreference("minimize") == .minimize
                   && TitleBarDoubleClickAction.systemPreference("Minimize") == .minimize

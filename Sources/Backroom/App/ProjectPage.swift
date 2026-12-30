@@ -67,7 +67,7 @@ private struct SetupSection: View {
     @State private var foldedForDraft = false
 
     private var theme: AppTheme { .of(colorScheme) }
-    private var line: some View { Rectangle().fill(theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08)).frame(height: 1) }
+    private var line: some View { Rectangle().fill(theme.dark ? Color(hex: 0x1A1F2B) : Color.black.opacity(0.08)).frame(height: 1) }
 
     var body: some View {
         let setup = store.setup(project.id)
@@ -240,8 +240,8 @@ private struct NotesEditor: View {
         VStack(alignment: .leading, spacing: 8) {
             TextEditor(text: $draft).ui(13).foregroundStyle(theme.text).scrollContentBackground(.hidden)
                 .padding(8).frame(minHeight: 90, maxHeight: 260).fixedSize(horizontal: false, vertical: true)
-                .background(RoundedRectangle(cornerRadius: 10).fill(theme.dark ? Color.white.opacity(0.045) : Color.black.opacity(0.03)))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.dark ? Color.white.opacity(0.09) : Color.black.opacity(0.09)))
+                .background(RoundedRectangle(cornerRadius: 10).fill(theme.dark ? Color(hex: 0x131722) : Color.black.opacity(0.03)))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.dark ? Color(hex: 0x222A3B) : Color.black.opacity(0.09)))
             HStack(spacing: 8) {
                 if draft != text {
                     Button("Save") { save(draft); close() }.buttonStyle(.borderedProminent)
@@ -368,7 +368,7 @@ private struct CodeLine: View {
         }
         .padding(.horizontal, 8).padding(.vertical, 5)
         .background(RoundedRectangle(cornerRadius: 6)
-            .fill(theme.dark ? Color.white.opacity(0.05) : Color.black.opacity(0.04)))
+            .fill(theme.dark ? Color(hex: 0x141925) : Color.black.opacity(0.04)))
     }
 }
 
@@ -958,9 +958,9 @@ private struct PageCard: ViewModifier {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10).fill(theme.dark ? Color.white.opacity(0.06) : Color.black.opacity(0.03)))
+            .background(RoundedRectangle(cornerRadius: 10).fill(theme.dark ? Color(hex: 0x131722) : Color.black.opacity(0.03)))
             .overlay(RoundedRectangle(cornerRadius: 10)
-                .stroke(highlighted ? theme.accent.opacity(0.6) : theme.dark ? .white.opacity(0.08) : .black.opacity(0.08)))
+                .stroke(highlighted ? theme.accent.opacity(0.6) : theme.dark ? Color(hex: 0x222A3B) : .black.opacity(0.08)))
             .contentShape(RoundedRectangle(cornerRadius: 10))
     }
 }

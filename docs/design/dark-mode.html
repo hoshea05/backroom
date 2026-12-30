@@ -1,0 +1,1211 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Backroom dark mode — compare 5 directions · Obsidian</title>
+<style>
+  :root{ color-scheme: dark; }
+
+  /* ---------- the five directions (theme classes on <body>) ---------- */
+  /* 1 of 5 — Obsidian: Cool ink */
+  body.theme-obsidian{
+    --page-text: #EEF1F7;
+    --page-sub: #8E97AA;
+    --demo-chip-bg: #0F1219;
+    --demo-chip-line: #1E2432;
+    --demo-line: #1A1F2B;
+    --page-bg: radial-gradient(1000px 520px at 50% -10%, #10131c, #07080c 62%, #050609);
+    --app-bg: radial-gradient(700px 380px at 88% -8%, rgba(96,140,255,.16), transparent 62%), radial-gradient(620px 360px at 6% 104%, rgba(127,178,255,.07), transparent 60%), linear-gradient(160deg,#0C0F17 0%,#0A0C13 48%,#0B0E16 100%);
+    --titlebar-bg: linear-gradient(180deg, rgba(18,22,32,.94), rgba(12,15,23,.94));
+    --tabbar-bg: rgba(12,15,23,.74);
+    --sidebar-bg: linear-gradient(180deg,#0B0E16,#090B12);
+    --inspector-bg: rgba(13,16,24,.72);
+    --pane-line: rgba(255,255,255,.06);
+    --surface: #141925;
+    --surface-2: #1B2130;
+    --border: #222A3B;
+    --border-strong: #2E3850;
+    --text: #E7EBF3;
+    --title-text: #AAB4C8;
+    --secondary: #8D97AC;
+    --faint: #5D6880;
+    --accent: #7FB2FF;
+    --accent-hover: #9AC4FF;
+    --accent-ink: #071021;
+    --accent-soft: rgba(127,178,255,.13);
+    --accent-line: rgba(127,178,255,.38);
+    --needs: #FF9E5E;
+    --needs-soft: rgba(255,158,94,.14);
+    --needs-line: rgba(255,158,94,.34);
+    --working: #7FB2FF;
+    --working-soft: rgba(127,178,255,.13);
+    --done: #63C98F;
+    --done-soft: rgba(99,201,143,.13);
+    --late: #FF7E74;
+    --late-soft: rgba(255,126,116,.13);
+    --late-line: rgba(255,126,116,.36);
+    --chip-bg: #141925;
+    --chip-line: #252D3F;
+    --chip-text: #B4BED2;
+    --bubble-bg: #182033;
+    --bubble-line: rgba(127,178,255,.20);
+    --card-top: rgba(127,178,255,.15);
+    --card-bot: rgba(20,25,37,.92);
+    --card-line: rgba(127,178,255,.34);
+    --card-shadow: 0 1px 2px rgba(0,0,0,.35);
+    --card-hover-shadow: 0 6px 18px rgba(0,0,0,.35), 0 0 0 1px rgba(127,178,255,.10);
+    --option-bg: rgba(255,255,255,.035);
+    --option-line: rgba(255,255,255,.10);
+    --option-sel-bg: rgba(127,178,255,.16);
+    --option-sel-line: rgba(127,178,255,.62);
+    --composer-top: rgba(27,33,48,.92);
+    --composer-bot: rgba(17,22,33,.92);
+    --composer-line: rgba(127,178,255,.26);
+    --composer-hover: rgba(127,178,255,.45);
+    --placeholder: #6C7892;
+    --hover: rgba(255,255,255,.045);
+    --sel-bg: rgba(127,178,255,.13);
+    --tab-pill: rgba(127,178,255,.14);
+    --tab-hover: rgba(255,255,255,.05);
+    --tab-text: #A9B3C8;
+    --tab-shadow: inset 0 0 0 1px rgba(127,178,255,.22);
+    --col-fill: rgba(255,255,255,.022);
+    --col-line: rgba(255,255,255,.055);
+    --code-bg: #0D111A;
+    --done-card: rgba(20,25,37,.62);
+    --r-win: 14px;
+    --r-card: 10px;
+    --r-composer: 16px;
+    --r-tab: 8px;
+    --r-opt: 9px;
+    --r-qcard: 12px;
+    --win-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 0 0 1px rgba(255,255,255,.09), 0 30px 80px rgba(0,0,0,.6), 0 8px 24px rgba(0,0,0,.35);
+    --send-shadow: 0 0 14px rgba(127,178,255,.35);
+  }
+
+  /* 2 of 5 — Ink: Obsidian's blue-black, Graphite's matte discipline (ice-blue accent) */
+  body.theme-ink{
+    --page-text: #ECF0F7;
+    --page-sub: #8E98AC;
+    --demo-chip-bg: #0F1219;
+    --demo-chip-line: #1E2432;
+    --demo-line: #1A1F2B;
+    --page-bg: radial-gradient(1000px 500px at 50% -10%, #10131C, #07080C 60%, #050609);
+    --app-bg: #0B0E15;
+    --titlebar-bg: #0F1219;
+    --tabbar-bg: #0D1017;
+    --sidebar-bg: #090B11;
+    --inspector-bg: #0B0E14;
+    --pane-line: #1A1F2B;
+    --surface: #131722;
+    --surface-2: #1A2030;
+    --border: #222A3B;
+    --border-strong: #303A50;
+    --text: #E9EDF5;
+    --title-text: #9BA6BC;
+    --secondary: #8B95AA;
+    --faint: #58627B;
+    --accent: #7FB2FF;
+    --accent-hover: #9AC4FF;
+    --accent-ink: #071021;
+    --accent-soft: rgba(127,178,255,.13);
+    --accent-line: rgba(127,178,255,.42);
+    --needs: #FF9E5E;
+    --needs-soft: rgba(255,158,94,.14);
+    --needs-line: rgba(255,158,94,.34);
+    --working: #7FB2FF;
+    --working-soft: rgba(127,178,255,.13);
+    --done: #63C98F;
+    --done-soft: rgba(99,201,143,.13);
+    --late: #FF7E74;
+    --late-soft: rgba(255,126,116,.13);
+    --late-line: rgba(255,126,116,.36);
+    --chip-bg: #141925;
+    --chip-line: #252D3F;
+    --chip-text: #B4BED2;
+    --bubble-bg: #161D2D;
+    --bubble-line: #2A3650;
+    --card-top: #161B27;
+    --card-bot: #161B27;
+    --card-line: #2A3448;
+    --card-shadow: 0 1px 0 rgba(0,0,0,.32);
+    --card-hover-shadow: 0 0 0 1px rgba(127,178,255,.45);
+    --option-bg: #141925;
+    --option-line: #252D3F;
+    --option-sel-bg: rgba(127,178,255,.16);
+    --option-sel-line: #7FB2FF;
+    --composer-top: #141925;
+    --composer-bot: #111621;
+    --composer-line: #263048;
+    --composer-hover: #3A4868;
+    --placeholder: #6A7690;
+    --hover: rgba(255,255,255,.045);
+    --sel-bg: #1A2233;
+    --tab-pill: #1A2233;
+    --tab-hover: rgba(255,255,255,.05);
+    --tab-text: #A5AFC4;
+    --tab-shadow: inset 0 0 0 1px #2A3448;
+    --col-fill: #10141E;
+    --col-line: #1C2231;
+    --code-bg: #0E121B;
+    --done-card: #10141E;
+    --r-win: 10px;
+    --r-card: 8px;
+    --r-composer: 10px;
+    --r-tab: 6px;
+    --r-opt: 6px;
+    --r-qcard: 8px;
+    --win-shadow: 0 0 0 1px #1E2534, 0 24px 60px rgba(0,0,0,.6);
+    --send-shadow: none;
+  }
+
+  /* 3 of 5 — Graphite: Matte slate, violet accent */
+  body.theme-graphite{
+    --page-text: #F1F1F4;
+    --page-sub: #96969F;
+    --demo-chip-bg: #151517;
+    --demo-chip-line: #26262B;
+    --demo-line: #1F1F23;
+    --page-bg: radial-gradient(1000px 500px at 50% -10%, #131316, #0A0A0C 60%, #070709);
+    --app-bg: #101013;
+    --titlebar-bg: #141417;
+    --tabbar-bg: #121215;
+    --sidebar-bg: #0C0C0F;
+    --inspector-bg: #0E0E11;
+    --pane-line: #1F1F25;
+    --surface: #18181C;
+    --surface-2: #222228;
+    --border: #2A2A31;
+    --border-strong: #3B3B46;
+    --text: #ECECF1;
+    --title-text: #9A9AA5;
+    --secondary: #8F8F9B;
+    --faint: #5E5E69;
+    --accent: #A995FF;
+    --accent-hover: #BCACFF;
+    --accent-ink: #160F2E;
+    --accent-soft: rgba(169,149,255,.14);
+    --accent-line: rgba(169,149,255,.45);
+    --needs: #FFB054;
+    --needs-soft: rgba(255,176,84,.14);
+    --needs-line: rgba(255,176,84,.36);
+    --working: #A995FF;
+    --working-soft: rgba(169,149,255,.14);
+    --done: #5FD08A;
+    --done-soft: rgba(95,208,138,.13);
+    --late: #FF6E6E;
+    --late-soft: rgba(255,110,110,.13);
+    --late-line: rgba(255,110,110,.38);
+    --chip-bg: #1A1A1F;
+    --chip-line: #2E2E36;
+    --chip-text: #B9B9C4;
+    --bubble-bg: #212129;
+    --bubble-line: #34343E;
+    --card-top: rgba(169,149,255,.13);
+    --card-bot: #1A1A1F;
+    --card-line: rgba(169,149,255,.42);
+    --card-shadow: 0 1px 0 rgba(0,0,0,.35);
+    --card-hover-shadow: 0 2px 10px rgba(0,0,0,.45), 0 0 0 1px rgba(169,149,255,.18);
+    --option-bg: #1D1D23;
+    --option-line: #35353F;
+    --option-sel-bg: rgba(169,149,255,.18);
+    --option-sel-line: #A995FF;
+    --composer-top: #1B1B20;
+    --composer-bot: #16161A;
+    --composer-line: #34343F;
+    --composer-hover: #4A4A58;
+    --placeholder: #6E6E7A;
+    --hover: rgba(255,255,255,.055);
+    --sel-bg: #222229;
+    --tab-pill: #26262D;
+    --tab-hover: rgba(255,255,255,.05);
+    --tab-text: #A5A5B0;
+    --tab-shadow: inset 0 0 0 1px #34343F;
+    --col-fill: #141417;
+    --col-line: #1F1F25;
+    --code-bg: #141418;
+    --done-card: #16161A;
+    --r-win: 10px;
+    --r-card: 7px;
+    --r-composer: 10px;
+    --r-tab: 6px;
+    --r-opt: 6px;
+    --r-qcard: 8px;
+    --win-shadow: 0 0 0 1px #26262B, 0 24px 60px rgba(0,0,0,.6);
+    --send-shadow: none;
+  }
+
+  /* 4 of 5 — Ember: Warm espresso, soft amber */
+  body.theme-ember{
+    --page-text: #F6F0E8;
+    --page-sub: #AD9F90;
+    --demo-chip-bg: #1A1612;
+    --demo-chip-line: #322A22;
+    --demo-line: #2A231C;
+    --page-bg: radial-gradient(1000px 520px at 50% -10%, #1A1612, #0C0A08 62%, #080605);
+    --app-bg: radial-gradient(760px 420px at 12% 104%, rgba(240,150,80,.16), transparent 62%), radial-gradient(620px 360px at 92% -6%, rgba(255,190,120,.08), transparent 60%), linear-gradient(155deg,#17130F 0%,#120F0C 55%,#0E0B09 100%);
+    --titlebar-bg: linear-gradient(180deg,#1B1611,#15110D);
+    --tabbar-bg: rgba(21,17,14,.86);
+    --sidebar-bg: linear-gradient(180deg,#12100C,#0E0C09);
+    --inspector-bg: rgba(20,16,13,.7);
+    --pane-line: rgba(255,235,210,.07);
+    --surface: #1E1915;
+    --surface-2: #29221B;
+    --border: #332B23;
+    --border-strong: #4A3E33;
+    --text: #F1E9DF;
+    --title-text: #B5A695;
+    --secondary: #A99B8B;
+    --faint: #715F50;
+    --accent: #F0A45E;
+    --accent-hover: #F7B77A;
+    --accent-ink: #281605;
+    --accent-soft: rgba(240,164,94,.14);
+    --accent-line: rgba(240,164,94,.42);
+    --needs: #FF8B5E;
+    --needs-soft: rgba(255,139,94,.15);
+    --needs-line: rgba(255,139,94,.38);
+    --working: #F0A45E;
+    --working-soft: rgba(240,164,94,.14);
+    --done: #93C98F;
+    --done-soft: rgba(147,201,143,.13);
+    --late: #FF766A;
+    --late-soft: rgba(255,118,106,.14);
+    --late-line: rgba(255,118,106,.38);
+    --chip-bg: #211C17;
+    --chip-line: #3A3027;
+    --chip-text: #C4B4A2;
+    --bubble-bg: #2A2119;
+    --bubble-line: rgba(240,164,94,.22);
+    --card-top: rgba(240,164,94,.17);
+    --card-bot: rgba(32,26,21,.94);
+    --card-line: rgba(240,164,94,.40);
+    --card-shadow: 0 1px 2px rgba(0,0,0,.4);
+    --card-hover-shadow: 0 6px 18px rgba(0,0,0,.4), 0 0 0 1px rgba(240,164,94,.12);
+    --option-bg: #241E18;
+    --option-line: #3D332A;
+    --option-sel-bg: rgba(240,164,94,.20);
+    --option-sel-line: #F0A45E;
+    --composer-top: #2A231C;
+    --composer-bot: #201A15;
+    --composer-line: rgba(240,164,94,.28);
+    --composer-hover: rgba(240,164,94,.50);
+    --placeholder: #86735F;
+    --hover: rgba(255,235,210,.05);
+    --sel-bg: rgba(240,164,94,.14);
+    --tab-pill: rgba(240,164,94,.15);
+    --tab-hover: rgba(255,235,210,.05);
+    --tab-text: #C2B2A0;
+    --tab-shadow: inset 0 0 0 1px rgba(240,164,94,.25);
+    --col-fill: rgba(255,235,210,.028);
+    --col-line: rgba(255,235,210,.065);
+    --code-bg: #17130F;
+    --done-card: rgba(30,25,21,.62);
+    --r-win: 16px;
+    --r-card: 12px;
+    --r-composer: 18px;
+    --r-tab: 9px;
+    --r-opt: 9px;
+    --r-qcard: 12px;
+    --win-shadow: inset 0 1px 0 rgba(255,230,200,.07), 0 0 0 1px rgba(255,220,180,.10), 0 30px 80px rgba(0,0,0,.65);
+    --send-shadow: 0 0 16px rgba(240,164,94,.30);
+  }
+
+  /* 5 of 5 — Nocturne: Deep forest, muted mint */
+  body.theme-nocturne{
+    --page-text: #E6F1EC;
+    --page-sub: #88A59D;
+    --demo-chip-bg: #0C1715;
+    --demo-chip-line: #1C322D;
+    --demo-line: #162724;
+    --page-bg: radial-gradient(1000px 520px at 50% -10%, #0E1B19, #060C0B 62%, #040807);
+    --app-bg: radial-gradient(720px 440px at 94% 108%, rgba(70,190,160,.14), transparent 62%), radial-gradient(560px 320px at 4% -8%, rgba(124,209,182,.07), transparent 60%), linear-gradient(150deg,#0D1917 0%,#0A1412 50%,#0B1614 100%);
+    --titlebar-bg: linear-gradient(180deg,#101E1B,#0B1614);
+    --tabbar-bg: rgba(11,21,19,.82);
+    --sidebar-bg: linear-gradient(180deg,#0A1412,#07100E);
+    --inspector-bg: rgba(12,23,21,.72);
+    --pane-line: rgba(190,240,225,.07);
+    --surface: rgba(20,38,34,.86);
+    --surface-2: #1A302B;
+    --border: #213A34;
+    --border-strong: #2F5149;
+    --text: #E5EFEA;
+    --title-text: #9DB8B0;
+    --secondary: #8AA69E;
+    --faint: #56726B;
+    --accent: #7ED2B7;
+    --accent-hover: #98DEC8;
+    --accent-ink: #041813;
+    --accent-soft: rgba(126,210,183,.13);
+    --accent-line: rgba(126,210,183,.40);
+    --needs: #FFA35F;
+    --needs-soft: rgba(255,163,95,.14);
+    --needs-line: rgba(255,163,95,.36);
+    --working: #7ED2B7;
+    --working-soft: rgba(126,210,183,.13);
+    --done: #9BCB8B;
+    --done-soft: rgba(155,203,139,.13);
+    --late: #FF8072;
+    --late-soft: rgba(255,128,114,.13);
+    --late-line: rgba(255,128,114,.36);
+    --chip-bg: #122320;
+    --chip-line: #24403A;
+    --chip-text: #A9C4BC;
+    --bubble-bg: #16302B;
+    --bubble-line: rgba(126,210,183,.24);
+    --card-top: rgba(126,210,183,.15);
+    --card-bot: rgba(17,32,29,.94);
+    --card-line: rgba(126,210,183,.38);
+    --card-shadow: 0 1px 2px rgba(0,0,0,.35);
+    --card-hover-shadow: 0 6px 18px rgba(0,0,0,.35), 0 0 0 1px rgba(126,210,183,.14);
+    --option-bg: rgba(255,255,255,.04);
+    --option-line: rgba(190,240,225,.12);
+    --option-sel-bg: rgba(126,210,183,.17);
+    --option-sel-line: rgba(126,210,183,.68);
+    --composer-top: rgba(24,44,40,.92);
+    --composer-bot: rgba(15,29,26,.92);
+    --composer-line: rgba(126,210,183,.26);
+    --composer-hover: rgba(126,210,183,.45);
+    --placeholder: #64807A;
+    --hover: rgba(200,245,232,.05);
+    --sel-bg: rgba(126,210,183,.13);
+    --tab-pill: rgba(126,210,183,.14);
+    --tab-hover: rgba(200,245,232,.05);
+    --tab-text: #A6C2BA;
+    --tab-shadow: inset 0 0 0 1px rgba(126,210,183,.24);
+    --col-fill: rgba(126,210,183,.035);
+    --col-line: rgba(126,210,183,.09);
+    --code-bg: #0C1816;
+    --done-card: rgba(17,32,29,.55);
+    --r-win: 14px;
+    --r-card: 11px;
+    --r-composer: 16px;
+    --r-tab: 8px;
+    --r-opt: 9px;
+    --r-qcard: 12px;
+    --win-shadow: inset 0 1px 0 rgba(190,240,225,.07), 0 0 0 1px rgba(160,230,210,.10), 0 30px 80px rgba(0,0,0,.65);
+    --send-shadow: 0 0 16px rgba(126,210,183,.28);
+  }
+
+  /* Accent override: the app's original orange (#FFB454) on any theme */
+  body[data-accent="orange"]{
+    --accent: #FFB454;
+    --accent-hover: #FFC576;
+    --accent-ink: #221604;
+    --accent-soft: rgba(255,180,84,.14);
+    --accent-line: rgba(255,180,84,.46);
+    --working: #FFB454;
+    --working-soft: rgba(255,180,84,.14);
+    --bubble-line: rgba(255,180,84,.24);
+    --card-top: rgba(255,180,84,.12);
+    --card-line: rgba(255,180,84,.44);
+    --card-hover-shadow: 0 0 0 1px rgba(255,180,84,.38);
+    --option-sel-bg: rgba(255,180,84,.18);
+    --option-sel-line: #FFB454;
+    --composer-line: rgba(255,180,84,.28);
+    --composer-hover: rgba(255,180,84,.50);
+    --sel-bg: rgba(255,180,84,.14);
+    --tab-pill: rgba(255,180,84,.15);
+    --tab-shadow: inset 0 0 0 1px rgba(255,180,84,.28);
+    --send-shadow: 0 0 14px rgba(255,180,84,.32);
+  }
+  /* keep flat/no-glow surfaces flat in the orange variant */
+  body.theme-ink[data-accent="orange"]{ --card-top: #191D28; --card-bot: #191D28; --send-shadow: none; }
+  body.theme-graphite[data-accent="orange"]{ --card-top: #1A1A1F; --card-bot: #1A1A1F; --send-shadow: none; }
+  body.theme-nocturne[data-accent="orange"]{ --card-top: rgba(17,32,29,.94); --card-bot: rgba(17,32,29,.94); --send-shadow: none; }
+
+  *{box-sizing:border-box}
+  html,body{margin:0;min-height:100%}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Helvetica,Arial,sans-serif;
+    background:var(--page-bg) fixed;color:var(--page-text);
+    -webkit-font-smoothing:antialiased;font-size:13px;line-height:1.4;
+  }
+  button{font-family:inherit}
+  code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .page{max-width:1500px;margin:0 auto;padding:28px 24px 48px}
+
+  .demo-label{display:flex;align-items:center;gap:9px;margin:30px 2px 12px;font-size:11.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--page-sub)}
+  .demo-label::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none}
+  .demo-label .ln{flex:1;height:1px;background:var(--demo-line)}
+  .demo-foot{margin-top:26px;font-size:12px;line-height:1.6;color:var(--page-sub);text-align:center}
+
+  /* ---------- app window ---------- */
+  .win{
+    width:1440px;max-width:100%;margin:0 auto;
+    border-radius:var(--r-win);
+    background:var(--app-bg);
+    color:var(--text);
+    box-shadow:var(--win-shadow);
+    overflow:hidden;display:flex;flex-direction:column;position:relative;
+  }
+  .titlebar{height:36px;flex:none;display:flex;align-items:center;padding:0 14px;background:var(--titlebar-bg);border-bottom:1px solid var(--border);position:relative}
+  .lights{display:flex;gap:8px}
+  .l{width:12px;height:12px;border-radius:50%;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.22)}
+  .l.red{background:#FF5F57}.l.yel{background:#FEBC2E}.l.grn{background:#28C840}
+  .win-title{position:absolute;left:0;right:0;text-align:center;font-size:13px;font-weight:600;color:var(--title-text);pointer-events:none;letter-spacing:.01em}
+
+  .tabsbar{flex:none;display:flex;align-items:center;gap:4px;padding:4px 10px;background:var(--tabbar-bg);border-bottom:1px solid var(--border)}
+  .iconbtn{flex:none;width:26px;height:26px;border:none;border-radius:var(--r-tab);background:transparent;color:var(--secondary);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:background .12s,color .12s}
+  .iconbtn:hover{background:var(--hover);color:var(--text)}
+  .iconbtn svg{width:13px;height:13px;display:block}
+  .tabs{flex:1;min-width:0;display:flex;align-items:center;gap:3px;overflow:hidden}
+  .tab{flex:none;display:inline-flex;align-items:center;gap:7px;height:29px;padding:0 12px;border-radius:var(--r-tab);color:var(--tab-text);font-size:12.5px;font-weight:500;white-space:nowrap;cursor:pointer;position:relative;user-select:none;transition:background .12s,color .12s}
+  .tab:hover{background:var(--tab-hover);color:var(--text)}
+  .tab.active{background:var(--tab-pill);color:var(--text);font-weight:600;box-shadow:var(--tab-shadow)}
+  .tab.active::after{content:'';position:absolute;left:10px;right:10px;bottom:0;height:2px;border-radius:2px;background:var(--accent)}
+  .tab .tdot{width:7px;height:7px;border-radius:50%;background:var(--needs);flex:none}
+
+  .winbody{flex:1;min-height:0;display:flex}
+
+  /* ---------- sidebar ---------- */
+  .sidebar{width:252px;flex:none;display:flex;flex-direction:column;background:var(--sidebar-bg);border-right:1px solid var(--pane-line);min-height:0}
+  .board-win .sidebar{width:200px}
+  .sb-top{display:flex;align-items:center;gap:9px;padding:12px 12px 10px;border-bottom:1px solid var(--pane-line)}
+  .proj-badge{width:28px;height:28px;border-radius:8px;background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--accent);font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;flex:none}
+  .proj-name{font-size:13px;font-weight:600;color:var(--text);line-height:1.2}
+  .proj-sub{font-size:11px;color:var(--secondary);line-height:1.3}
+  .sb-scroll{flex:1;min-height:0;overflow-y:auto;padding:8px 8px 10px;display:flex;flex-direction:column}
+  .sb-gap{height:6px;flex:none}
+  .newbtn{display:flex;align-items:center;justify-content:center;gap:6px;margin:2px 2px 8px;padding:6px 10px;border-radius:var(--r-tab);border:1px solid var(--border-strong);background:var(--surface-2);color:var(--text);font-size:12.5px;font-weight:500;cursor:pointer;transition:border-color .12s,background .12s,color .12s}
+  .newbtn:hover{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent)}
+  .newbtn svg{width:12px;height:12px;flex:none}
+  .srow{display:flex;align-items:center;gap:8px;padding:5px 9px;border-radius:var(--r-tab);color:var(--text);font-size:13px;cursor:pointer;min-width:0;transition:background .12s}
+  .srow:hover{background:var(--hover)}
+  .srow.selected{background:var(--sel-bg);font-weight:600}
+  .srow.selected .sicon{color:var(--accent)}
+  .sicon{width:16px;flex:none;display:inline-flex;align-items:center;justify-content:center;color:var(--secondary)}
+  .sicon svg{width:13px;height:13px;display:block}
+  .srow .grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .srow .cnt{margin-left:auto;font-size:11px;color:var(--secondary);font-variant-numeric:tabular-nums;font-weight:500}
+  .lane-label{display:flex;align-items:center;gap:6px;padding:13px 9px 4px;font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--secondary);text-transform:uppercase}
+  .srow.task{align-items:flex-start;padding:5px 9px}
+  .srow.task:hover{background:var(--hover)}
+  .dot{flex:none;width:7px;height:7px;border-radius:50%;display:inline-block}
+  .dot.needs{background:var(--needs);box-shadow:0 0 0 3px var(--needs-soft)}
+  .dot.working{background:var(--working);box-shadow:0 0 0 3px var(--working-soft)}
+  .dot.next{background:var(--faint)}
+  .dot.done{background:var(--done);box-shadow:0 0 0 3px var(--done-soft)}
+  .srow.task .dot{margin:5px 6px 0 4px}
+  .tcol{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}
+  .ttitle{font-size:12.5px;line-height:1.32;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tstate{font-size:11px;line-height:1.3;color:var(--secondary)}
+  .tstate.needs{color:var(--needs)}
+  .tstate.working{color:var(--working)}
+  .sb-done{display:flex;align-items:center;gap:7px;padding:6px 9px;border-radius:var(--r-tab);color:var(--secondary);font-size:12.5px;cursor:pointer;transition:background .12s,color .12s}
+  .sb-done:hover{background:var(--hover);color:var(--text)}
+  .sb-done .fold{width:10px;display:inline-flex;align-items:center;justify-content:center;color:var(--faint)}
+  .sb-done .fold svg{width:8px;height:8px;display:block}
+  .sb-done .cnt{margin-left:auto;font-size:11px;color:var(--faint);font-variant-numeric:tabular-nums}
+  .balance{flex:none;padding:10px 16px;border-top:1px solid var(--pane-line);font-size:12px;color:var(--secondary);display:flex;align-items:center;justify-content:space-between;font-variant-numeric:tabular-nums}
+  .balance b{color:var(--text);font-weight:600}
+
+  /* ---------- chat ---------- */
+  .chat{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+  .chat-head{flex:none;display:flex;align-items:center;gap:10px;padding:11px 24px;border-bottom:1px solid var(--pane-line)}
+  .chat-head h2{margin:0;font-size:15px;font-weight:600;letter-spacing:-.01em;color:var(--text)}
+  .chat-head .sub{font-size:12px;color:var(--secondary)}
+  .chat-head .spacer{flex:1}
+  .chip{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;padding:3px 9px;border-radius:999px;background:var(--chip-bg);border:1px solid var(--chip-line);color:var(--chip-text);white-space:nowrap}
+  .chat-scroll{flex:1;min-height:0;overflow-y:auto;padding:22px 10px 8px;display:flex;flex-direction:column}
+  .transcript{width:100%;max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:18px}
+
+  .msg.you{align-self:flex-end;max-width:560px;background:var(--bubble-bg);border:1px solid var(--bubble-line);border-radius:14px;border-bottom-right-radius:5px;padding:10px 14px;font-size:13.5px;line-height:1.55;color:var(--text)}
+  .msg.ai{font-size:13.5px;line-height:1.62;color:var(--text);max-width:700px}
+  .msg.ai p{margin:0}
+
+  .tool{max-width:700px;border-radius:10px;border:1px solid var(--border);background:var(--code-bg);overflow:hidden;box-shadow:var(--card-shadow)}
+  .tool-head{display:flex;align-items:center;gap:8px;padding:7px 11px;font-size:12px;color:var(--secondary);border-bottom:1px solid var(--border);min-width:0}
+  .tool-head > svg{width:13px;height:13px;flex:none;color:var(--accent)}
+  .tool-head .tname{font-weight:600;color:var(--text);flex:none}
+  .tool-head code{font-size:11.5px;color:var(--secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .tool-head .status{margin-left:auto;display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:var(--done);flex:none;font-weight:500}
+  .tool-head .status svg{width:11px;height:11px}
+  .tool-body{padding:9px 12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.65;color:var(--text);white-space:pre-wrap}
+  .tool-body .ok{color:var(--done);font-weight:600}
+  .tool-body .dim{color:var(--secondary)}
+
+  /* question card (ApprovalView / QuestionView) */
+  .qcard{max-width:700px;border-radius:var(--r-qcard);border:1px solid var(--card-line);background:linear-gradient(180deg,var(--card-top),var(--card-bot));position:relative;overflow:hidden;box-shadow:var(--card-shadow)}
+  .qcard::before{content:'';position:absolute;top:0;left:0;right:0;height:3px;background:var(--accent)}
+  .qcard-inner{padding:14px 16px;display:flex;flex-direction:column;gap:9px}
+  .q-head{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:600;color:var(--text)}
+  .q-head > svg{width:15px;height:15px;color:var(--accent);flex:none}
+  .q-head .more{font-weight:400;color:var(--secondary);font-size:12px}
+  .q-kicker{font-size:11px;letter-spacing:.08em;font-weight:600;color:var(--secondary);text-transform:uppercase;margin-top:3px}
+  .q-text{font-size:13.5px;font-weight:600;line-height:1.45;color:var(--text)}
+  .opt{display:flex;align-items:flex-start;gap:10px;padding:8px 11px;border-radius:var(--r-opt);border:1px solid var(--option-line);background:var(--option-bg);cursor:pointer;transition:border-color .12s,background .12s}
+  .opt:hover{border-color:var(--accent-line);background:var(--accent-soft)}
+  .opt .radio{width:15px;height:15px;border-radius:50%;border:1.5px solid var(--secondary);flex:none;margin-top:1px;display:inline-flex;align-items:center;justify-content:center}
+  .opt.sel{border-color:var(--option-sel-line);background:var(--option-sel-bg)}
+  .opt.sel:hover{border-color:var(--option-sel-line);background:var(--option-sel-bg)}
+  .opt.sel .radio{border-color:var(--accent);background:var(--accent)}
+  .opt.sel .radio::after{content:'';width:5px;height:5px;border-radius:50%;background:var(--accent-ink)}
+  .opt .lbl{font-size:13px;line-height:1.42;color:var(--text)}
+  .opt .det{display:block;font-size:11.5px;color:var(--secondary);margin-top:1px;line-height:1.4}
+  .q-other{width:100%;padding:7px 11px;border-radius:var(--r-opt);border:1px solid var(--option-line);background:var(--option-bg);color:var(--placeholder);font-family:inherit;font-size:12.5px}
+  .q-other:hover{border-color:var(--accent-line)}
+  .q-foot{display:flex;align-items:center;gap:8px;margin-top:2px}
+  .btn{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;padding:5px 13px;border-radius:8px;border:1px solid var(--border-strong);background:var(--surface-2);color:var(--text);cursor:pointer;font-weight:500;line-height:1.35;white-space:nowrap;transition:border-color .12s,background .12s,color .12s}
+  .btn:hover{border-color:var(--accent-line);color:var(--accent)}
+  .btn svg{width:13px;height:13px;flex:none}
+  .btn.primary{border-color:transparent;background:var(--accent);color:var(--accent-ink);font-weight:600}
+  .btn.primary:hover{background:var(--accent-hover);color:var(--accent-ink)}
+  .q-foot .hint{margin-left:auto;font-size:11.5px;color:var(--secondary)}
+
+  /* composer */
+  .composer-wrap{flex:none;padding:8px 28px 0;display:flex;flex-direction:column;align-items:center}
+  .composer{width:100%;max-width:760px;border-radius:var(--r-composer);background:linear-gradient(180deg,var(--composer-top),var(--composer-bot));border:1px solid var(--composer-line);box-shadow:var(--card-shadow);padding:8px 10px 8px 14px;transition:border-color .12s}
+  .composer:hover{border-color:var(--composer-hover)}
+  .composer-field{display:flex;align-items:flex-start;gap:8px;padding:3px 2px 2px 0}
+  .composer-field .ph{flex:1;font-size:14px;color:var(--placeholder);line-height:1.5;padding-top:1px}
+  .composer-bar{display:flex;align-items:center;gap:8px;margin-top:4px}
+  .cbtn{width:28px;height:28px;border-radius:8px;border:none;background:transparent;color:var(--secondary);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:background .12s,color .12s}
+  .cbtn:hover{background:var(--hover);color:var(--text)}
+  .cbtn svg{width:15px;height:15px;display:block}
+  .composer-bar .spacer{flex:1}
+  .mchip{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;background:var(--chip-bg);border:1px solid var(--chip-line);color:var(--chip-text);font-size:11.5px;white-space:nowrap;cursor:pointer;transition:border-color .12s,color .12s}
+  .mchip:hover{border-color:var(--accent-line);color:var(--accent)}
+  .sendbtn{width:30px;height:30px;border-radius:50%;border:none;background:var(--accent);color:var(--accent-ink);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:var(--send-shadow);flex:none;transition:background .12s,transform .12s}
+  .sendbtn:hover{background:var(--accent-hover)}
+  .sendbtn svg{width:16px;height:16px;display:block}
+  .composer-foot{width:100%;max-width:760px;display:flex;justify-content:space-between;gap:10px;padding:7px 4px 12px;font-size:11.5px;color:var(--secondary);font-variant-numeric:tabular-nums}
+  .composer-foot kbd{font-family:inherit;font-size:11px;padding:1px 5px;border-radius:4px;border:1px solid var(--border);background:var(--code-bg);color:var(--secondary)}
+
+  /* ---------- inspector ---------- */
+  .inspector{width:268px;flex:none;min-height:0;overflow-y:auto;background:var(--inspector-bg);border-left:1px solid var(--pane-line);padding:14px 16px 18px;display:flex;flex-direction:column;gap:18px}
+  .insp-sec{display:flex;flex-direction:column;gap:7px}
+  .insp-title{font-size:12px;font-weight:600;color:var(--text);letter-spacing:.01em}
+  .insp-sub{font-size:11.5px;font-weight:600;color:var(--secondary);margin-top:6px}
+  .kv{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12.5px;line-height:1.45}
+  .kv .k{color:var(--secondary)}
+  .kv .v{color:var(--text);font-variant-numeric:tabular-nums;text-align:right;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-flex;align-items:center;gap:5px}
+  .insp-note{font-size:11.5px;color:var(--secondary);line-height:1.45;margin-top:-3px}
+  .meter{height:6px;border-radius:999px;background:var(--code-bg);border:1px solid var(--border);overflow:hidden}
+  .meter i{display:block;height:100%;width:31%;border-radius:999px;background:var(--accent)}
+  .insp-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:5px 10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--surface-2);color:var(--text);font-size:12px;font-weight:500;cursor:pointer;align-self:flex-start;transition:border-color .12s,color .12s}
+  .insp-btn:hover{border-color:var(--accent-line);color:var(--accent)}
+  .insp-btn svg{width:12px;height:12px}
+  .out-row{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--text);cursor:pointer;transition:color .12s}
+  .out-row:hover{color:var(--accent)}
+  .out-row svg{width:13px;height:13px;color:var(--secondary);flex:none}
+  .mini{border:none;background:transparent;color:var(--secondary);cursor:pointer;padding:0;display:inline-flex;align-items:center}
+  .mini:hover{color:var(--accent)}
+  .mini svg{width:11px;height:11px;display:block}
+
+  /* ---------- board ---------- */
+  .board-main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;padding:14px 16px 16px;gap:12px;overflow:hidden}
+  .board-head{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;flex:none}
+  .board-head h1{margin:0;font-size:22px;font-weight:600;letter-spacing:-.015em;color:var(--text);line-height:1.2}
+  .board-head .sub{font-size:12px;color:var(--secondary);margin-top:3px}
+  .board-head .spacer{flex:1}
+  .board-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:2px}
+  .board-grid{flex:1;min-height:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+  .col{min-width:0;min-height:0;display:flex;flex-direction:column;gap:8px;padding:8px;border-radius:12px;background:var(--col-fill);border:1px solid var(--col-line)}
+  .col-needs{background:var(--needs-soft);border-color:var(--needs-line)}
+  .col-head{display:flex;align-items:center;gap:6px;padding:1px 2px 0;flex:none}
+  .col-head h2{margin:0;font-size:12.5px;font-weight:600;color:var(--text);white-space:nowrap}
+  .col-head .n{font-size:11px;color:var(--secondary);font-variant-numeric:tabular-nums}
+  .col-head .dot{width:6px;height:6px}
+  .col-cards{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:1px}
+  .card{flex:none;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-card);padding:9px 9px 9px;box-shadow:var(--card-shadow);position:relative;transition:border-color .12s,box-shadow .12s}
+  .card:hover{border-color:var(--accent-line);box-shadow:var(--card-hover-shadow)}
+  .col-done .card{background:var(--done-card)}
+  .col-done .card-title{color:var(--secondary)}
+  .card-top{display:flex;align-items:flex-start;gap:6px;min-width:0}
+  .card-top .dot{margin-top:4px}
+  .card-top .ic{flex:none;margin-top:2px;display:inline-flex}
+  .card-top .ic svg{width:11px;height:11px;display:block}
+  .card-top .ic.done{color:var(--done)}
+  .card-top .ic.open{color:var(--faint)}
+  .card-title{flex:1;min-width:0;font-size:12.5px;font-weight:500;line-height:1.32;color:var(--text);overflow-wrap:anywhere}
+  .num{flex:none;font-size:10px;font-weight:600;color:var(--secondary);background:var(--code-bg);border:1px solid var(--border);border-radius:5px;padding:1px 4px;font-variant-numeric:tabular-nums;line-height:1.35}
+  .card-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin-top:6px}
+  .role{font-size:10px;font-weight:500;padding:1px 6px;border-radius:5px;background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--accent);line-height:1.5;white-space:nowrap}
+  .st{font-size:11px;line-height:1.4;white-space:nowrap}
+  .st.needs{color:var(--needs)}
+  .st.working{color:var(--working)}
+  .st.next,.st.later{color:var(--secondary)}
+  .st.done{color:var(--done)}
+  .due{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;padding:1px 7px;border-radius:999px;border:1px solid var(--chip-line);background:var(--chip-bg);color:var(--chip-text);white-space:nowrap;line-height:1.55}
+  .due svg{width:10px;height:10px;flex:none}
+  .due.late{color:var(--late);background:var(--late-soft);border-color:var(--late-line);font-weight:600}
+  .card-note{margin-top:5px;font-size:11.5px;line-height:1.4;color:var(--secondary);overflow-wrap:anywhere}
+
+  /* ---------- board coordinator panel ---------- */
+  .coordinator{width:288px;flex:none;min-height:0;display:flex;flex-direction:column;background:var(--inspector-bg);border-left:1px solid var(--pane-line)}
+  .co-head{flex:none;display:flex;align-items:flex-start;gap:6px;padding:11px 10px 10px 14px;border-bottom:1px solid var(--pane-line)}
+  .co-head h3{margin:0;font-size:13px;font-weight:600;color:var(--text);line-height:1.3}
+  .co-status{display:flex;align-items:center;gap:6px;margin-top:3px;font-size:11px;color:var(--secondary)}
+  .co-status .pulse{width:6px;height:6px;border-radius:50%;background:var(--done);flex:none}
+  .co-head .spacer{flex:1}
+  .co-head .iconbtn{width:24px;height:24px;font-size:11px}
+  .co-transcript{flex:1;min-height:0;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
+  .co-msg{font-size:12.5px;line-height:1.5;padding:8px 11px;border-radius:11px;max-width:94%;overflow-wrap:anywhere}
+  .co-msg.you{align-self:flex-end;background:var(--bubble-bg);border:1px solid var(--bubble-line);color:var(--text);border-bottom-right-radius:4px}
+  .co-msg.co{align-self:flex-start;background:var(--surface);border:1px solid var(--border);color:var(--text);border-bottom-left-radius:4px}
+  .co-msg .who{display:block;font-size:10.5px;font-weight:600;color:var(--secondary);margin-bottom:2px}
+  .co-msg b{font-weight:600;color:var(--accent)}
+  .co-composer{flex:none;padding:10px 12px 12px;border-top:1px solid var(--pane-line)}
+  .co-field{display:flex;align-items:center;gap:8px;border:1px solid var(--composer-line);background:var(--composer-bot);border-radius:12px;padding:5px 6px 5px 12px;transition:border-color .12s}
+  .co-field:hover{border-color:var(--composer-hover)}
+  .co-field .ph{flex:1;font-size:12.5px;color:var(--placeholder)}
+  .co-field .sendbtn{width:26px;height:26px}
+  .co-field .sendbtn svg{width:14px;height:14px}
+
+  /* scrollbars */
+  .sb-scroll::-webkit-scrollbar,.chat-scroll::-webkit-scrollbar,.inspector::-webkit-scrollbar,.col-cards::-webkit-scrollbar,.co-transcript::-webkit-scrollbar{width:8px;height:8px}
+  .sb-scroll::-webkit-scrollbar-thumb,.chat-scroll::-webkit-scrollbar-thumb,.inspector::-webkit-scrollbar-thumb,.col-cards::-webkit-scrollbar-thumb,.co-transcript::-webkit-scrollbar-thumb{background:var(--border-strong);border-radius:5px;border:2px solid transparent;background-clip:content-box}
+  .sb-scroll::-webkit-scrollbar-track,.chat-scroll::-webkit-scrollbar-track,.inspector::-webkit-scrollbar-track,.col-cards::-webkit-scrollbar-track,.co-transcript::-webkit-scrollbar-track{background:transparent}
+  @media (max-width:1180px){
+    .inspector{width:236px}
+    .sidebar{width:224px}
+  }
+  @media (max-width:1040px){
+    .inspector{display:none}
+  }
+
+
+  /* ---------- compare bar (not part of the app; neutral in every direction) ---------- */
+  .compare-bar{
+    position:sticky;top:0;z-index:30;
+    margin:0 0 6px;padding:10px 14px 11px;
+    border-radius:14px;border:1px solid #23232A;
+    background:rgba(9,9,12,.93);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
+    box-shadow:0 10px 30px rgba(0,0,0,.4);
+    color:#E8E8EE;
+  }
+  .cb-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .cb-label{font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:#8B8B96;font-weight:600;flex:none;width:138px;line-height:1.2}
+  .cb-btns{display:flex;gap:6px;flex-wrap:wrap}
+  .tbtn{
+    display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 13px 0 9px;line-height:1;
+    border-radius:9px;border:1px solid #2B2B33;background:#17171C;color:#D9D9E2;
+    font-size:13px;font-weight:500;cursor:pointer;
+    transition:background .12s,color .12s,border-color .12s;
+  }
+  .tbtn:hover{background:#202027;color:#fff;border-color:#3C3C48}
+  .tbtn kbd{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;line-height:1;padding:3px 5px;border-radius:4px;background:rgba(255,255,255,.08);color:#9A9AA6;border:1px solid rgba(255,255,255,.09);flex:none}
+  .tbtn.on{background:var(--accent);color:var(--accent-ink);border-color:transparent;font-weight:600}
+  .tbtn.on:hover{background:var(--accent-hover);color:var(--accent-ink);border-color:transparent}
+  .tbtn.on kbd{background:rgba(0,0,0,.18);color:inherit;border-color:transparent}
+  .cb-keys{margin-left:auto;font-size:11.5px;color:#85858F;display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}
+  .cb-keys kbd{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;line-height:1;padding:2px 5px;border-radius:4px;background:rgba(255,255,255,.07);color:#B4B4BF;border:1px solid rgba(255,255,255,.09)}
+  .cb-row + .cb-row{margin-top:8px}
+  .cb-seg{display:inline-flex;gap:2px;padding:2px;border-radius:9px;border:1px solid #2B2B33;background:#131317}
+  .abtn{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 11px;border:none;border-radius:7px;background:transparent;color:#B9B9C4;font-size:12.5px;font-weight:500;cursor:pointer;line-height:1;transition:background .12s,color .12s}
+  .abtn:hover{background:#202027;color:#fff}
+  .abtn .sw{width:10px;height:10px;border-radius:50%;flex:none;box-shadow:inset 0 0 0 1px rgba(255,255,255,.22)}
+  .abtn.on{background:var(--accent);color:var(--accent-ink);font-weight:600}
+  .abtn.on:hover{background:var(--accent-hover);color:var(--accent-ink)}
+  .abtn.on .sw{box-shadow:inset 0 0 0 1px rgba(0,0,0,.25)}
+  .cb-caption{margin:8px 0 0 148px;font-size:12.5px;line-height:1.45;color:#B4B4C0;max-width:1200px}
+  .cb-caption b{color:#F2F2F6;font-weight:600}
+  .cb-caption .cb-tag{color:#8E8E9A}
+  .cb-pals{display:flex;align-items:center;gap:10px;margin-top:9px;padding-top:9px;border-top:1px solid #202027}
+  .pals{flex:1;min-width:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+  .pal{display:flex;align-items:center;gap:7px;min-width:0;padding:3px 5px 3px 4px;border-radius:8px;border:1px solid transparent;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;line-height:1;transition:background .12s,border-color .12s}
+  .pal:hover{background:rgba(255,255,255,.05)}
+  .pal.on{border-color:var(--accent-line);background:rgba(255,255,255,.04)}
+  .pal-name{font-size:11.5px;font-weight:600;color:#CFCFD9;flex:none;width:60px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pal.on .pal-name{color:#fff}
+  .pal-strip{flex:1;min-width:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px}
+  .pal-cell{display:block;height:18px;border-radius:3px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.10)}
+  .cb-legend{margin:6px 0 0 148px;font-size:10.5px;line-height:1.4;color:#777782}
+  .cb-legend b{color:#A9A9B5;font-weight:600}
+  @media (max-width:1080px){
+    .cb-label{width:auto}
+    .cb-caption,.cb-legend{margin-left:0}
+    .pals{grid-template-columns:repeat(2,minmax(0,1fr))}
+  }
+  @media (max-width:620px){
+    .pals{grid-template-columns:minmax(0,1fr)}
+  }
+</style>
+</head>
+<body class="theme-obsidian">
+<div class="page">
+  <div class="compare-bar" role="region" aria-label="Compare dark mode directions">
+    <div class="cb-row">
+      <span class="cb-label">Dark mode direction</span>
+      <div class="cb-btns" role="group" aria-label="Pick a direction">
+        <button type="button" class="tbtn on" data-theme="obsidian" aria-pressed="true"><kbd>1</kbd>Obsidian</button>
+        <button type="button" class="tbtn" data-theme="ink" aria-pressed="false"><kbd>2</kbd>Ink</button>
+        <button type="button" class="tbtn" data-theme="graphite" aria-pressed="false"><kbd>3</kbd>Graphite</button>
+        <button type="button" class="tbtn" data-theme="ember" aria-pressed="false"><kbd>4</kbd>Ember</button>
+        <button type="button" class="tbtn" data-theme="nocturne" aria-pressed="false"><kbd>5</kbd>Nocturne</button>
+      </div>
+      <span class="cb-keys">Press <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd><kbd>5</kbd> to switch — same layout and text in every direction, only the theme changes</span>
+    </div>
+    <div class="cb-row">
+      <span class="cb-label">Accent</span>
+      <div class="cb-seg" role="group" aria-label="Pick the accent for the current direction">
+        <button type="button" class="abtn on" data-accent="theme" aria-pressed="true"><span class="sw" style="background:#7FB2FF"></span>Ice blue</button>
+        <button type="button" class="abtn" data-accent="orange" aria-pressed="false"><span class="sw" style="background:#FFB454"></span>App orange</button>
+      </div>
+      <span class="cb-keys">Keeps the current direction's surfaces and swaps only its working accent — App orange is #FFB454, today's Midnight Glass accent</span>
+    </div>
+    <p class="cb-caption" id="cb-caption" aria-live="polite"><b>Obsidian</b> <span class="cb-tag">Cool ink</span> — <span class="cb-desc">Blue-black ink with one soft aurora tucked in the corner and a crisp ice-blue accent. The glow stays behind the content, never inside it, so the words are the brightest thing on screen.</span></p>
+    <div class="cb-pals">
+      <span class="cb-label">All palettes</span>
+      <div class="pals" aria-label="All five palettes side by side">
+          <button type="button" class="pal on" data-theme="obsidian" aria-pressed="true" title="Switch to Obsidian">
+            <span class="pal-name">Obsidian</span>
+            <span class="pal-strip">
+            <i class="pal-cell" style="background:#0A0C13" title="Background #0A0C13"></i>
+            <i class="pal-cell" style="background:#141925" title="Surface #141925"></i>
+            <i class="pal-cell" style="background:#0B0E16" title="Sidebar #0B0E16"></i>
+            <i class="pal-cell" style="background:#222A3B" title="Border #222A3B"></i>
+            <i class="pal-cell" style="background:#E7EBF3" title="Text #E7EBF3"></i>
+            <i class="pal-cell" style="background:#8D97AC" title="Secondary #8D97AC"></i>
+            <i class="pal-cell pal-accent" style="background:#7FB2FF" title="Accent #7FB2FF"></i>
+            </span>
+          </button>
+          <button type="button" class="pal" data-theme="ink" aria-pressed="false" title="Switch to Ink">
+            <span class="pal-name">Ink</span>
+            <span class="pal-strip">
+            <i class="pal-cell" style="background:#0B0E15" title="Background #0B0E15"></i>
+            <i class="pal-cell" style="background:#131722" title="Surface #131722"></i>
+            <i class="pal-cell" style="background:#090B11" title="Sidebar #090B11"></i>
+            <i class="pal-cell" style="background:#222A3B" title="Border #222A3B"></i>
+            <i class="pal-cell" style="background:#E9EDF5" title="Text #E9EDF5"></i>
+            <i class="pal-cell" style="background:#8B95AA" title="Secondary #8B95AA"></i>
+            <i class="pal-cell pal-accent" style="background:#7FB2FF" title="Accent #7FB2FF"></i>
+            </span>
+          </button>
+          <button type="button" class="pal" data-theme="graphite" aria-pressed="false" title="Switch to Graphite">
+            <span class="pal-name">Graphite</span>
+            <span class="pal-strip">
+            <i class="pal-cell" style="background:#101013" title="Background #101013"></i>
+            <i class="pal-cell" style="background:#18181C" title="Surface #18181C"></i>
+            <i class="pal-cell" style="background:#0C0C0F" title="Sidebar #0C0C0F"></i>
+            <i class="pal-cell" style="background:#2A2A31" title="Border #2A2A31"></i>
+            <i class="pal-cell" style="background:#ECECF1" title="Text #ECECF1"></i>
+            <i class="pal-cell" style="background:#8F8F9B" title="Secondary #8F8F9B"></i>
+            <i class="pal-cell pal-accent" style="background:#A995FF" title="Accent #A995FF"></i>
+            </span>
+          </button>
+          <button type="button" class="pal" data-theme="ember" aria-pressed="false" title="Switch to Ember">
+            <span class="pal-name">Ember</span>
+            <span class="pal-strip">
+            <i class="pal-cell" style="background:#120F0C" title="Background #120F0C"></i>
+            <i class="pal-cell" style="background:#1E1915" title="Surface #1E1915"></i>
+            <i class="pal-cell" style="background:#12100C" title="Sidebar #12100C"></i>
+            <i class="pal-cell" style="background:#332B23" title="Border #332B23"></i>
+            <i class="pal-cell" style="background:#F1E9DF" title="Text #F1E9DF"></i>
+            <i class="pal-cell" style="background:#A99B8B" title="Secondary #A99B8B"></i>
+            <i class="pal-cell pal-accent" style="background:#F0A45E" title="Accent #F0A45E"></i>
+            </span>
+          </button>
+          <button type="button" class="pal" data-theme="nocturne" aria-pressed="false" title="Switch to Nocturne">
+            <span class="pal-name">Nocturne</span>
+            <span class="pal-strip">
+            <i class="pal-cell" style="background:#0B1614" title="Background #0B1614"></i>
+            <i class="pal-cell" style="background:#132622" title="Surface #132622"></i>
+            <i class="pal-cell" style="background:#0A1412" title="Sidebar #0A1412"></i>
+            <i class="pal-cell" style="background:#213A34" title="Border #213A34"></i>
+            <i class="pal-cell" style="background:#E5EFEA" title="Text #E5EFEA"></i>
+            <i class="pal-cell" style="background:#8AA69E" title="Secondary #8AA69E"></i>
+            <i class="pal-cell pal-accent" style="background:#7ED2B7" title="Accent #7ED2B7"></i>
+            </span>
+          </button>
+      </div>
+    </div>
+    <div class="cb-legend">Each strip, left to right: <b>Background</b> · Surface · Sidebar · Border · Text · Secondary · Accent — hover a colour for its hex.</div>
+  </div>
+
+  <!-- Shared mockup: one DOM for every direction; only the theme class on <body> changes. -->
+  <div class="demo-label">Main window — Triage chat, sidebar, inspector<span class="ln"></span></div>
+  
+    <div class="win chat-win" role="img" aria-label="Backroom main window: Triage chat, sidebar and inspector in this theme">
+      
+      <div class="titlebar">
+        <div class="lights"><i class="l red"></i><i class="l yel"></i><i class="l grn"></i></div>
+        <div class="win-title">Backroom</div>
+      </div>
+      <div class="tabsbar">
+        <button class="iconbtn" type="button" aria-label="All projects"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/></svg></button>
+        <div class="tabs" role="tablist" aria-label="Projects">
+          <span class="tab active" role="tab" aria-selected="true">Backroom</span>
+          <span class="tab" role="tab"><span class="tdot"></span>TidalOffer</span>
+          <span class="tab" role="tab">Roundabout</span>
+          <span class="tab" role="tab">AllerEase</span>
+        </div>
+        <button class="iconbtn" type="button" aria-label="Add a project folder"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
+        <button class="iconbtn" type="button" aria-label="More"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.3" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.7" cy="8" r="1.3"/></svg></button>
+      </div>
+      <div class="winbody">
+        
+        <aside class="sidebar" aria-label="Sidebar">
+          <div class="sb-top">
+            <span class="proj-badge">B</span>
+            <div><div class="proj-name">Backroom</div><div class="proj-sub">mac/dev · v0.5.1</div></div>
+          </div>
+          <div class="sb-scroll">
+            <button class="newbtn" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.8 2.6l2.6 2.6-7.6 7.6-3.2.6.6-3.2z"/><path d="M9.4 4l2.6 2.6"/></svg><span>New Session</span></button>
+            <div class="srow"><span class="sicon"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2l12 12M6.3 6.4a2.3 2.3 0 0 0 3.3 3.3"/><path d="M4.2 4.6C2.9 5.5 2 7 2 8c0 1.8 2.7 4 6 4 1 0 2-.3 2.8-.7M7 4.1c.3 0 .7-.1 1-.1 3.3 0 6 2.2 6 4 0 .5-.2 1-.5 1.5"/></svg></span><span class="grow">New Incognito Session</span></div>
+            <div class="sb-gap"></div>
+            <div class="srow selected"><span class="sicon"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h10a1.5 1.5 0 0 1 1.5 1.5v5A1.5 1.5 0 0 1 13 11H8.5L5.5 13.6V11H3a1.5 1.5 0 0 1-1.5-1.5v-5A1.5 1.5 0 0 1 3 3z"/></svg></span><span class="grow">Triage</span></div>
+            <div class="srow"><span class="sicon"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="3.4" height="11" rx="1"/><rect x="6.3" y="2.5" width="3.4" height="11" rx="1"/><rect x="10.6" y="2.5" width="3.4" height="11" rx="1"/></svg></span><span class="grow">Board</span><span class="cnt">2</span></div>
+            <div class="srow"><span class="sicon"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3L8 4.5h4.5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/></svg></span><span class="grow">Project</span></div>
+            <div class="lane-label" data-lane="needs">Needs you</div><div class="srow task"><span class="dot needs"></span><div class="tcol"><div class="ttitle">Verify the China map fix on the device build</div><div class="tstate needs">Needs you · #1</div></div></div><div class="srow task"><span class="dot needs"></span><div class="tcol"><div class="ttitle">Pick the release date for 0.5.2</div><div class="tstate needs">Needs you · #2</div></div></div><div class="lane-label" data-lane="working">Working</div><div class="srow task"><span class="dot working"></span><div class="tcol"><div class="ttitle">Install build 3 on the phone and test</div><div class="tstate working">Working · #3</div></div></div><div class="srow task"><span class="dot working"></span><div class="tcol"><div class="ttitle">Stabilize the board column layout</div><div class="tstate working">Working · #4</div></div></div><div class="lane-label" data-lane="next">Next</div><div class="srow task"><span class="dot next"></span><div class="tcol"><div class="ttitle">Write the release notes for the manual</div><div class="tstate next">Next · #5</div></div></div>
+            <div class="sb-done"><span class="fold"><svg viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 1.2L5.5 4l-3 2.8"/></svg></span><span>Done</span><span class="cnt">12</span></div>
+            <div class="sb-done"><span class="fold"><svg viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 1.2L5.5 4l-3 2.8"/></svg></span><span>History</span><span class="cnt">4</span></div>
+          </div>
+          <div class="balance"><span>Balance</span><b>¥68.40</b></div>
+        </aside>
+        <main class="chat">
+          <div class="chat-head">
+            <h2>Triage</h2>
+            <span class="sub">Backroom · mac/dev</span>
+            <span class="spacer"></span>
+            <span class="chip"><span class="dot working" style="box-shadow:none"></span>Working</span>
+            <button class="iconbtn" type="button" aria-label="More"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.3" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.7" cy="8" r="1.3"/></svg></button>
+          </div>
+          <div class="chat-scroll">
+            <div class="transcript">
+              <div class="msg you">Add a board view for tasks, like the kanban on the project page, and a Triage chat panel beside it.</div>
+              <div class="msg ai"><p>In 4 parts. I’ll first give tasks lanes and counts, then draw the board as five columns, then dock a Triage panel that follows the selected task, then add the manual page and a self-test. Each part leaves the app building; I’ll run the board self-test after every part.</p></div>
+              <div class="tool">
+                <div class="tool-head"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M5 6.5l2 1.5-2 1.5M8.5 10h2.5"/></svg><span class="tname">bash</span><code>swift build &amp;&amp; ./scripts/selftest BOARD</code><span class="status"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4l3.1 3.1 6.5-7.3"/></svg>passed</span></div>
+                <div class="tool-body"><span class="dim">$</span> swift build &amp;&amp; ./scripts/selftest BOARD
+Build complete! (4.6s)
+<span class="ok">[BOARD]</span> 5 lanes · 12 tasks
+<span class="ok">[BOARD] all checks passed</span></div>
+              </div>
+              <div class="msg ai"><p>Part 2 of 4 is done: the board is five columns, cards show role, state and due date, and nothing scrolls sideways at 1100 px. The board self-test passes. Next I’ll dock the Triage panel beside it.</p></div>
+              <div class="qcard">
+                <div class="qcard-inner">
+                  <div class="q-head"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h10a1.5 1.5 0 0 1 1.5 1.5v5A1.5 1.5 0 0 1 13 11H8.5L5.5 13.6V11H3a1.5 1.5 0 0 1-1.5-1.5v-5A1.5 1.5 0 0 1 3 3z"/><path d="M6.4 6.2a1.7 1.7 0 1 1 2.3 1.6c-.5.2-.7.5-.7 1"/><circle cx="8" cy="9.6" r=".5" fill="currentColor" stroke="none"/></svg><span>Claude has a question</span><span class="more">(+1 more)</span></div>
+                  <div class="q-kicker">Panel</div>
+                  <div class="q-text">Should the Triage panel remember its width between sessions, like the inspector does?</div>
+                  <div class="opt sel" role="radio" aria-checked="true"><span class="radio"></span><span class="lbl">Yes — remember the width I drag it to<span class="det">Saved per project; the panel opens at 320 px the first time.</span></span></div>
+                  <div class="opt" role="radio" aria-checked="false"><span class="radio"></span><span class="lbl">No — open at the default 320 px every time<span class="det">Simpler: one less thing stored on disk.</span></span></div>
+                  <div class="q-other">Other answer…</div>
+                  <div class="q-foot">
+                    <button class="btn" type="button">Skip</button>
+                    <button class="btn primary" type="button">Send answer</button>
+                    <span class="hint">Return to send · Esc to skip</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="composer-wrap">
+            <div class="composer">
+              <div class="composer-field"><span class="ph">Tell Triage what you want done</span></div>
+              <div class="composer-bar">
+                <button class="cbtn" type="button" aria-label="Attach files or images"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.5 5.2l-5 5a1.8 1.8 0 0 1-2.6-2.6l5.4-5.4a2.7 2.7 0 0 1 3.8 3.8l-5.5 5.5a3.6 3.6 0 0 1-5.1-5.1l4.8-4.8"/></svg></button>
+                <span class="spacer"></span>
+                <span class="mchip">DeepSeek · flash</span>
+                <span class="mchip">High effort</span>
+                <button class="sendbtn" type="button" aria-label="Send"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 12.5V3.5M4.2 7.3L8 3.5l3.8 3.8"/></svg></button>
+              </div>
+            </div>
+            <div class="composer-foot">
+              <span>Balance ¥68.40 · today ¥1.24</span>
+              <span><kbd>Return</kbd> send · <kbd>⇧↩</kbd> new line</span>
+            </div>
+          </div>
+        </main>
+        
+        <aside class="inspector" aria-label="Inspector">
+          <div class="insp-sec">
+            <div class="insp-title">Environment</div>
+            <div class="kv"><span class="k">Folder</span><span class="v">backroom</span></div>
+            <div class="kv"><span class="k">Provider</span><span class="v">DeepSeek</span></div>
+            <div class="kv"><span class="k">Model</span><span class="v">deepseek-flash</span></div>
+          </div>
+          <div class="insp-sec">
+            <div class="insp-title">Usage</div>
+            <div class="kv"><span class="k">Balance</span><span class="v">¥68.40 <button class="mini" type="button" aria-label="Refresh balance"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.6h-2.6"/></svg></button></span></div>
+            <div class="kv"><span class="k">Est. runs out in</span><span class="v">3 h 12 m</span></div>
+            <div class="insp-note">At today’s pace · display only</div>
+            <div class="insp-sub">This session</div>
+            <div class="kv"><span class="k">Tokens</span><span class="v">1.24M</span></div>
+            <div class="kv"><span class="k">Cache hit</span><span class="v">96%</span></div>
+            <div class="kv"><span class="k">Cost (est.)</span><span class="v">¥2.86</span></div>
+            <div class="kv"><span class="k">Active</span><span class="v">41 min</span></div>
+          </div>
+          <div class="insp-sec">
+            <div class="insp-title">Context</div>
+            <div class="kv"><span class="k">312K / 1.0M</span><span class="v">31%</span></div>
+            <div class="meter"><i></i></div>
+            <button class="insp-btn" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v4M8 14v-4M2 8h4M14 8h-4"/><path d="M5.5 5.5L8 6 8.5 3.5M10.5 10.5L8 10l-.5 2.5"/></svg><span>Compact</span></button>
+          </div>
+          <div class="insp-sec">
+            <div class="insp-title">Outputs</div>
+            <div class="out-row"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3M6 8h4M6 10.5h4"/></svg><span>theme-preview.png</span></div>
+            <div class="out-row"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3M6 8h4M6 10.5h4"/></svg><span>selftest-board.log</span></div>
+          </div>
+        </aside>
+      </div>
+    </div>
+
+  <div class="demo-label">Board view — five columns and the Board coordinator<span class="ln"></span></div>
+  
+    <div class="win board-win" role="img" aria-label="Backroom Board view with five columns and the Board coordinator panel in this theme">
+      
+      <div class="titlebar">
+        <div class="lights"><i class="l red"></i><i class="l yel"></i><i class="l grn"></i></div>
+        <div class="win-title">Backroom</div>
+      </div>
+      <div class="tabsbar">
+        <button class="iconbtn" type="button" aria-label="All projects"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/></svg></button>
+        <div class="tabs" role="tablist" aria-label="Projects">
+          <span class="tab active" role="tab" aria-selected="true">Backroom</span>
+          <span class="tab" role="tab"><span class="tdot"></span>TidalOffer</span>
+          <span class="tab" role="tab">Roundabout</span>
+          <span class="tab" role="tab">AllerEase</span>
+        </div>
+        <button class="iconbtn" type="button" aria-label="Add a project folder"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
+        <button class="iconbtn" type="button" aria-label="More"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.3" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.7" cy="8" r="1.3"/></svg></button>
+      </div>
+      <div class="winbody">
+        
+        <aside class="sidebar" aria-label="Sidebar">
+          <div class="sb-top">
+            <span class="proj-badge">B</span>
+            <div><div class="proj-name">Backroom</div><div class="proj-sub">mac/dev · v0.5.1</div></div>
+          </div>
+          <div class="sb-scroll">
+            <button class="newbtn" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.8 2.6l2.6 2.6-7.6 7.6-3.2.6.6-3.2z"/><path d="M9.4 4l2.6 2.6"/></svg><span>New Session</span></button>
+            <div class="srow"><span class="sicon"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2l12 12M6.3 6.4a2.3 2.3 0 0 0 3.3 3.3"/><path d="M4.2 4.6C2.9 5.5 2 7 2 8c0 1.8 2.7 4 6 4 1 0 2-.3 2.8-.7M7 4.1c.3 0 .7-.1 1-.1 3.3 0 6 2.2 6 4 0 .5-.2 1-.5 1.5"/></svg></span><span class="grow">New Incognito Session</span></div>
+            <div class="sb-gap"></div>
+            <div class="srow"><span class="sicon"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h10a1.5 1.5 0 0 1 1.5 1.5v5A1.5 1.5 0 0 1 13 11H8.5L5.5 13.6V11H3a1.5 1.5 0 0 1-1.5-1.5v-5A1.5 1.5 0 0 1 3 3z"/></svg></span><span class="grow">Triage</span></div>
+            <div class="srow selected"><span class="sicon"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="3.4" height="11" rx="1"/><rect x="6.3" y="2.5" width="3.4" height="11" rx="1"/><rect x="10.6" y="2.5" width="3.4" height="11" rx="1"/></svg></span><span class="grow">Board</span><span class="cnt">2</span></div>
+            <div class="srow"><span class="sicon"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3L8 4.5h4.5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/></svg></span><span class="grow">Project</span></div>
+            <div class="lane-label" data-lane="needs">Needs you</div><div class="srow task"><span class="dot needs"></span><div class="tcol"><div class="ttitle">Verify the China map fix on the device build</div><div class="tstate needs">Needs you · #1</div></div></div><div class="srow task"><span class="dot needs"></span><div class="tcol"><div class="ttitle">Pick the release date for 0.5.2</div><div class="tstate needs">Needs you · #2</div></div></div><div class="lane-label" data-lane="working">Working</div><div class="srow task"><span class="dot working"></span><div class="tcol"><div class="ttitle">Install build 3 on the phone and test</div><div class="tstate working">Working · #3</div></div></div><div class="srow task"><span class="dot working"></span><div class="tcol"><div class="ttitle">Stabilize the board column layout</div><div class="tstate working">Working · #4</div></div></div><div class="lane-label" data-lane="next">Next</div><div class="srow task"><span class="dot next"></span><div class="tcol"><div class="ttitle">Write the release notes for the manual</div><div class="tstate next">Next · #5</div></div></div>
+            <div class="sb-done"><span class="fold"><svg viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 1.2L5.5 4l-3 2.8"/></svg></span><span>Done</span><span class="cnt">12</span></div>
+            <div class="sb-done"><span class="fold"><svg viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 1.2L5.5 4l-3 2.8"/></svg></span><span>History</span><span class="cnt">4</span></div>
+          </div>
+          <div class="balance"><span>Balance</span><b>¥68.40</b></div>
+        </aside>
+        <main class="board-main">
+          <div class="board-head">
+            <div>
+              <h1>Board</h1>
+              <div class="sub">Triage keeps this list from the work and from what you say.</div>
+            </div>
+            <span class="spacer"></span>
+            <div class="board-actions">
+              <button class="btn" type="button">Weekly Report</button>
+              <button class="btn" type="button">Bring up to date</button>
+              <button class="btn primary" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h10a1.5 1.5 0 0 1 1.5 1.5v5A1.5 1.5 0 0 1 13 11H8.5L5.5 13.6V11H3a1.5 1.5 0 0 1-1.5-1.5v-5A1.5 1.5 0 0 1 3 3z"/></svg><span>Board coordinator</span></button>
+            </div>
+          </div>
+          <div class="board-grid">
+            
+          <section class="col col-needs" aria-label="Needs you column">
+            <div class="col-head"><span class="dot needs" style="box-shadow:none"></span><h2>Needs you</h2><span class="n">2</span></div>
+            <div class="col-cards">
+              <article class="card">
+                <div class="card-top"><span class="dot needs"></span><div class="card-title">Verify the China map fix on the device build</div><span class="num" title="Card #1">#1</span></div>
+                <div class="card-meta"><span class="role">reviewer</span><span class="st needs">Needs you</span><span class="due late"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 6.5h11M5.5 2v2.5M10.5 2v2.5"/></svg><span>Late · Dec 20</span></span></div><div class="card-note">It has a question for you.</div>
+              </article>
+              <article class="card">
+                <div class="card-top"><span class="dot needs"></span><div class="card-title">Pick the release date for 0.5.2</div><span class="num" title="Card #2">#2</span></div>
+                <div class="card-meta"><span class="role">reviewer</span><span class="st needs">Needs you</span></div><div class="card-note">It has a question for you.</div>
+              </article>
+            </div>
+          </section>
+            
+          <section class="col" aria-label="Working column">
+            <div class="col-head"><span class="dot working" style="box-shadow:none"></span><h2>Working</h2><span class="n">2</span></div>
+            <div class="col-cards">
+              <article class="card">
+                <div class="card-top"><span class="dot working"></span><div class="card-title">Install build 3 on the phone and test</div><span class="num" title="Card #3">#3</span></div>
+                <div class="card-meta"><span class="role">coder</span><span class="st working">Working</span><span class="due"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 6.5h11M5.5 2v2.5M10.5 2v2.5"/></svg><span>Wed, Dec 31</span></span></div><div class="card-note">Part 2 of 3: install and smoke-test the new build.</div>
+              </article>
+              <article class="card">
+                <div class="card-top"><span class="dot working"></span><div class="card-title">Stabilize the board column layout</div><span class="num" title="Card #4">#4</span></div>
+                <div class="card-meta"><span class="role">coder</span><span class="st working">Working</span><span class="due"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 6.5h11M5.5 2v2.5M10.5 2v2.5"/></svg><span>Jan 2</span></span></div><div class="card-note">Part 1 of 2: measure the columns at narrow widths.</div>
+              </article>
+            </div>
+          </section>
+            
+          <section class="col" aria-label="Next column">
+            <div class="col-head"><h2>Next</h2><span class="n">2</span></div>
+            <div class="col-cards">
+              <article class="card">
+                <div class="card-top"><span class="dot next"></span><div class="card-title">Write the release notes for the manual</div><span class="num" title="Card #5">#5</span></div>
+                <div class="card-meta"><span class="role">writer</span><span class="st next">Next</span><span class="due"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 6.5h11M5.5 2v2.5M10.5 2v2.5"/></svg><span>Jan 3</span></span></div><div class="card-note">Ready for you.</div>
+              </article>
+              <article class="card">
+                <div class="card-top"><span class="dot next"></span><div class="card-title">Audit keyboard shortcuts on the Board</div><span class="num" title="Card #6">#6</span></div>
+                <div class="card-meta"><span class="role">reviewer</span><span class="st next">Next</span><span class="due"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 6.5h11M5.5 2v2.5M10.5 2v2.5"/></svg><span>Jan 5</span></span></div><div class="card-note">Ready for you.</div>
+              </article>
+            </div>
+          </section>
+            
+          <section class="col" aria-label="Later column">
+            <div class="col-head"><h2>Later</h2><span class="n">3</span></div>
+            <div class="col-cards">
+              <article class="card">
+                <div class="card-top"><span class="ic open"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/></svg></span><div class="card-title">Dark mode polish for the settings window</div><span class="num" title="Card #7">#7</span></div>
+                <div class="card-meta"><span class="st later">Later</span><span class="due"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 6.5h11M5.5 2v2.5M10.5 2v2.5"/></svg><span>Jan 6</span></span></div><div class="card-note">After the 0.5.1 bug fixes are stable, the toggles need a lighter touch.</div>
+              </article>
+              <article class="card">
+                <div class="card-top"><span class="ic open"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/></svg></span><div class="card-title">Add a “what’s new” page to the help window</div><span class="num" title="Card #8">#8</span></div>
+                <div class="card-meta"><span class="st later">Later</span></div>
+              </article>
+              <article class="card">
+                <div class="card-top"><span class="ic open"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/></svg></span><div class="card-title">Tidy the manual’s changelog links</div><span class="num" title="Card #9">#9</span></div>
+                <div class="card-meta"><span class="st later">Later</span><span class="due"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 6.5h11M5.5 2v2.5M10.5 2v2.5"/></svg><span>Jan 12</span></span></div><div class="card-note">Point each version at its own section.</div>
+              </article>
+            </div>
+          </section>
+            
+          <section class="col col-done" aria-label="Done column">
+            <div class="col-head"><span class="dot done" style="box-shadow:none"></span><h2>Done</h2><span class="n">3</span></div>
+            <div class="col-cards">
+              <article class="card">
+                <div class="card-top"><span class="dot done"></span><div class="card-title">Release v0.5.1</div><span class="num" title="Card #14">#14</span></div>
+                <div class="card-meta"><span class="role">coder</span><span class="st done">Done</span></div>
+              </article>
+              <article class="card">
+                <div class="card-top"><span class="dot done"></span><div class="card-title">Fix kanban Board layout findings</div><span class="num" title="Card #13">#13</span></div>
+                <div class="card-meta"><span class="role">coder</span><span class="st done">Done</span></div>
+              </article>
+              <article class="card">
+                <div class="card-top"><span class="dot done"></span><div class="card-title">Fix side chat edge cases</div><span class="num" title="Card #11">#11</span></div>
+                <div class="card-meta"><span class="role">reviewer</span><span class="st done">Done</span></div>
+              </article>
+            </div>
+          </section>
+          </div>
+        </main>
+        <aside class="coordinator" aria-label="Board coordinator">
+          <div class="co-head">
+            <div>
+              <h3>Board coordinator</h3>
+              <div class="co-status"><span class="pulse"></span>Coordinator is ready</div>
+            </div>
+            <span class="spacer"></span>
+            <button class="iconbtn" type="button" aria-label="Clear board chat"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.6h-2.6"/></svg></button>
+            <button class="iconbtn" type="button" aria-label="Close board chat">✕</button>
+          </div>
+          <div class="co-transcript">
+            <div class="co-msg you">Move #7 to the top of Later, and add a note to #3: “Build 3 is on the phone — checking sync.”</div>
+            <div class="co-msg co"><span class="who">Coordinator</span>Done. <b>#7</b> is now first in Later, and <b>#3</b> says “Build 3 is on the phone — checking sync.”</div>
+            <div class="co-msg co"><span class="who">Coordinator</span>12 cards on the board: 2 need you, 2 are working, 2 are next, 3 later, 3 done. Still waiting on you: <b>#1</b> is late and <b>#2</b> has no date.</div>
+          </div>
+          <div class="co-composer">
+            <div class="co-field"><span class="ph">Arrange the board…</span><button class="sendbtn" type="button" aria-label="Send to coordinator"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 12.5V3.5M4.2 7.3L8 3.5l3.8 3.8"/></svg></button></div>
+          </div>
+        </aside>
+      </div>
+    </div>
+
+  <div class="demo-foot">Static mockup for picking a direction · trial only, no app code changed · dark mode only; light mode (A · Daylight Native) stays as it is.<br>Today’s dark mode for comparison: C · Midnight Glass — window #0D1428 with large orange and blue glow circles, sidebar #121C33, accent #FFB454.</div>
+</div>
+<script>
+  // One shared DOM; switching a direction only swaps the theme class on <body>.
+  // The accent toggle adds data-accent="orange" on <body> (CSS overrides every accent-derived token).
+  (function(){
+    var THEMES = {
+  "obsidian": {
+    "name": "Obsidian",
+    "tag": "Cool ink",
+    "accent": "#7FB2FF",
+    "desc": "Blue-black ink with one soft aurora tucked in the corner and a crisp ice-blue accent. The glow stays behind the content, never inside it, so the words are the brightest thing on screen."
+  },
+  "ink": {
+    "name": "Ink",
+    "tag": "Flat blue-black, ice-blue accent",
+    "accent": "#7FB2FF",
+    "desc": "Obsidian's blue-black ink with Graphite's discipline: flat matte surfaces, hairline borders and no glow, staying in the navy family of today's Midnight Glass. The ice-blue accent marks working and active states; only the needs-you dot stays orange."
+  },
+  "graphite": {
+    "name": "Graphite",
+    "tag": "Matte slate, violet accent",
+    "accent": "#A995FF",
+    "desc": "Flat neutral graphite where edges are hairlines and nothing glows — the calm of Linear and Raycast. One violet accent marks the one thing to look at, so a long night never feels loud."
+  },
+  "ember": {
+    "name": "Ember",
+    "tag": "Warm espresso, soft amber",
+    "accent": "#F0A45E",
+    "desc": "A warm espresso ink with soft amber light, grown out of today's Midnight Glass and made quieter: less blue, less haze, warmer paper-like text. Evening comfort without the neon."
+  },
+  "nocturne": {
+    "name": "Nocturne",
+    "tag": "Deep forest, muted mint",
+    "accent": "#7ED2B7",
+    "desc": "Deep forest-teal night with a muted mint accent and glassy, translucent surfaces. The single cool colour is low in saturation, so it reads as calm rather than glowing."
+  }
+};
+    var ORDER = ["obsidian", "ink", "graphite", "ember", "nocturne"];
+    var ORANGE = "#FFB454";
+    var caption = document.getElementById('cb-caption');
+    var currentTheme = 'obsidian';
+    var currentAccent = 'theme';
+    var palCells = document.querySelectorAll('.pal');
+    function setAccent(mode){
+      currentAccent = mode;
+      if (mode === 'orange') document.body.setAttribute('data-accent', 'orange');
+      else document.body.removeAttribute('data-accent');
+      Array.prototype.forEach.call(document.querySelectorAll('.abtn'), function(el){
+        var on = el.getAttribute('data-accent') === mode;
+        el.classList.toggle('on', on);
+        el.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+      // each palette swatch row shows the accent that would apply if opened with this setting
+      Array.prototype.forEach.call(palCells, function(pal){
+        var key = pal.getAttribute('data-theme');
+        var t = THEMES[key];
+        if (!t) return;
+        var col = pal.querySelector('.pal-accent');
+        if (!col) return;
+        var hex = mode === 'orange' ? ORANGE : t.accent;
+        col.style.background = hex;
+        col.title = 'Accent ' + hex;
+        pal.title = 'Switch to ' + t.name;
+      });
+      renderCaption();
+    }
+    function renderCaption(){
+      var t = THEMES[currentTheme];
+      if (!t) return;
+      caption.textContent = '';
+      var b = document.createElement('b'); b.textContent = t.name;
+      var tagText = ' ' + t.tag + (currentAccent === 'orange' ? ' · app orange accent' : '');
+      var tag = document.createElement('span'); tag.className = 'cb-tag'; tag.textContent = tagText;
+      var desc = document.createElement('span'); desc.className = 'cb-desc'; desc.textContent = ' — ' + t.desc;
+      caption.appendChild(b); caption.appendChild(tag); caption.appendChild(desc);
+    }
+    function setTheme(key){
+      if (!THEMES[key]) return;
+      currentTheme = key;
+      document.body.className = 'theme-' + key;
+      Array.prototype.forEach.call(document.querySelectorAll('.tbtn, .pal'), function(el){
+        var on = el.getAttribute('data-theme') === key;
+        el.classList.toggle('on', on);
+        el.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+      renderCaption();
+      document.title = 'Backroom dark mode — compare 5 directions · ' + THEMES[key].name + (currentAccent === 'orange' ? ' · App orange' : '');
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('.tbtn, .pal'), function(el){
+      el.addEventListener('click', function(){ setTheme(el.getAttribute('data-theme')); });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('.abtn'), function(el){
+      el.addEventListener('click', function(){ setAccent(el.getAttribute('data-accent')); });
+    });
+    document.addEventListener('keydown', function(e){
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      var tgt = e.target || {};
+      var tagName = (tgt.tagName || '').toLowerCase();
+      if (tagName === 'input' || tagName === 'textarea' || tgt.isContentEditable) return;
+      var i = '12345'.indexOf(e.key);
+      if (i >= 0) { e.preventDefault(); setTheme(ORDER[i]); return; }
+      if (e.key === 'a' || e.key === 'A') { e.preventDefault(); setAccent(currentAccent === 'orange' ? 'theme' : 'orange'); }
+    });
+    setTheme('obsidian');
+    setAccent('theme');
+  })();
+</script>
+</body>
+</html>

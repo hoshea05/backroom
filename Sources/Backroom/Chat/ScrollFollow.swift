@@ -188,8 +188,8 @@ struct JumpToBottomButton: View {
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(theme.accent)
                     .frame(width: 32, height: 32)
-                    .background(Circle().fill(theme.dark ? Color(hex: 0x1B2542) : Color.white))
-                    .overlay(Circle().stroke(theme.dark ? Color.white.opacity(0.22) : Color.black.opacity(0.12)))
+                    .background(Circle().fill(theme.dark ? Color(hex: 0x1A2030) : Color.white))
+                    .overlay(Circle().stroke(theme.dark ? Color(hex: 0x303A50) : Color.black.opacity(0.12)))
                     .shadow(color: .black.opacity(theme.dark ? 0.35 : 0.18), radius: 8, y: 3)
             }
             .buttonStyle(.plain)

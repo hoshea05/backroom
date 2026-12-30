@@ -187,7 +187,7 @@ struct PlanCard: View {
                 }
                 if !r.outside.isEmpty {
                     Label("Not in the plan: " + r.outside.joined(separator: ", "), systemImage: "exclamationmark.triangle")
-                        .ui(12).foregroundStyle(.orange).lineLimit(2).help(r.outside.joined(separator: "\n"))
+                        .ui(12).foregroundStyle(look.warning).lineLimit(2).help(r.outside.joined(separator: "\n"))
                 }
             }
             .padding(.top, 5)
@@ -262,7 +262,7 @@ private enum PlanMotion {
 
 // MARK: - Colours
 
-/// The card's colours in Daylight Native (light) and Midnight Glass (dark).
+/// The card's colours in Daylight Native (light) and Ink (dark).
 private struct PlanLook {
     let theme: AppTheme
     var dark: Bool { theme.dark }
@@ -270,38 +270,41 @@ private struct PlanLook {
     var secondary: Color { theme.secondary }
 
     func cardFill(hover: Bool) -> Color {
-        dark ? Color.white.opacity(hover ? 0.09 : 0.06) : Color.black.opacity(hover ? 0.06 : 0.042)
+        dark ? Color(hex: 0x131722) : Color.black.opacity(hover ? 0.06 : 0.042)
     }
     func cardStroke(hover: Bool) -> Color {
-        dark ? Color.white.opacity(hover ? 0.17 : 0.10) : Color.black.opacity(hover ? 0.13 : 0.06)
+        dark ? (hover ? Color(hex: 0x7FB2FF).opacity(0.45) : Color(hex: 0x222A3B))
+            : Color.black.opacity(hover ? 0.13 : 0.06)
     }
-    var cardShadow: Color { dark ? Color.clear : Color.black.opacity(0.06) }
-    var divider: Color { dark ? Color.white.opacity(0.09) : Color.black.opacity(0.07) }
-    var segBG: Color { dark ? Color.white.opacity(0.07) : Color.black.opacity(0.055) }
+    var cardShadow: Color { dark ? Color.black.opacity(0.32) : Color.black.opacity(0.06) }
+    var divider: Color { dark ? Color(hex: 0x222A3B) : Color.black.opacity(0.07) }
+    var segBG: Color { dark ? Color(hex: 0x0E121B) : Color.black.opacity(0.055) }
     var segText: Color { theme.secondary.opacity(0.9) }
-    var green: Color { dark ? Color(hex: 0x5FD39A) : Color(hex: 0x23744A) }
-    var greenIcon: Color { dark ? Color(hex: 0x5FD39A) : Color(hex: 0x2F9E63) }
-    var greenSoft: Color { dark ? Color(hex: 0x2F9E63).opacity(0.22) : Color(hex: 0xDDF1E4) }
-    var blue: Color { dark ? Color(hex: 0x7FB4FF) : Color(hex: 0x2F7DF6) }
-    var blueDeep: Color { dark ? Color(hex: 0xBCD4FF) : Color(hex: 0x2B5FC7) }
-    var blueSoft: Color { dark ? Color(hex: 0x2F7DF6).opacity(0.24) : Color(hex: 0xE1ECFE) }
-    var blueBorder: Color { blue.opacity(0.40) }
-    var orange: Color { dark ? Color(hex: 0xFFB454) : Color(hex: 0xE8852A) }
-    var orangeDeep: Color { dark ? Color(hex: 0xFFD08A) : Color(hex: 0xA45A12) }
-    var orangeSoft: Color { dark ? Color(hex: 0xE8852A).opacity(0.22) : Color(hex: 0xFDEFDD) }
-    var orangeBorder: Color { orange.opacity(0.42) }
-    var barTrack: Color { dark ? Color.white.opacity(0.10) : Color.black.opacity(0.085) }
-    var currentRowFill: Color { dark ? Color.white.opacity(0.09) : Color.white.opacity(0.55) }
-    var currentRowStroke: Color { dark ? Color.white.opacity(0.10) : Color.black.opacity(0.05) }
-    var badgeIdle: Color { dark ? Color.white.opacity(0.07) : Color.black.opacity(0.055) }
-    var effortBG: Color { dark ? Color.white.opacity(0.07) : Color.black.opacity(0.05) }
+    var green: Color { dark ? Color(hex: 0x63C98F) : Color(hex: 0x23744A) }
+    var greenIcon: Color { dark ? Color(hex: 0x63C98F) : Color(hex: 0x2F9E63) }
+    var greenSoft: Color { dark ? Color(hex: 0x63C98F).opacity(0.13) : Color(hex: 0xDDF1E4) }
+    var blue: Color { dark ? Color(hex: 0x7FB2FF) : Color(hex: 0x2F7DF6) }
+    var blueDeep: Color { dark ? Color(hex: 0x9AC4FF) : Color(hex: 0x2B5FC7) }
+    var blueSoft: Color { dark ? Color(hex: 0x7FB2FF).opacity(0.13) : Color(hex: 0xE1ECFE) }
+    var blueBorder: Color { blue.opacity(dark ? 0.42 : 0.40) }
+    var orange: Color { dark ? Color(hex: 0xFF9E5E) : Color(hex: 0xE8852A) }
+    var orangeDeep: Color { dark ? Color(hex: 0xFF9E5E) : Color(hex: 0xA45A12) }
+    var orangeSoft: Color { dark ? Color(hex: 0xFF9E5E).opacity(0.14) : Color(hex: 0xFDEFDD) }
+    var orangeBorder: Color { orange.opacity(dark ? 0.34 : 0.42) }
+    var warning: Color { dark ? Color(hex: 0xFF9E5E) : .orange }
+    var failure: Color { dark ? Color(hex: 0xFF7E74) : .red }
+    var barTrack: Color { dark ? Color(hex: 0x0E121B) : Color.black.opacity(0.085) }
+    var currentRowFill: Color { dark ? Color(hex: 0x1A2030) : Color.white.opacity(0.55) }
+    var currentRowStroke: Color { dark ? Color(hex: 0x222A3B) : Color.black.opacity(0.05) }
+    var badgeIdle: Color { dark ? Color(hex: 0x141925) : Color.black.opacity(0.055) }
+    var effortBG: Color { dark ? Color(hex: 0x141925) : Color.black.opacity(0.05) }
     var summaryText: Color { theme.text.opacity(0.82) }
-    var chevBG: Color { dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05) }
-    var chevHoverBG: Color { dark ? Color.white.opacity(0.14) : Color.white }
-    var chevHoverStroke: Color { dark ? Color.white.opacity(0.16) : Color.black.opacity(0.10) }
-    var outputBG: Color { dark ? Color.white.opacity(0.05) : Color(hex: 0xF6F6F5) }
-    var outputStroke: Color { dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06) }
-    var checkHover: Color { dark ? Color.white.opacity(0.09) : Color.black.opacity(0.055) }
+    var chevBG: Color { dark ? Color(hex: 0x131722) : Color.black.opacity(0.05) }
+    var chevHoverBG: Color { dark ? Color(hex: 0x1A2030) : Color.white }
+    var chevHoverStroke: Color { dark ? Color(hex: 0x303A50) : Color.black.opacity(0.10) }
+    var outputBG: Color { dark ? Color(hex: 0x0E121B) : Color(hex: 0xF6F6F5) }
+    var outputStroke: Color { dark ? Color(hex: 0x222A3B) : Color.black.opacity(0.06) }
+    var checkHover: Color { dark ? Color.white.opacity(0.045) : Color.black.opacity(0.055) }
 }
 
 // MARK: - Header (strip and title)
@@ -821,7 +824,7 @@ private struct PlanPartRow: View {
                 }
                 if !r.outside.isEmpty {
                     Label("Not in the plan: " + r.outside.joined(separator: ", "), systemImage: "exclamationmark.triangle")
-                        .ui(12).foregroundStyle(.orange).lineLimit(2).help(r.outside.joined(separator: "\n"))
+                        .ui(12).foregroundStyle(look.warning).lineLimit(2).help(r.outside.joined(separator: "\n"))
                         .padding(.top, 4)
                 }
             }
@@ -956,7 +959,7 @@ private struct PlanCheckSection: View {
                 HStack(spacing: 6) {
                     Image(systemName: check.ok ? "checkmark.circle" : "xmark.circle")
                         .ui(13)
-                        .foregroundStyle(check.ok ? look.greenIcon : Color.red)
+                        .foregroundStyle(check.ok ? look.greenIcon : look.failure)
                     Text(title).ui(13).foregroundStyle(look.text)
                     Text(check.command).ui(12, mono: true).foregroundStyle(look.secondary)
                         .lineLimit(1).truncationMode(.tail)
@@ -1034,14 +1037,16 @@ private struct PlanStartButton: View {
 }
 
 private struct PlanDiffText: View {
+    @Environment(\.colorScheme) private var colorScheme
     let added: Int
     let removed: Int
     let size: CGFloat
 
     var body: some View {
+        let dark = colorScheme == .dark
         HStack(spacing: 4) {
-            if added > 0 { Text("+\(added)").foregroundStyle(.green) }
-            if removed > 0 { Text("−\(removed)").foregroundStyle(.red) }
+            if added > 0 { Text("+\(added)").foregroundStyle(dark ? Color(hex: 0x63C98F) : .green) }
+            if removed > 0 { Text("−\(removed)").foregroundStyle(dark ? Color(hex: 0xFF7E74) : .red) }
         }
         .ui(size, mono: true)
     }

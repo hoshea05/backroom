@@ -155,8 +155,8 @@ struct BoardView: View {
             .ui(13).foregroundStyle(theme.secondary).multilineTextAlignment(.center)
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.vertical, 14).padding(.horizontal, 16)
-            .background(RoundedRectangle(cornerRadius: 12).fill(theme.dark ? Color.white.opacity(0.03) : Color.black.opacity(0.025)))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(theme.dark ? Color.white.opacity(0.07) : Color.black.opacity(0.07)))
+            .background(RoundedRectangle(cornerRadius: 12).fill(theme.dark ? Color(hex: 0x131722) : Color.black.opacity(0.025)))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(theme.dark ? Color(hex: 0x222A3B) : Color.black.opacity(0.07)))
     }
 
     private var header: some View {
@@ -188,7 +188,7 @@ struct BoardView: View {
     private func problemBanner(_ p: BoardStore.Problem) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 7) {
-                Image(systemName: "exclamationmark.triangle.fill").ui(12).foregroundStyle(.orange)
+                Image(systemName: "exclamationmark.triangle.fill").ui(12).foregroundStyle(theme.dark ? Color(hex: 0xFF9E5E) : .orange)
                 Text(p.unreadable != nil && p.unsaved ? "Something is wrong with the board file"
                      : p.unreadable != nil ? "The board file could not be read" : "The board could not be saved")
                     .ui(13, .semibold).foregroundStyle(theme.text)
@@ -205,8 +205,8 @@ struct BoardView: View {
             }
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.12)))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.orange.opacity(0.5)))
+        .background(RoundedRectangle(cornerRadius: 10).fill(theme.dark ? Color(hex: 0xFF9E5E).opacity(0.14) : Color.orange.opacity(0.12)))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.dark ? Color(hex: 0xFF9E5E).opacity(0.34) : Color.orange.opacity(0.5)))
         .accessibilityElement(children: .combine)
     }
 
@@ -221,6 +221,7 @@ struct BoardView: View {
                         let cards = list(column, rows)
                         let move = drag.flatMap { BoardMove.of($0.row, to: column) }
                         KanbanColumn(title: column.rawValue, count: count, theme: theme,
+                                     needs: column == .needsYou,
                                      hint: dropTarget == column ? move?.hint : nil) {
                             ForEach(cards) { card($0, proxy: proxy) }
                             if cards.isEmpty {
@@ -282,9 +283,9 @@ struct BoardView: View {
                 .onSubmit { store.addToBoard(adding, in: project.id); adding = "" }
         }
         .padding(.horizontal, 8).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 8).fill(addingFocused ? (theme.dark ? Color.white.opacity(0.10) : Color.white)
-                                               : (theme.dark ? Color.white.opacity(0.05) : Color.black.opacity(0.03))))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(addingFocused ? theme.accent : (theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08))))
+        .background(RoundedRectangle(cornerRadius: 8).fill(addingFocused ? (theme.dark ? Color(hex: 0x1A2030) : Color.white)
+                                               : (theme.dark ? Color(hex: 0x131722) : Color.black.opacity(0.03))))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(addingFocused ? theme.accent : (theme.dark ? Color(hex: 0x222A3B) : Color.black.opacity(0.08))))
     }
 
     private func card(_ row: BoardRow, proxy: ScrollViewProxy) -> some View {
@@ -469,23 +470,23 @@ private struct BoardActionButton: View {
     private var fill: Color {
         if chat {
             if active { return theme.accent }
-            return hover ? theme.accent.opacity(0.26) : theme.accent.opacity(0.16)
+            return hover ? theme.accent.opacity(theme.dark ? 0.22 : 0.26) : theme.accent.opacity(theme.dark ? 0.13 : 0.16)
         }
-        return hover ? (theme.dark ? Color.white.opacity(0.10) : Color(hex: 0xFAFAF9)) : (theme.dark ? Color.white.opacity(0.06) : Color.white)
+        return theme.dark ? Color(hex: 0x1A2030) : (hover ? Color(hex: 0xFAFAF9) : Color.white)
     }
 
     private var stroke: Color {
-        if chat { return active || hover ? theme.accent : theme.accent.opacity(0.5) }
-        return hover ? (theme.dark ? Color.white.opacity(0.25) : Color(hex: 0xCFCFCB))
-                     : (theme.dark ? Color.white.opacity(0.12) : Color(hex: 0xE5E5E2))
+        if chat { return active || hover ? theme.accent : theme.accent.opacity(theme.dark ? 0.42 : 0.5) }
+        if theme.dark { return hover ? theme.accent.opacity(0.42) : Color(hex: 0x303A50) }
+        return hover ? Color(hex: 0xCFCFCB) : Color(hex: 0xE5E5E2)
     }
 
     private var foreground: Color {
         if chat {
-            if active { return theme.dark ? Color(hex: 0x221604) : Color.white }
+            if active { return theme.dark ? Color(hex: 0x071021) : Color.white }
             return theme.dark ? theme.accent : Color(hex: 0x8A4A08)
         }
-        return theme.text
+        return theme.dark && hover ? theme.accent : theme.text
     }
 }
 
@@ -495,6 +496,7 @@ private struct KanbanColumn<Content: View, Footer: View>: View {
     let title: String
     let count: Int
     let theme: AppTheme
+    var needs = false
     let hint: String?
     @ViewBuilder let content: Content
     @ViewBuilder let footer: Footer
@@ -528,17 +530,20 @@ private struct KanbanColumn<Content: View, Footer: View>: View {
     // Outside `body`: with these inside it, Swift 6.2 gives up on type-checking the expression.
     private var countFill: Color {
         if hint != nil { return theme.accent.opacity(0.14) }
-        return theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05)
+        if theme.dark, needs { return Color(hex: 0xFF9E5E).opacity(0.14) }
+        return theme.dark ? Color(hex: 0x1A2030) : Color.black.opacity(0.05)
     }
 
     private var fill: Color {
-        if hint != nil { return theme.accent.opacity(theme.dark ? 0.10 : 0.06) }
-        return theme.dark ? Color.white.opacity(0.035) : Color.black.opacity(0.025)
+        if hint != nil { return theme.accent.opacity(theme.dark ? 0.13 : 0.06) }
+        if theme.dark, needs { return Color(hex: 0xFF9E5E).opacity(0.14) }
+        return theme.dark ? Color(hex: 0x10141E) : Color.black.opacity(0.025)
     }
 
     private var border: Color {
         if hint != nil { return theme.accent }
-        return theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.07)
+        if theme.dark, needs { return Color(hex: 0xFF9E5E).opacity(0.34) }
+        return theme.dark ? Color(hex: 0x1C2231) : Color.black.opacity(0.07)
     }
 }
 
@@ -581,7 +586,7 @@ private struct BoardCard: View {
         }
         .padding(.horizontal, 11).padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(shape.fill(theme.dark ? Color(hex: 0x1F2A42) : Color.white))
+        .background(shape.fill(theme.dark ? (done ? Color(hex: 0x10141E) : Color(hex: 0x131722)) : Color.white))
         .overlay(shape.strokeBorder(border))
         .contentShape(shape)
         .onTapGesture(perform: openDetail)
@@ -598,8 +603,8 @@ private struct BoardCard: View {
     }
 
     private var border: Color {
-        if focused || hover { return theme.accent.opacity(focused ? 1 : 0.6) }
-        return theme.dark ? Color.white.opacity(0.10) : Color.black.opacity(0.10)
+        if focused || hover { return theme.accent.opacity(focused ? 1 : (theme.dark ? 0.45 : 0.6)) }
+        return theme.dark ? Color(hex: 0x222A3B) : Color.black.opacity(0.10)
     }
 
     private var extras: some View {
@@ -608,7 +613,7 @@ private struct BoardCard: View {
             if let due = row.item?.due, !done {
                 Label(DayText.chip(row.item?.start, due), systemImage: "calendar")
                     .labelStyle(TightLabel())
-                    .foregroundStyle(row.isLate ? Color.red : theme.secondary)
+                    .foregroundStyle(row.isLate ? (theme.dark ? Color(hex: 0xFF7E74) : Color.red) : theme.secondary)
             }
             if !row.note.isEmpty {
                 Image(systemName: "text.alignleft").foregroundStyle(theme.secondary).help(TooltipText.short(row.note))
@@ -818,11 +823,11 @@ private struct BoardCardDetailPopover: View {
                 Spacer(minLength: 0)
                 if let badge = detail.badge {
                     Text(badge).ui(10, .semibold)
-                        .foregroundStyle(theme.dark ? Color.white.opacity(0.5) : Color(hex: 0x8A8A90))
+                        .foregroundStyle(theme.dark ? Color(hex: 0x8B95AA) : Color(hex: 0x8A8A90))
                         .lineLimit(1).fixedSize()
                         .padding(.horizontal, 4).padding(.vertical, 1)
                         .background(RoundedRectangle(cornerRadius: 4)
-                            .fill(theme.dark ? Color.white.opacity(0.08) : Color.black.opacity(0.045)))
+                            .fill(theme.dark ? Color(hex: 0x0E121B) : Color.black.opacity(0.045)))
                         .help("Card \(badge)")
                 }
             }
@@ -840,7 +845,7 @@ private struct BoardCardDetailPopover: View {
                         Image(systemName: "calendar").ui(11)
                         Text(dates).ui(11).lineLimit(1)
                     }
-                    .foregroundStyle(detail.late ? Color.red : theme.secondary)
+                    .foregroundStyle(detail.late ? (theme.dark ? Color(hex: 0xFF7E74) : Color.red) : theme.secondary)
                 }
             }
         }
@@ -1097,7 +1102,7 @@ private struct BoardChatResizeHandle: View {
 
     private var lineColor: Color {
         if hovering || startWidth != nil { return theme.accent.opacity(0.7) }
-        return theme.dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)
+        return theme.dark ? Color(hex: 0x222A3B) : Color.black.opacity(0.08)
     }
 }
 
@@ -1191,7 +1196,7 @@ private struct DateEditor: View {
         .ui(11.5)
         .padding(.horizontal, 9).padding(.vertical, 3)
         .background(Capsule().fill(on ? theme.accent.opacity(0.16) : Color.clear))
-        .overlay(Capsule().stroke(on ? theme.accent : theme.dark ? Color.white.opacity(0.2) : Color.black.opacity(0.2)))
+        .overlay(Capsule().stroke(on ? theme.accent : theme.dark ? Color(hex: 0x303A50) : Color.black.opacity(0.2)))
         .foregroundStyle(on ? theme.accent : theme.text)
     }
 
@@ -1300,7 +1305,9 @@ private struct TimelineSection<Editor: View>: View {
 
     private func bar(_ row: BoardRow, _ r: Range) -> some View {
         let due = row.item?.due ?? "", from = row.item?.start ?? due
-        let color: Color = row.column == .done ? .green : row.isLate ? .red : row.column == .later || row.column == .next ? theme.secondary : theme.accent
+        let color: Color = row.column == .done ? (theme.dark ? Color(hex: 0x63C98F) : .green)
+            : row.isLate ? (theme.dark ? Color(hex: 0xFF7E74) : .red)
+            : row.column == .later || row.column == .next ? theme.secondary : theme.accent
         return HStack(spacing: 0) {
             Text(row.title).ui(12).foregroundStyle(theme.text).lineLimit(1)
                 .frame(width: names - 12, alignment: .leading).padding(.trailing, 12)

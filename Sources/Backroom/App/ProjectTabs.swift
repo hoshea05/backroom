@@ -129,9 +129,9 @@ struct ProjectTabsBar<Menu: View>: View {
                 // Fixed height like tabLabel: a Shape is greedy and would stretch the whole row
                 // (and with the horizontal ScrollView the window) to fill the available height.
                 RoundedRectangle(cornerRadius: 8)
-                    .fill(tabs.blue.opacity(theme.dark ? 0.16 : 0.10))
+                    .fill(tabs.blue.opacity(theme.dark ? 0.13 : 0.10))
                     .overlay(RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(tabs.blue.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
+                        .strokeBorder(tabs.blue.opacity(theme.dark ? 0.42 : 0.55), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
                     .frame(height: 30)
                     .opacity(settling ? 0 : 1)
                     .accessibilityHidden(true)
@@ -142,8 +142,13 @@ struct ProjectTabsBar<Menu: View>: View {
             if !lifting {
                 let shape = RoundedRectangle(cornerRadius: 8)
                 if active {
-                    shape.fill(tabs.pill)
-                        .shadow(color: tabs.pillShadow, radius: 1.5, x: 0, y: 1)
+                    if theme.dark {
+                        shape.fill(tabs.pill)
+                            .overlay(shape.strokeBorder(tabs.pillRing, lineWidth: 1))
+                    } else {
+                        shape.fill(tabs.pill)
+                            .shadow(color: tabs.pillShadow, radius: 1.5, x: 0, y: 1)
+                    }
                 } else if hover {
                     shape.fill(tabs.hover)
                 }
@@ -177,7 +182,7 @@ struct ProjectTabsBar<Menu: View>: View {
                 .truncationMode(.tail)
                 .frame(maxWidth: 150, alignment: .leading)
             if waiting {
-                Circle().fill(.orange).frame(width: 7, height: 7)
+                Circle().fill(theme.dark ? Color(hex: 0xFF9E5E) : .orange).frame(width: 7, height: 7)
                     .accessibilityHidden(true)
             }
         }
@@ -479,7 +484,7 @@ private struct ProjectMenuContent<Menu: View>: View {
                 }
                 Spacer(minLength: 4)
                 if waiting {
-                    Circle().fill(.orange).frame(width: 7, height: 7)
+                    Circle().fill(theme.dark ? Color(hex: 0xFF9E5E) : .orange).frame(width: 7, height: 7)
                         .accessibilityHidden(true)
                 }
                 Color.clear.frame(width: 14, height: 14)
@@ -505,7 +510,7 @@ private struct ProjectMenuContent<Menu: View>: View {
     }
 
     private var tabsBlue: Color {
-        theme.dark ? Color(hex: 0x5A9BFF) : Color(hex: 0x2F7DF6)
+        theme.dark ? Color(hex: 0x7FB2FF) : Color(hex: 0x2F7DF6)
     }
 
     /// Something in the project waits for the owner: unread news, or anything but plain work.
@@ -602,11 +607,13 @@ private struct TabViewportKey: PreferenceKey {
 /// Colours of the tab bar; the light ones are the ones in the HTML mockup.
 private struct TabsLook {
     let theme: AppTheme
-    var bar: Color { theme.dark ? Color(hex: 0x0F1830) : Color(hex: 0xECECEA) }
-    var line: Color { theme.dark ? .white.opacity(0.08) : .black.opacity(0.07) }
-    var hover: Color { theme.dark ? .white.opacity(0.06) : .black.opacity(0.05) }
-    var pill: Color { theme.dark ? .white.opacity(0.12) : .white }
-    var pillShadow: Color { theme.dark ? .black.opacity(0.35) : .black.opacity(0.12) }
-    var text: Color { theme.dark ? Color(hex: 0xB8C3DE) : Color(hex: 0x4A4A4F) }
-    var blue: Color { theme.dark ? Color(hex: 0x5A9BFF) : Color(hex: 0x2F7DF6) }
+    var bar: Color { theme.dark ? Color(hex: 0x0D1017) : Color(hex: 0xECECEA) }
+    var line: Color { theme.dark ? Color(hex: 0x222A3B) : .black.opacity(0.07) }
+    var hover: Color { theme.dark ? .white.opacity(0.05) : .black.opacity(0.05) }
+    var pill: Color { theme.dark ? Color(hex: 0x1A2233) : .white }
+    var pillShadow: Color { theme.dark ? .clear : .black.opacity(0.12) }
+    /// `--tab-shadow`: a 1px hairline ring around the active tab in Ink.
+    var pillRing: Color { theme.dark ? Color(hex: 0x2A3448) : .clear }
+    var text: Color { theme.dark ? Color(hex: 0xA5AFC4) : Color(hex: 0x4A4A4F) }
+    var blue: Color { theme.dark ? Color(hex: 0x7FB2FF) : Color(hex: 0x2F7DF6) }
 }

@@ -317,11 +317,11 @@ struct SidebarView: View {
 /// Colours of the sidebar; the dark values are the ones in the HTML draft.
 struct SidebarLook {
     let theme: AppTheme
-    var sel: Color { theme.dark ? .white.opacity(0.10) : .black.opacity(0.07) }
-    var hover: Color { theme.dark ? .white.opacity(0.05) : .black.opacity(0.04) }
-    var field: Color { theme.dark ? .white.opacity(0.06) : .black.opacity(0.04) }
-    var line: Color { theme.dark ? .white.opacity(0.08) : .black.opacity(0.10) }
-    var faint: Color { theme.dark ? Color(hex: 0x6F7C9E) : Color(hex: 0xA0A0A8) }
+    var sel: Color { theme.dark ? Color(hex: 0x1A2233) : .black.opacity(0.07) }
+    var hover: Color { theme.dark ? .white.opacity(0.045) : .black.opacity(0.04) }
+    var field: Color { theme.dark ? Color(hex: 0x1A2030) : .black.opacity(0.04) }
+    var line: Color { theme.dark ? Color(hex: 0x1A1F2B) : .black.opacity(0.10) }
+    var faint: Color { theme.dark ? Color(hex: 0x58627B) : Color(hex: 0xA0A0A8) }
 }
 
 /// Padding, rounded selection / hover pill for a sidebar row.

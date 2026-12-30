@@ -1,8 +1,8 @@
 import SwiftUI
 import AppKit
 
-/// Two chosen UI directions: **A · Daylight Native** in light mode, **C · Midnight Glass** in dark mode.
-/// Draft mockups live in ~/Desktop/Backroom/design/ui/.
+/// Two chosen UI directions: **A · Daylight Native** in light mode, **B · Ink** in dark mode
+/// (matte blue-black surfaces, hairline borders, ice-blue accent; see `docs/design/dark-mode.html`).
 struct AppTheme {
     let dark: Bool
 
@@ -74,31 +74,31 @@ struct AppTheme {
 
     static let dark = AppTheme(
         dark: true,
-        accent: Color(hex: 0xFFB454),
-        text: Color(hex: 0xE9EDF8),
-        secondary: Color(hex: 0x8E9BBB),
-        windowBG: Color(hex: 0x0D1428),
-        sidebarBG: Color(hex: 0x121C33),
-        inspectorBG: Color.white.opacity(0.05),
-        userBubble: Color.white.opacity(0.10),
-        userBubbleBorder: Color.white.opacity(0.16),
-        cardFill: LinearGradient(colors: [Color(hex: 0xFFB454).opacity(0.16), Color.white.opacity(0.06)],
+        accent: Color(hex: 0x7FB2FF),
+        text: Color(hex: 0xE9EDF5),
+        secondary: Color(hex: 0x8B95AA),
+        windowBG: Color(hex: 0x0B0E15),
+        sidebarBG: Color(hex: 0x090B11),
+        inspectorBG: Color(hex: 0x0B0E14),
+        userBubble: Color(hex: 0x161D2D),
+        userBubbleBorder: Color(hex: 0x2A3650),
+        cardFill: LinearGradient(colors: [Color(hex: 0x161B27), Color(hex: 0x161B27)],
                                  startPoint: .top, endPoint: .bottom),
-        cardBorder: Color(hex: 0xFFBE6E).opacity(0.42),
-        optionBG: Color.white.opacity(0.07),
-        optionBorder: Color.white.opacity(0.16),
-        optionSelBG: Color(hex: 0xFFB454).opacity(0.18),
-        optionSelBorder: Color(hex: 0xFFB454),
-        composerFill: LinearGradient(colors: [Color.white.opacity(0.14), Color.white.opacity(0.07)],
+        cardBorder: Color(hex: 0x2A3448),
+        optionBG: Color(hex: 0x141925),
+        optionBorder: Color(hex: 0x252D3F),
+        optionSelBG: Color(hex: 0x7FB2FF).opacity(0.16),
+        optionSelBorder: Color(hex: 0x7FB2FF),
+        composerFill: LinearGradient(colors: [Color(hex: 0x141925), Color(hex: 0x111621)],
                                      startPoint: .top, endPoint: .bottom),
-        composerBorder: Color.white.opacity(0.20),
-        composerText: Color(hex: 0xF0F3FB),
-        placeholder: Color(hex: 0x8E9BBB),
-        composerRadius: 18,
-        chipBG: Color(hex: 0xFFBE64).opacity(0.18),
-        chipBorder: Color(hex: 0xFFBE64).opacity(0.45),
-        chipText: Color(hex: 0xFFD08A),
-        sendIcon: Color(hex: 0x221604),
+        composerBorder: Color(hex: 0x263048),
+        composerText: Color(hex: 0xE9EDF5),
+        placeholder: Color(hex: 0x6A7690),
+        composerRadius: 10,
+        chipBG: Color(hex: 0x141925),
+        chipBorder: Color(hex: 0x252D3F),
+        chipText: Color(hex: 0xB4BED2),
+        sendIcon: Color(hex: 0x071021),
     )
 }
 
@@ -112,36 +112,16 @@ extension Color {
     }
 }
 
-/// Window backdrop: plain white in light mode; deep navy gradient with warm/cool glow blobs in dark mode.
+/// Window backdrop: plain white in light mode and flat matte Ink (#0B0E15) in dark mode.
 struct ThemedBackground: View {
     let theme: AppTheme
     var body: some View {
-        if theme.dark {
-            GeometryReader { geo in
-                ZStack {
-                    LinearGradient(colors: [Color(hex: 0x0B1124), Color(hex: 0x15224A), Color(hex: 0x0D1428)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                    Circle().fill(Color(hex: 0xFFAA50).opacity(0.30))
-                        .frame(width: geo.size.width * 0.46, height: geo.size.width * 0.46)
-                        .blur(radius: 90)
-                        .position(x: geo.size.width * 0.30, y: geo.size.height * 0.82)
-                    Circle().fill(Color(hex: 0x5A82FF).opacity(0.34))
-                        .frame(width: geo.size.width * 0.46, height: geo.size.width * 0.46)
-                        .blur(radius: 90)
-                        .position(x: geo.size.width * 0.94, y: geo.size.height * 0.04)
-                }
-                // Drawn once: a live blur is computed again for every frame that scrolls over it.
-                .drawingGroup()
-            }
-            .ignoresSafeArea()
-        } else {
-            theme.windowBG.ignoresSafeArea()
-        }
+        theme.windowBG.ignoresSafeArea()
     }
 }
 
 /// Gives the hosting NSWindow the theme colour, so the macOS sidebar / toolbar / inspector
-/// materials blend with Midnight Glass navy in dark mode (and stay plain white in light mode).
+/// materials blend with the Ink blue-black in dark mode (and stay plain white in light mode).
 struct WindowTheme: NSViewRepresentable {
     let theme: AppTheme
 
@@ -209,7 +189,7 @@ struct WindowTheme: NSViewRepresentable {
             if !window.styleMask.contains(.fullSizeContentView) { window.styleMask.insert(.fullSizeContentView) }
             Self.hideTitlebarMaterial(in: window)
             if theme.dark {
-                window.backgroundColor = NSColor(srgbRed: 13.0 / 255.0, green: 20.0 / 255.0, blue: 40.0 / 255.0, alpha: 1)
+                window.backgroundColor = NSColor(srgbRed: 11.0 / 255.0, green: 14.0 / 255.0, blue: 21.0 / 255.0, alpha: 1)
             } else {
                 window.backgroundColor = .white
             }

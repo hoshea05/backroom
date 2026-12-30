@@ -2,21 +2,21 @@ import AppKit
 
 /// Colours of rendered Markdown. They follow light and dark mode by themselves.
 enum MDColor {
-    static let text = dynamic(0x1D1D1F, 0xE9EDF8)
-    static let quiet = dynamic(0x6E6E73, 0xA3AEC9)
-    static let line = dynamic(0xD8D8D4, 0xFFFFFF, darkAlpha: 0.16)
+    static let text = dynamic(0x1D1D1F, 0xE9EDF5)
+    static let quiet = dynamic(0x6E6E73, 0x8B95AA)
+    static let line = dynamic(0xD8D8D4, 0x222A3B)
     static let code = dynamic(0x9B2C2C, 0xF5A3A3)
-    static let codeFill = dynamic(0xF3F2EF, 0xFFFFFF, darkAlpha: 0.10)
-    static let blockFill = dynamic(0xF8F8F6, 0xFFFFFF, darkAlpha: 0.06)
-    static let link = dynamic(0x2563C9, 0x8AB4FF)
-    static let tick = dynamic(0xFFFFFF, 0x111A30)
+    static let codeFill = dynamic(0xF3F2EF, 0x141925)
+    static let blockFill = dynamic(0xF8F8F6, 0x0E121B)
+    static let link = dynamic(0x2563C9, 0x7FB2FF)
+    static let tick = dynamic(0xFFFFFF, 0x071021)
 
     static func of(_ kind: CodeHighlighter.Kind) -> NSColor { syntax[kind] ?? text }
     private static let syntax: [CodeHighlighter.Kind: NSColor] = [
         .keyword: dynamic(0xA626A4, 0xC792EA), .string: dynamic(0x3E8A3D, 0xA5D6A0),
-        .number: dynamic(0x986801, 0xE0A871), .comment: dynamic(0x8E9096, 0x7F89A6),
+        .number: dynamic(0x986801, 0xE0A871), .comment: dynamic(0x8E9096, 0x58627B),
         .function: dynamic(0x3069D6, 0x82AAFF), .type: dynamic(0xA86A00, 0xEBCB8B),
-        .property: dynamic(0xC4453A, 0xF07F87), .added: dynamic(0x2F7D32, 0x9CD69A), .removed: dynamic(0xC0392B, 0xF28B82),
+        .property: dynamic(0xC4453A, 0xF07F87), .added: dynamic(0x2F7D32, 0x63C98F), .removed: dynamic(0xC0392B, 0xFF7E74),
     ]
 
     private static func dynamic(_ light: UInt32, _ dark: UInt32, darkAlpha: CGFloat = 1) -> NSColor {

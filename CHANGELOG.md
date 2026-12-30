@@ -8,6 +8,12 @@ never rewritten.
 ### Added
 - Clicking any board card now opens a detail popover anchored on the card instead of navigating away: task cards and Later/Done items alike show the title, `#N` pill, role tag and coloured state word (or Done/Later), the dates in the card's own wording, a task's latest progress line, part indicator and summary, an editable note with **Save**, and the card's actions — a task card has **Open task page** (the old click), items keep **Move to Done / Move to Later** and **Remove**, and non-Done cards get **Set dates…**, which opens the date editor right from the details. The board stays where it is, Esc or a click outside closes it, and keyboard Return/Space and VoiceOver still open it.
 ### Changed
+- Dark mode now uses **Ink** (`docs/design/dark-mode.html`): flat matte blue-black surfaces (window
+  `#0B0E15`, cards `#131722`, sidebar `#090B11`, hairline borders `#222A3B`), an ice-blue accent
+  (`#7FB2FF`) for working and active states, and the needs-you orange (`#FF9E5E`) kept only for
+  what waits on you. The navy gradient, the orange and blue glow circles and the amber accent are
+  gone; title bar, tabs, sidebar, board, plan card and Markdown follow the same palette. Light mode
+  (A · Daylight Native) is unchanged.
 - Project tabs can be dragged sideways to reorder projects: the General tab stays first and is not
   draggable, the order settles with a short ease and is saved, and the bar auto-scrolls at its edge
   when the tabs overflow. Clicking a tab still switches project; right-click, hover, ⌘1–⌘9 and the

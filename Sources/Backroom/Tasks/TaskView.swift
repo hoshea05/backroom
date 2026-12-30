@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Status dot of a task: blue needs the owner, the accent color is working, a ring has not started.
+/// Status dot of a task: orange needs the owner (blue in light mode), the accent color is working,
+/// a ring has not started. In dark mode the Ink palette colours each state.
 struct TaskDot: View {
     @Environment(\.colorScheme) private var colorScheme
     let state: TaskState
@@ -9,10 +10,12 @@ struct TaskDot: View {
     static func color(_ state: TaskState, theme: AppTheme) -> Color {
         switch state {
         case .working, .settingUp: return theme.accent
-        case .needsYou, .proHold, .interrupted, .ready: return theme.dark ? Color(hex: 0x7FB4FF) : Color(hex: 0x2F6FD0)
-        case .setupFailed: return .red
+        case .needsYou, .proHold, .interrupted, .setupFailed:
+            if theme.dark { return Color(hex: 0xFF9E5E) }
+            return state == .setupFailed ? .red : Color(hex: 0x2F6FD0)
+        case .ready: return theme.dark ? Color(hex: 0x58627B) : Color(hex: 0x2F6FD0)
         case .waiting, .discarded: return .clear
-        case .merged, .done: return .green
+        case .merged, .done: return theme.dark ? Color(hex: 0x63C98F) : .green
         }
     }
 

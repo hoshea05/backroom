@@ -88,8 +88,8 @@ struct TaskCard: View, Equatable {
             if hasButtons { HStack(spacing: 8) { buttons }.disabled(facts.busy).padding(.top, 4) }
         }
         .padding(.horizontal, 16).padding(.vertical, 13)
-        .background(RoundedRectangle(cornerRadius: 12).fill(theme.dark ? Color.white.opacity(0.045) : Color.black.opacity(0.03)))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(theme.dark ? Color.white.opacity(0.09) : Color.black.opacity(0.09)))
+        .background(RoundedRectangle(cornerRadius: 12).fill(theme.dark ? Color(hex: 0x131722) : Color.black.opacity(0.03)))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(theme.dark ? Color(hex: 0x222A3B) : Color.black.opacity(0.09)))
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .onTapGesture { open() }
         .help("Click to see its work")

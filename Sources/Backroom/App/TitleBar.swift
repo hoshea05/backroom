@@ -1,8 +1,9 @@
 import SwiftUI
 import AppKit
 
-/// Colours of the app-drawn title bar, taken from `docs/design/project-tabs.html`
-/// (`--titlebar-top`, `--titlebar-bottom`, `--title-text`).
+/// Colours of the app-drawn title bar: light from `docs/design/project-tabs.html`
+/// (`--titlebar-top`, `--titlebar-bottom`, `--title-text`), dark from the Ink title bar
+/// (`--titlebar-bg`, `--title-text`) in `docs/design/dark-mode.html`.
 struct TitleBarPalette: Equatable {
     let top: UInt32
     let bottom: UInt32
@@ -12,7 +13,7 @@ struct TitleBarPalette: Equatable {
 enum TitleBarStyle {
     static let height: CGFloat = 34
     static let light = TitleBarPalette(top: 0xF6F6F5, bottom: 0xEBEBE9, title: 0x3A3A3C)
-    static let dark = TitleBarPalette(top: 0x18223C, bottom: 0x121B33, title: 0xB8C3DE)
+    static let dark = TitleBarPalette(top: 0x0F1219, bottom: 0x0F1219, title: 0x9BA6BC)
 
     static func palette(dark isDark: Bool) -> TitleBarPalette { isDark ? dark : light }
 }
@@ -153,10 +154,10 @@ private struct TitleBarLook {
     var bottom: Color { Color(hex: palette.bottom) }
     var title: Color { Color(hex: palette.title) }
     /// The "…" icon in the theme's text colour, and its hover pill.
-    var icon: Color { dark ? Color(hex: 0xB8C3DE) : Color(hex: 0x4A4A4F) }
-    var hover: Color { dark ? .white.opacity(0.08) : .black.opacity(0.06) }
+    var icon: Color { dark ? Color(hex: 0x9BA6BC) : Color(hex: 0x4A4A4F) }
+    var hover: Color { dark ? .white.opacity(0.045) : .black.opacity(0.06) }
     /// `--tab-line`, the same hairline the tab strip uses.
-    var line: Color { dark ? .white.opacity(0.08) : .black.opacity(0.07) }
+    var line: Color { dark ? Color(hex: 0x222A3B) : .black.opacity(0.07) }
 }
 
 /// What a double-click on the title bar does, from the system setting
