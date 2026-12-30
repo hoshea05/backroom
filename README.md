@@ -46,17 +46,25 @@ encrypted with Windows DPAPI.
 ## Features
 Both apps do the same.
 - **Projects are pages:** switch projects from the row of tabs across the top of the window (macOS: one
-  click per project, a **☰** button lists all of them with badges and paths; Windows: the sidebar list) and
-  the whole window shows its Triage, its board, its page and its tasks. Old conversations are folded away.
+  click per project, drag a tab sideways to reorder, a **☰** button lists all of them with badges and paths,
+  all under a single **Backroom** title bar; Windows: the sidebar list) and
+  the whole window shows its Triage, its board, its page and its tasks. Old conversations are folded away; coming
+  back to **General** reopens the General conversation you were last in (a running one keeps going).
 - **Triage is the only one you talk to:** say what you want done. It splits the work into tasks, decides who does
   each (coder, researcher, reviewer or tester), and speaks up by itself when there is progress, when something is stuck and when
   it is finished. You answer when it matters and click **Merge**.
 - **Board:** a kanban work tracker with **Needs you**, **Working**, **Next**, **Later** and **Done** side by side, the same
-  lanes as the sidebar; the whole card opens its task and text wraps to stay readable (macOS), and Later/Done items can be
-  dragged or moved from the card's menu. Each card can carry your own note, a due-date chip (click to set or change it), and a
-  stable per-project number (`#12`). On macOS the columns tighten to fit the window, a docked **Board chat** talks to Triage to
-  arrange the board (open by default, **Triage chat** / **Ask Triage** to toggle), and a timeline appears only for dates you
-  have named yourself.
+  lanes as the sidebar. Clicking any card opens its details in a popover on the board — title, number, role, state, dates,
+  progress and an editable note, with **Open task page** on a task card and **Move to Done / Move to Later**, **Set dates…**
+  and **Remove** on an item — instead of jumping away. Every card can be dragged to another column: the card follows the
+  pointer, the column that takes it shows where it will land, and each drop does what it means (an item handed to Triage,
+  a waiting task started, a working one stopped, a closed one reopened or merged). Each card can carry your own note, a
+  due-date chip (click to set or change it), and a stable per-project number (`#12`). On macOS the columns tighten to fit the
+  window and scroll sideways when they cannot, the **Board coordinator** (its own chat per project, open by default) arranges
+  the board, its pane resizes by dragging its edge, and the timeline sits at the top — collapsible, with a span picker — for
+  the dates you have named yourself.
+- **Look (macOS):** light mode is **Daylight Native** (plain white, warm orange accent) and dark mode is **Ink** — flat
+  matte blue-black surfaces, hairline borders and an ice-blue accent, with no glow.
 - **Tasks:** an agent works in its own git worktree and branch; your project folder stays as it is.
   **Changes** shows the result file by file, a click on a line leaves a comment for the agent, and
   **Merge** puts it on your branch as one commit (needs git 2.38 or later; nothing is pushed) and removes the task's branch.
