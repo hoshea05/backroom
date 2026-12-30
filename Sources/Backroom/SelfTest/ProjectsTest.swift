@@ -146,6 +146,46 @@ extension SelfTest {
                   && TabDrop.edge(x: 200, width: 400) == 0 && TabDrop.edge(x: 10, width: 60) == 0)
             check("the quick-switch order follows the list", store.allProjects.map(\.name).joined() == "Generalcab")
 
+            // General behaves like a project tab: it returns you to the General conversation you
+            // were in instead of always starting a new one.
+            let gid = AppStore.general.id
+            store.sessionLists[gid] = [SessionInfo(id: "general-chat", title: "General chat", date: Date(), file: "/tmp/general-chat.jsonl")]
+            store.claudeLists[gid] = []
+            store.selection = .session(project: gid, id: "general-chat")
+            check("being in General remembers its conversation", store.lastGeneralSelection == .session(project: gid, id: "general-chat"))
+            store.openProject(a)
+            store.openProject(gid)
+            check("switching back to General restores the conversation, not a new one",
+                  store.selection == .session(project: gid, id: "general-chat"),
+                  "\(String(describing: store.selection))")
+            let restored = store.selection
+            store.openProject(gid)
+            check("a second switch while already there keeps the same selection", store.selection == restored)
+
+            // A running General conversation keeps its identity, the same session object.
+            let running = ClaudeSession(project: AppStore.general)
+            running.busy = true
+            let runningSel = Selection.session(project: gid, id: "running")
+            store.sessions[runningSel] = running
+            store.selection = runningSel
+            store.openProject(a)
+            store.openProject(gid)
+            check("a running General conversation keeps its identity",
+                  store.selection == runningSel && store.session(for: runningSel) === running
+                  && store.chatState(runningSel) == .working)
+
+            // With no General conversation at all, it still starts a fresh one.
+            store.sessionLists[gid] = []
+            store.claudeLists[gid] = []
+            store.lastGeneralSelection = nil
+            store.sessions = store.sessions.filter { $0.key.projectID != gid }
+            store.incognito = []
+            store.selection = .session(project: a, id: "one")
+            store.openProject(gid)
+            check("General with no conversations still starts a fresh one",
+                  { if case .newTask(project: gid, _) = store.selection { return true }; return false }(),
+                  "\(String(describing: store.selection))")
+
             store.removeProject(a)
             check("nothing stays of a removed project", store.sessions.keys.allSatisfy { $0.projectID != a } && store.sessionLists[a] == nil
                   && !s.running && store.page != a)

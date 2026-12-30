@@ -35,6 +35,10 @@ never rewritten.
   **Backroom** centred across the whole window; its empty area drags the window and double-click
   zooms or minimises per the system preference, and full screen and zoom still work.
 ### Fixed
+- Switching back to the General tab no longer throws away where you were: it reopens the General
+  conversation you were last in (a running one keeps going with the same session), falls back to
+  one at work or waiting, then the newest, and only starts a new conversation when General has
+  none. **New Session** and ⌘N still start a fresh conversation every time.
 - A tab half hidden at the edge of the bar can be reached while another tab is dragged there, and a
   drag the system breaks off no longer leaves the lifted tab hanging over the bar.
 - The **…** menu of a conversation shows what is chosen now (effort, stops, model, permissions, side

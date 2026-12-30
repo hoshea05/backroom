@@ -11,8 +11,70 @@ extension AppStore {
     /// Turns the whole window to a project.
     func openProject(_ id: UUID) {
         refresh(id)
-        // General has no chat of its own: it opens on a new conversation.
-        if id == Self.general.id { newTask(in: id) } else { openChat(id) }
+        // General opens where the owner was there, like a project reopens its chat.
+        if id == Self.general.id { openGeneral() } else { openChat(id) }
+    }
+
+    /// Turns to General. Already there, it stays where it is (a running conversation goes on).
+    /// Coming from a project it reopens the General conversation the owner was last in if it is
+    /// still there, else one at work or waiting, else the newest; a new conversation only when
+    /// General has none at all. A session of a project is never opened here.
+    func openGeneral() {
+        let id = Self.general.id
+        if let selection, selection.projectID == id { return }
+        if let last = generalLastSelection() {
+            selection = last
+        } else {
+            newTask(in: id)
+        }
+        ownerIsHere(id)
+        catchUp(id)
+    }
+
+    /// General's conversation to open: the last one used there if it still exists, else one that
+    /// is busy or waits for an answer, else the newest.
+    private func generalLastSelection() -> Selection? {
+        let id = Self.general.id
+        if let last = lastGeneralSelection, isGeneralSelection(last) { return last }
+        let recents = conversations(in: id).filter { !isTriage($0, in: id) && !isBoardChat($0, in: id) }.map { info in
+            info.fromClaude ? Selection.claude(project: id, file: info.file) : .session(project: id, id: info.id)
+        }
+        let seen = Set(recents)
+        let live = sessions.keys.filter { $0.projectID == id && isGeneralChat($0) && !seen.contains($0) }
+            .sorted { (sessions[$0]?.lastUsed ?? .distantPast) > (sessions[$1]?.lastUsed ?? .distantPast) }
+        let all = recents + live
+        if let waiting = all.first(where: { chatState($0) == .needsYou }) { return waiting }
+        if let working = all.first(where: { chatState($0) == .working }) { return working }
+        return recents.first ?? live.first
+    }
+
+    /// A General selection that still exists: its session is live, listed or on disk; an open
+    /// incognito; or a fresh conversation that is still open.
+    func isGeneralSelection(_ sel: Selection) -> Bool {
+        guard sel.projectID == Self.general.id else { return false }
+        switch sel {
+        case .session(_, let id):
+            return sessions[sel] != nil
+                || sessionLists[Self.general.id]?.contains { $0.id == id } == true
+                || FileManager.default.fileExists(atPath: SessionIndex.folder(for: Paths.home) + "/" + id + ".jsonl")
+        case .claude(_, let file):
+            return claudeLists[Self.general.id]?.contains { $0.file == file } == true
+        case .newTask:
+            return sessions[sel] != nil
+        case .incognito(let token):
+            return incognito.contains(token)
+        case .task, .home, .board, .boardChat:
+            return false
+        }
+    }
+
+    /// Selections General shows as its own conversations.
+    private func isGeneralChat(_ sel: Selection) -> Bool {
+        guard sel.projectID == Self.general.id else { return false }
+        switch sel {
+        case .session, .claude, .newTask: return true
+        default: return false
+        }
     }
 
     /// Where new work begins: the project's chat, or a new conversation in General.

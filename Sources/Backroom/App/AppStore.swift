@@ -45,8 +45,19 @@ final class AppStore: ObservableObject {
             }
             // No side-chat column on a page or on a selection that does not show a conversation.
             if sideChatOpen, !hasSideChat(selection) { sideChatOpen = false }
+            // Remember where the owner was in General, so its tab opens there again.
+            if let sel = selection, sel.projectID == Self.general.id {
+                lastGeneralSelection = sel
+                let saved = Self.generalSelectionString(sel) ?? ""
+                // Self-tests make up conversations; the owner's saved place stays as it is.
+                if ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_DIR"] == nil, saved != lastGeneralSaved {
+                    lastGeneralSaved = saved
+                }
+            }
         }
     }
+    /// The last selection in General: where its tab returns when the owner has been in a project.
+    var lastGeneralSelection: Selection?
     /// One message for the owner, shown as an alert.
     @Published var notice: String?
 
@@ -147,13 +158,21 @@ final class AppStore: ObservableObject {
     @AppStorage("permMode") private var modeRaw = PermissionMode.auto.rawValue
     @AppStorage("activeProvider") private var activeProviderRaw = ""
     @AppStorage("lastProject") var lastProject = ""
+    @AppStorage("lastGeneralSelection") private var lastGeneralSaved = ""
 
     init() {
         if PermissionMode(rawValue: modeRaw) == nil || (mode == .bypass && !allowBypass) { mode = .auto }
         for p in projects { loadTeam(p.id) }
-        // Start in the chat of the project used last.
-        let start = projects.first { $0.id.uuidString == lastProject } ?? projects.first
-        selection = start.map { chatSelection($0.id) } ?? .newTask(project: Self.general.id, token: UUID())
+        // Start where the owner was: General's last conversation, or the chat of the project used last.
+        var start = projects.first { $0.id.uuidString == lastProject } ?? projects.first
+        if lastProject == Self.general.id.uuidString, ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_DIR"] == nil,
+           let saved = Self.generalSelection(fromString: lastGeneralSaved), isGeneralSelection(saved) {
+            selection = saved
+            lastGeneralSelection = saved
+            start = nil
+        } else {
+            selection = start.map { chatSelection($0.id) } ?? .newTask(project: Self.general.id, token: UUID())
+        }
         AppStore.current = self
         // The window does not wait for the lists. What it shows first is read first.
         let folders = allProjects.map(\.path)
@@ -171,6 +190,27 @@ final class AppStore: ObservableObject {
     /// General first, then the owner's projects.
     var allProjects: [Project] { [Self.general] + projects }
     func project(_ id: UUID) -> Project? { id == Self.general.id ? Self.general : projects.first { $0.id == id } }
+
+    /// A General conversation as saved for the next launch; nil for a fresh or incognito one and
+    /// for anything outside General.
+    static func generalSelectionString(_ sel: Selection) -> String? {
+        switch sel {
+        case .session(let p, let id) where p == Self.general.id: return "session|" + id
+        case .claude(let p, let file) where p == Self.general.id: return "claude|" + file
+        default: return nil
+        }
+    }
+
+    /// The reverse of `generalSelectionString`.
+    static func generalSelection(fromString string: String) -> Selection? {
+        let parts = string.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 2, !parts[1].isEmpty else { return nil }
+        switch parts[0] {
+        case "session": return .session(project: Self.general.id, id: parts[1])
+        case "claude": return .claude(project: Self.general.id, file: parts[1])
+        default: return nil
+        }
+    }
 
     // MARK: Side chat
 
