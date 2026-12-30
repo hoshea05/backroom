@@ -4,7 +4,7 @@ Changes collect under **Unreleased** and ship together as a patch release by def
 Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released headings are
 never rewritten.
 
-## [Unreleased]
+## [0.5.3] - 2026-12-31
 ### Added
 - Clicking any board card now opens a detail popover anchored on the card instead of navigating away: task cards and Later/Done items alike show the title, `#N` pill, role tag and coloured state word (or Done/Later), the dates in the card's own wording, a task's latest progress line, part indicator and summary, an editable note with **Save**, and the card's actions — a task card has **Open task page** (the old click), items keep **Move to Done / Move to Later** and **Remove**, and non-Done cards get **Set dates…**, which opens the date editor right from the details. The board stays where it is, Esc or a click outside closes it, and keyboard Return/Space and VoiceOver still open it.
 ### Changed
