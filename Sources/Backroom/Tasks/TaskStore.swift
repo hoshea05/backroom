@@ -8,8 +8,6 @@ struct WorkTask: Identifiable, Codable, Equatable {
         let rawValue: String
         static let coder = Role(rawValue: "coder")
         static let triage = Role(rawValue: "triage")
-        /// The Board page's coordinator chat, which arranges the board and nothing else.
-        static let board = Role(rawValue: "board")
         /// `rules-checker` → "Rules checker"
         var label: String {
             let words = rawValue.replacingOccurrences(of: "-", with: " ")
@@ -97,7 +95,7 @@ struct WorkTask: Identifiable, Codable, Equatable {
     var agentRole: Role { role ?? .coder }
 }
 
-/// What the sidebar and the task header show. Derived from the record and the live conversation.
+/// What the list of threads and the task header show. Derived from the record and the live conversation.
 enum TaskState: Equatable {
     case waiting, proHold, settingUp, setupFailed, working, needsYou, interrupted, ready, discarded, done, merged
 
@@ -133,7 +131,7 @@ enum TaskState: Equatable {
 }
 
 extension TaskState {
-    /// How open tasks are grouped, in the sidebar and on the project's page.
+    /// How open tasks are grouped, in the list of threads, on the board and on the project's page.
     enum Lane: String, CaseIterable, Identifiable {
         case needsYou = "Needs you"
         case working = "Working"
@@ -142,13 +140,13 @@ extension TaskState {
         var title: String { rawValue }
     }
 
-    /// The lane an open task is listed in; nil once the task is finished. Ready and queued
-    /// tasks wait in Next; a question or trouble is in Needs you.
+    /// The lane an open task is listed in; nil once the task is finished. Queued tasks wait in
+    /// Next; a question, trouble or finished work to merge is in Needs you.
     var lane: Lane? {
         switch self {
-        case .needsYou, .proHold, .interrupted, .setupFailed: return .needsYou
+        case .needsYou, .proHold, .interrupted, .setupFailed, .ready: return .needsYou
         case .working, .settingUp: return .working
-        case .ready, .waiting: return .next
+        case .waiting: return .next
         case .merged, .discarded, .done: return nil
         }
     }

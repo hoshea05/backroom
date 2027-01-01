@@ -334,7 +334,7 @@ struct BoardRow: Identifiable, Equatable {
         return out
     }
 
-    /// The same lanes as the sidebar (`TaskState.lane`); closed work is Done.
+    /// The same lanes as the list of threads (`TaskState.lane`); closed work is Done.
     private static func column(_ s: TaskState) -> Column {
         switch s.lane {
         case .needsYou: return .needsYou

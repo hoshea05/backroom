@@ -128,7 +128,7 @@ enum Coordinator {
                   straightforward multi-file edits and any task with a clear spec do well on the main model. Add "model": "pro" (Pro model:
                   \(p.proName)) ONLY for a genuinely hard problem: a tricky bug with an unclear cause, concurrency or performance work, a
                   security-sensitive change, or a deep design with real trade-offs. Pro costs about \(cost) the main model per token (half
-                  price off-peak). When unsure, leave it out. The owner can change it on the task's page.
+                  price off-peak). When unsure, leave it out. The owner can change it in the task's thread.
                 """
             } else {
                 modelRule = """
@@ -203,7 +203,7 @@ enum Coordinator {
             """)
         }
         out.append("""
-        THE BOARD is the project's list of what is done, under way and still to do. The owner sees it on a page of its own.
+        THE BOARD is the project's list of what is done, under way and still to do. The owner sees it beside this chat, as a list of threads and as columns.
         Tasks are on it by themselves. You keep the rest: things the owner has mentioned but nobody has started. Use the same block:
         "board": [{"title": "3 to 6 words", "note": "one sentence"}] adds something for later;
         {"item": "id or title", ...} changes it, with "done": true when you did it yourself, or "remove": true when it is not wanted any more.
@@ -265,6 +265,16 @@ struct TaskReport {
     static let prefix = "<backroom-report>"
     /// Triage's answer when there is nothing worth telling. Not shown either.
     static let nothing = "NOTHING-NEW"
+
+    /// The short ids of the tasks a report is about, each once.
+    static func tasks(in message: String) -> [String] {
+        var out: [String] = []
+        for line in message.split(separator: "\n") where line.hasPrefix("Task [") {
+            let id = String(line.dropFirst(6).prefix { $0 != "]" })
+            if !id.isEmpty, !out.contains(id) { out.append(id) }
+        }
+        return out
+    }
 
     static func message(_ list: [TaskReport]) -> String {
         prefix + "\n" + list.map(\.text).joined(separator: "\n\n") + "\n</backroom-report>\n"

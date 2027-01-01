@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 /// A project's board: a kanban of every task and everything that is still to do. Its columns
-/// are the sidebar's lanes. The timeline is always there (a slim hint until there are dates);
+/// are the groups of the list of threads. The timeline is always there (a slim hint until there are dates);
 /// dates come from the owner alone.
 struct BoardView: View {
     @EnvironmentObject var store: AppStore
@@ -17,10 +17,6 @@ struct BoardView: View {
     @State private var detail: UUID?
     @State private var timelineCollapsed = false
     @AppStorage("timelineSpan") private var span = TimeSpan.fit
-    /// The board's chat panel is open by default and remembered across launches.
-    @AppStorage("boardChatOpen") private var boardChatOpen = true
-    /// The width the owner dragged the docked board chat to, remembered across launches.
-    @AppStorage("boardChatWidth") private var boardChatWidth = Double(BoardChatPane.defaultWidth)
     // Any card can be picked up anywhere on it. It follows the pointer, the column that takes it
     // lights up, and a drop is done at once. The pointer lives in `lift`, outside the view's state,
     // so moving the mouse redraws the lifted card and not the whole board.
@@ -37,38 +33,9 @@ struct BoardView: View {
     private var theme: AppTheme { .of(colorScheme) }
 
     var body: some View {
-        GeometryReader { geo in
-            let below = boardChatOpen && geo.size.width < BoardChatPane.dockBelowWidth
-            let sideWidth = BoardChatPane.clamp(CGFloat(boardChatWidth), available: geo.size.width)
-            let boardWidth = boardChatOpen && !below
-                ? geo.size.width - sideWidth - BoardChatPane.handleWidth : geo.size.width
-            Group {
-                if below {
-                    VStack(spacing: 0) {
-                        boardContent(store.boardRows(project.id), size: CGSize(width: boardWidth, height: geo.size.height))
-                        Divider()
-                        chatBelow
-                    }
-                } else {
-                    HStack(spacing: 0) {
-                        boardContent(store.boardRows(project.id), size: CGSize(width: boardWidth, height: geo.size.height))
-                        if boardChatOpen {
-                            BoardChatResizeHandle(theme: theme, width: sideWidth, available: geo.size.width,
-                                                  onChange: { boardChatWidth = Double($0) })
-                                .frame(width: BoardChatPane.handleWidth)
-                                .frame(maxHeight: .infinity)
-                            chatSide(width: sideWidth)
-                        }
-                    }
-                }
-            }
-        }
+        GeometryReader { geo in boardContent(store.boardRows(project.id), size: geo.size) }
         .background(ThemedBackground(theme: theme))
-        .modifier(PageToolbar(project: project))
         .modifier(DiscardTaskDialog(task: $discarding))
-        .sheet(isPresented: Binding(get: { store.mergingTask != nil }, set: { if !$0 { store.mergingTask = nil } })) {
-            if let task = store.mergingTask.flatMap(store.task) { MergeSheet(task: task) }
-        }
         .sheet(item: $telling) { TellTaskSheet(task: $0) }
         .onDisappear { cancelDrag() }
         .onChange(of: held) { _, now in
@@ -76,25 +43,6 @@ struct BoardView: View {
             if !now { DispatchQueue.main.async { if !held { cancelDrag() } } }
         }
         .onChange(of: project.id) { _, _ in cancelDrag() }
-    }
-
-    /// The chat panel docks beside the board on wide windows, below it on narrow ones.
-    private let chatBottomHeight: CGFloat = 190
-
-    @ViewBuilder private func chatSide(width: CGFloat) -> some View {
-        if let session = store.boardChatSession(project.id) {
-            BoardChatPanel(session: session, project: project) { boardChatOpen = false }
-                .frame(width: width)
-                .id(project.id)
-        }
-    }
-
-    @ViewBuilder private var chatBelow: some View {
-        if let session = store.boardChatSession(project.id) {
-            BoardChatPanel(session: session, project: project) { boardChatOpen = false }
-                .frame(height: chatBottomHeight)
-                .id(project.id)
-        }
     }
 
     private func boardContent(_ rows: [BoardRow], size: CGSize) -> some View {
@@ -164,10 +112,12 @@ struct BoardView: View {
     private var header: some View {
         let busy = store.triageSelection(project.id).flatMap { store.chatState($0) } == .working
         return HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Board").ui(20, .bold).foregroundStyle(theme.text)
-                Text("Drag cards between lists. Click a card for its details.").ui(12).foregroundStyle(theme.secondary)
+            ViewThatFits(in: .horizontal) {
+                Text("Drag cards between lists. Click a card for its details.")
+                Text("Drag cards between lists.")
+                Color.clear.frame(width: 1, height: 1)
             }
+            .ui(12).foregroundStyle(theme.secondary).lineLimit(1)
             Spacer(minLength: 8)
             if busy {
                 ProgressView().controlSize(.small)
@@ -177,11 +127,6 @@ struct BoardView: View {
                 .help("A draft of the project's week on one page")
             BoardActionButton(title: "Bring up to date", theme: theme, disabled: busy) { store.refreshBoard(project.id) }
                 .help("Triage compares the list with your conversation, the tasks and the project's files. Costs one message.")
-            BoardActionButton(title: boardChatOpen ? "Board coordinator" : "Ask the coordinator", theme: theme,
-                              icon: "bubble.left.and.bubble.right", chat: true, active: boardChatOpen) {
-                boardChatOpen.toggle()
-            }
-            .help(boardChatOpen ? "Hide the board coordinator" : "Ask the board coordinator to arrange the board")
         }
     }
 
@@ -223,7 +168,7 @@ struct BoardView: View {
                         let cards = list(column, rows)
                         let move = drag.flatMap { BoardMove.of($0.row, to: column) }
                         KanbanColumn(title: column.rawValue, count: count, theme: theme,
-                                     needs: column == .needsYou,
+                                     needs: column == .needsYou && count > 0,
                                      hint: dropTarget == column ? move?.hint : nil) {
                             ForEach(cards) { card($0, proxy: proxy) }
                             if cards.isEmpty {
@@ -439,24 +384,18 @@ struct BoardView: View {
     }
 }
 
-/// A board header button: plain, bordered and white like the mock; the chat one is accented.
+/// A board header button: plain, bordered and white.
 private struct BoardActionButton: View {
     let title: String
     let theme: AppTheme
-    var icon: String? = nil
-    var chat = false
-    var active = false
     var disabled = false
     let action: () -> Void
     @State private var hover = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                if let icon { Image(systemName: icon).ui(12).accessibilityHidden(true) }
-                Text(title).ui(12, chat ? .semibold : .regular).lineLimit(1)
-            }
-            .foregroundStyle(foreground)
+            Text(title).ui(12).lineLimit(1).fixedSize()
+            .foregroundStyle(theme.dark && hover ? theme.accent : theme.text)
             .padding(.horizontal, 12).padding(.vertical, 5)
             .background(RoundedRectangle(cornerRadius: 7).fill(fill))
             .overlay(RoundedRectangle(cornerRadius: 7).stroke(stroke, lineWidth: 1))
@@ -466,30 +405,16 @@ private struct BoardActionButton: View {
         .buttonStyle(.plain)
         .disabled(disabled)
         .accessibilityLabel(title)
-        .accessibilityAddTraits(active ? .isSelected : [])
         .onHover { hover = $0 && !disabled }
     }
 
     private var fill: Color {
-        if chat {
-            if active { return theme.accent }
-            return hover ? theme.accent.opacity(theme.dark ? 0.22 : 0.26) : theme.accent.opacity(theme.dark ? 0.13 : 0.16)
-        }
         return theme.dark ? Color(hex: 0x1A2030) : (hover ? Color(hex: 0xFAFAF9) : Color.white)
     }
 
     private var stroke: Color {
-        if chat { return active || hover ? theme.accent : theme.accent.opacity(theme.dark ? 0.42 : 0.5) }
         if theme.dark { return hover ? theme.accent.opacity(0.42) : Color(hex: 0x303A50) }
         return hover ? Color(hex: 0xCFCFCB) : Color(hex: 0xE5E5E2)
-    }
-
-    private var foreground: Color {
-        if chat {
-            if active { return theme.dark ? Color(hex: 0x071021) : Color.white }
-            return theme.dark ? theme.accent : Color(hex: 0x8A4A08)
-        }
-        return theme.dark && hover ? theme.accent : theme.text
     }
 }
 
@@ -914,7 +839,7 @@ private struct BoardCardDetailPopover: View {
     @ViewBuilder private var actions: some View {
         HStack(spacing: 8) {
             if detail.isTask {
-                Button("Open task page") { keepNote(); openTask() }
+                Button("Open thread") { keepNote(); openTask() }
                     .buttonStyle(.borderedProminent)
                     .help("Open the task's conversation and details")
                 Spacer(minLength: 0)
@@ -1012,7 +937,7 @@ private struct ViewportFrameKey: PreferenceKey {
 private enum BoardSpace { static let board = "boardBoard" }
 
 /// The board's column-width policy: five equal columns when there is room, and a readable minimum
-/// width with sideways scrolling when the viewport (after the chat pane) is narrow.
+/// width with sideways scrolling when the panel is narrow.
 enum BoardLayout {
     static let sidePadding: CGFloat = 16
     static let gap: CGFloat = 12
@@ -1036,90 +961,11 @@ enum BoardLayout {
 
 }
 
-/// The Board coordinator pane beside the board: default and remembered width, its drag limits,
-/// and where it docks below the board instead.
-enum BoardChatPane {
-    static let defaultWidth: CGFloat = 320
-    static let minWidth: CGFloat = 260
-    /// Hit target of the resize handle on the pane's left edge; its visible line is 1pt.
-    static let handleWidth: CGFloat = 8
-    /// Below this width the chat docks under the board instead of beside it.
-    static let dockBelowWidth: CGFloat = 850
-
-    /// Keeps the pane between `minWidth` and half the available width, so the board always has
-    /// room beside it.
-    static func clamp(_ width: CGFloat, available: CGFloat) -> CGFloat {
-        min(max(width, minWidth), max(minWidth, available / 2))
-    }
-
-    /// Width after dragging the handle by `dx` points (positive = wider, pointer moved left).
-    static func resized(from start: CGFloat, dx: CGFloat, available: CGFloat) -> CGFloat {
-        clamp(start + dx, available: available)
-    }
-}
-
 /// A card being dragged, and how big it is.
 private struct CardDrag: Equatable {
     let row: BoardRow
     let size: CGSize
     var id: UUID { row.id }
-}
-
-/// The drag handle on the left edge of the docked board chat: its visible line is one point wide,
-/// the grab area a few points wider. Dragging left widens the pane.
-private struct BoardChatResizeHandle: View {
-    let theme: AppTheme
-    let width: CGFloat
-    let available: CGFloat
-    let onChange: (CGFloat) -> Void
-    @State private var startWidth: CGFloat?
-    @State private var hovering = false
-
-    var body: some View {
-        ZStack {
-            Color.clear
-            Rectangle().fill(lineColor).frame(width: 1)
-        }
-        .frame(width: BoardChatPane.handleWidth)
-        .frame(maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                .onChanged { value in
-                    let start = startWidth ?? width
-                    if startWidth == nil {
-                        startWidth = start
-                        NSCursor.resizeLeftRight.set()
-                    }
-                    let dx = value.startLocation.x - value.location.x
-                    let next = BoardChatPane.resized(from: start, dx: dx, available: available).rounded()
-                    if next != width { onChange(next) }
-                }
-                .onEnded { _ in
-                    startWidth = nil
-                    if hovering { NSCursor.resizeLeftRight.set() } else { NSCursor.arrow.set() }
-                }
-        )
-        .onHover { inside in
-            hovering = inside
-            if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-        }
-        .onDisappear {
-            if hovering { NSCursor.pop(); hovering = false }
-        }
-        .help("Drag to resize the board chat")
-        .accessibilityLabel("Resize board chat")
-        .accessibilityValue("\(Int(width)) points wide")
-        .accessibilityAdjustableAction { direction in
-            let step: CGFloat = direction == .increment ? 20 : -20
-            onChange(BoardChatPane.resized(from: width, dx: step, available: available).rounded())
-        }
-    }
-
-    private var lineColor: Color {
-        if hovering || startWidth != nil { return theme.accent.opacity(0.7) }
-        return theme.dark ? Color(hex: 0x222A3B) : Color.black.opacity(0.08)
-    }
 }
 
 /// Where a dragged card may land and how the board scrolls while it is dragged.

@@ -87,20 +87,10 @@ extension SelfTest {
             check(what, until())
         }
         func named(_ title: String) -> WorkTask? { store.allTasks.first { $0.title == title } }
-        func draw(_ name: String, width: CGFloat = 1240) {
+        func draw(_ name: String, width: CGFloat = 1440) {
             guard let out = ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_OUT"] else { return }
             for dark in [true, false] {
-                let window = HStack(spacing: 0) {
-                    SidebarView(alert: .constant(nil), renaming: .constant(nil), renameText: .constant("")).frame(width: 250)
-                    if case .task(_, let id) = store.selection, let task = store.task(id) {
-                        TaskPane(task: task)
-                    } else if case .home = store.selection {
-                        ProjectPage(project: project)
-                    } else if let sel = store.selection, let s = store.session(for: sel) {
-                        ChatView(session: s, project: project)
-                    }
-                }
-                .environmentObject(store).ui(13).frame(width: width, height: 780)
+                let window = ContentView().environmentObject(store).ui(13).frame(width: width, height: 780)
                 snapshot(window, out + "/\(name)-\(dark ? "dark" : "light").png", dark: dark)
             }
         }
@@ -127,20 +117,36 @@ extension SelfTest {
             store.taskStates[queuedTask.id] = .waiting
             let lanes = store.taskLanes(in: id)
             check("tasks split into needs-you, working and next lanes",
-                  Set(lanes.needsYou.map(\.id)) == [needTask.id]
-                  && Set(lanes.working.map(\.id)) == [workingTask.id]
-                  && Set(lanes.next.map(\.id)) == [readyTask.id, queuedTask.id],
+                  lanes.needsYou.map(\.id) == [needTask.id, readyTask.id]
+                  && lanes.working.map(\.id) == [workingTask.id]
+                  && lanes.next.map(\.id) == [queuedTask.id],
                   "\(lanes.needsYou.map(\.title)) / \(lanes.working.map(\.title)) / \(lanes.next.map(\.title))")
-            check("ready and queued work both have a real Next lane",
-                  lanes.next.contains { $0.id == readyTask.id } && lanes.next.contains { $0.id == queuedTask.id })
-            check("only the most urgent task needs the owner above the input",
-                  store.taskNeedingOwner(in: id)?.id == needTask.id, store.taskNeedingOwner(in: id)?.title ?? "nil")
-            check("a task already shown by its question is left out of the card",
-                  store.taskNeedingOwner(in: id, excluding: needTask.id)?.id == readyTask.id)
-            check("no task with a live question yet", store.taskWithQuestion(in: id) == nil)
-            store.taskStates[needTask.id] = .interrupted
-            check("a stopped task is still the one that needs the owner",
-                  store.taskNeedingOwner(in: id)?.id == needTask.id)
+            let groups = ThreadGroup.all(store.boardRows(id), lanes: lanes)
+            check("the list shows the same groups, a question before finished work",
+                  groups.map(\.name) == ["Needs you", "Working", "Next", "Done"] && groups[0].rows.map(\.title) == ["Fix the road", "Build the map"]
+                  && groups.map(\.folds) == [false, false, false, true], "\(groups.map { "\($0.name): \($0.rows.map(\.title))" })")
+            store.ownerSeen[id] = Date()
+            check("a thread says what it waits for or does",
+                  store.threadLine(queuedTask, state: .waiting).hasPrefix("Starts when") && store.threadLine(workingTask, state: .working) == "Just started."
+                  && store.threadLine(closedTask, state: .merged) == "Merged into trunk",
+                  "\(store.threadLine(queuedTask, state: .waiting)) / \(store.threadLine(workingTask, state: .working))")
+            store.ownerSeen[id] = nil
+            // A thread opens beside the chat and goes back to where it was opened.
+            store.openChat(id)
+            store.selection = .task(project: id, id: readyTask.id)
+            check("a thread stays beside the chat", store.isThread(store.selection) && !store.threadFromBoard)
+            store.threadFull = true
+            store.closeThread()
+            check("and closes to the list", store.selection.map { store.isTriage($0) } == true && !store.threadFull)
+            store.selection = .board(project: id)
+            store.selection = .task(project: id, id: readyTask.id)
+            store.selection = .task(project: id, id: queuedTask.id)
+            store.closeThread()
+            check("one opened on the board goes back to the board", store.selection == .board(project: id))
+            check("its conversations take the main place in General",
+                  !store.isThread(.newTask(project: AppStore.general.id, token: UUID())) && !store.isThread(.home(project: id)))
+            layoutChecks { check($0, $1, $2) }
+            askChecks { check($0, $1, $2) }
             store.taskStates[needTask.id] = .needsYou
             check("a row shows one plain line of the latest progress",
                   store.taskRowLine(needTask) == "Done: fixed the north road.", store.taskRowLine(needTask))
@@ -282,5 +288,37 @@ extension SelfTest {
             print("DISPATCH:", failed.isEmpty ? "PASS" : "FAIL " + failed.joined(separator: "; "))
             exit(failed.isEmpty ? 0 : 1)
         }
+    }
+
+    /// How the window is divided.
+    private static func layoutChecks(_ check: (String, Bool, String) -> Void) {
+        func sizes(_ w: CGFloat, _ c: PanelLayout.Content, wanted: CGFloat = 0, chat: CGFloat = 0, panel: CGFloat = 0, full: Bool = false) -> PanelLayout.Sizes {
+            PanelLayout.sizes(width: w, content: c, wanted: wanted, chatExtra: chat, panelExtra: panel, full: full)
+        }
+        let all: [PanelLayout.Content] = [.list, .thread, .board, .page]
+        check("both sides can be read at every width", [CGFloat(900), 1100, 1440, 2400].allSatisfy { w in
+            all.allSatisfy { let s = sizes(w, $0); return s.chat >= PanelLayout.minChat && s.panel >= PanelLayout.minPanel && abs(s.chat + s.panel + PanelLayout.handle - w) < 0.5 }
+        }, "\(all.map { sizes(900, $0) })")
+        check("the board gets most of the window", sizes(1440, .board).panel > 950, "\(sizes(1440, .board))")
+        check("a dragged width stays in its limits", sizes(1440, .list, wanted: 600).panel == 600 && sizes(1440, .list, wanted: 5000).chat == PanelLayout.minChat
+              && sizes(1440, .list, wanted: 10).panel == PanelLayout.minPanel, "")
+        check("the side chat widens the thread", sizes(1440, .thread, panel: 301).panel == sizes(1440, .thread).panel + 301, "\(sizes(1440, .thread, panel: 301))")
+        check("without room the thread has the window", sizes(900, .thread, panel: 301) == .init(chat: 0, panel: 900)
+              && sizes(1440, .thread, full: true) == .init(chat: 0, panel: 1440), "")
+    }
+
+    /// Which questions are answered on the row.
+    private static func askChecks(_ check: (String, Bool, String) -> Void) {
+        func ask(_ questions: [[String: Any]], tool: String = "AskUserQuestion") -> PermissionRequest {
+            PermissionRequest(id: "x", toolName: tool, detail: "", input: ["questions": questions], suggestions: [])
+        }
+        let two: [[String: Any]] = [["label": "Yes"], ["label": "No"]]
+        let one: [String: Any] = ["question": "Delete it?", "options": two]
+        check("a question with a few answers is answered on its row", ThreadAsk.simple(ask([one]))?.options.map(\.label) == ["Yes", "No"]
+              && ThreadAsk.line(ask([one])) == "Delete it?", "")
+        var many = one
+        many["multiSelect"] = true
+        check("anything else opens the thread", ThreadAsk.simple(ask([one, one])) == nil && ThreadAsk.simple(ask([many])) == nil
+              && ThreadAsk.simple(ask([["question": "What?"]])) == nil && ThreadAsk.simple(ask([one], tool: "Bash")) == nil, "")
     }
 }

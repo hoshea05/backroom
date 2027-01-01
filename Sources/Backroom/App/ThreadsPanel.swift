@@ -1,10 +1,8 @@
 import SwiftUI
 
-/// The left sidebar: the project the window shows — Triage, its board and page, and its tasks by
-/// what they need. The project itself is chosen in the tab bar above the window.
-/// Drawn by hand to match `design/ui/type-scale.html`. (The system List drew old and new rows
-/// over each other while expanding or collapsing.)
-struct SidebarView: View {
+/// The panel on the right of the project's chat: its threads by what they need, its board and its
+/// page. In General, which has no chat of its own, it lists the conversations.
+struct ThreadsPanel: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.colorScheme) private var colorScheme
     @Binding var alert: String?
@@ -14,31 +12,28 @@ struct SidebarView: View {
     @State private var discarding: WorkTask?
     /// The incognito session the Delete key would end.
     @State private var ending: UUID?
-    @State private var showClosed: Set<UUID> = []
-    /// Projects whose old conversations are shown; folded away by default.
-    @State private var showHistory: Set<UUID> = []
+    @State private var allDone = false
 
     private var theme: AppTheme { .of(colorScheme) }
     private var look: SidebarLook { SidebarLook(theme: theme) }
     private var project: Project { store.project(store.page) ?? AppStore.general }
 
     var body: some View {
+        let p = project
         VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) { content(project) }
-                    .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 12)
+            if p.id != AppStore.general.id {
+                tabs(p)
+                Divider()
             }
-            BalanceLine().padding(.horizontal, 18).padding(.vertical, 10)
+            if case .board(let id) = store.selection, id == p.id {
+                BoardView(project: p).id(id)
+            } else if case .home(let id) = store.selection, id == p.id {
+                ProjectPage(project: p).id(id)
+            } else {
+                list(p)
+            }
         }
         .background(theme.sidebarBG)
-        .navigationSplitViewColumnWidth(min: 220, ideal: 260)
-        // Arrow keys move through the conversations, Delete removes the selected one.
-        .focusable()
-        .focused($focused)
-        .focusEffectDisabled()
-        .onKeyPress(.upArrow) { step(-1) }
-        .onKeyPress(.downArrow) { step(1) }
-        .onKeyPress(keys: [.delete, .deleteForward]) { _ in deleteSelected() }
         .modifier(DiscardTaskDialog(task: $discarding))
         .confirmationDialog("End this incognito session?", isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }),
                             presenting: ending) { token in
@@ -49,52 +44,188 @@ struct SidebarView: View {
         }
     }
 
-    // MARK: The project
-
-    @ViewBuilder
-    private func content(_ p: Project) -> some View {
-        if p.id != AppStore.general.id {
-            chatRow(p)
-            row("Board", icon: "checklist", selected: store.selection == .board(project: p.id)) { store.selection = .board(project: p.id) }
-                .help("What is done, under way and still to do")
-            row("Project", icon: "folder", selected: store.selection == .home(project: p.id)) { store.selection = .home(project: p.id) }
-            let lanes = store.taskLanes(in: p.id)
-            lane("Needs you", lanes.needsYou)
-            lane("Working", lanes.working)
-            lane("Next", lanes.next)
+    @ViewBuilder private func list(_ p: Project) -> some View {
+        let general = p.id == AppStore.general.id
+        let content = VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if general { generalTop(p) } else { threads(p) }
+                    chats(p)
+                }
+                .padding(.horizontal, 10).padding(.top, general ? 10 : 4).padding(.bottom, 14)
+            }
+        }
+        if general {
+            // Arrow keys move through the conversations, Delete removes the selected one.
+            content
+                .focusable()
+                .focused($focused)
+                .focusEffectDisabled()
+                .onKeyPress(.upArrow) { step(-1) }
+                .onKeyPress(.downArrow) { step(1) }
+                .onKeyPress(keys: [.delete, .deleteForward]) { _ in deleteSelected() }
         } else {
-            newButton(p)
-            row("New Incognito Session", icon: "eye.slash", selected: false) { store.newIncognito() }
-                .help("A session that is not saved (⌥⌘N). Only in General.")
+            content
         }
-        chats(p)
     }
 
-    /// The conversation about this project, where all work begins.
-    private func chatRow(_ p: Project) -> some View {
-        let sel = store.triageSelection(p.id)
-        let onTriage = store.selection.map { $0.projectID == p.id && store.isTriage($0) } ?? false
-        let selected = store.selection.map { $0 == sel || $0.projectID == p.id && store.isTriage($0) } ?? false
-        return HStack(spacing: 7) {
-            Image(systemName: "bubble.left").ui(12).foregroundStyle(selected ? theme.accent : theme.secondary).frame(width: 16)
-            Text("Triage").ui(13, .medium).foregroundStyle(theme.text)
+    // MARK: Threads, board, page
+
+    private func tabs(_ p: Project) -> some View {
+        let board = store.selection == .board(project: p.id), page = store.selection == .home(project: p.id)
+        return HStack(spacing: 4) {
+            tab("Threads", selected: !board && !page) { store.openChat(p.id) }
+                .help("What is going on, by what it needs")
+            tab("Board", selected: board) { store.selection = .board(project: p.id) }
+                .help("The same threads in columns. Drag them.")
+            tab("Project", selected: page, dot: store.teamDrafts[p.id] != nil) { store.selection = .home(project: p.id) }
+                .help(store.teamDrafts[p.id] != nil ? "A suggested setup waits for you" : "How it is set up, and what every agent is told")
             Spacer(minLength: 0)
-            if let state = sel.flatMap({ store.chatState($0) }) { TaskDot(state: state).help(state.label) }
-            else if store.triageUnread.contains(p.id) { TaskDot(state: .ready, unread: true).help("Something new from Triage") }
-            else if store.teamDrafts[p.id] != nil { TaskDot(state: .needsYou).help("Setup to review") }
-            SideBubble(active: onTriage && store.sideChatOpen) { store.openSideChat(of: p.id); focused = true }
         }
-        .modifier(RowChrome(selected: selected, look: look, leading: 10))
-        .modifier(RowButton(selected: selected) { store.openChat(p.id); focused = true })
-        .help("Tell Triage what you want done (⌘N). It hands out the work and keeps you posted.")
+        .padding(.horizontal, 12).padding(.vertical, 8)
     }
 
-    @ViewBuilder
-    private func lane(_ title: String, _ tasks: [WorkTask]) -> some View {
-        if !tasks.isEmpty {
-            label(title)
-            ForEach(tasks) { taskRow($0) }
+    private func tab(_ title: String, selected: Bool, dot: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(title).ui(13, selected ? .semibold : .regular)
+                if dot { TaskDot(state: .needsYou) }
+            }
+            .foregroundStyle(selected ? theme.text : theme.secondary)
+            .padding(.horizontal, 12).padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 8).fill(selected ? look.sel : .clear))
+            .contentShape(RoundedRectangle(cornerRadius: 8))
         }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder private func generalTop(_ p: Project) -> some View {
+        newButton(p)
+        row("New Incognito Session", icon: "eye.slash", selected: false) { store.newIncognito() }
+            .help("A session that is not saved (⌥⌘N). Only in General.")
+    }
+
+    // MARK: Threads
+
+    @ViewBuilder private func threads(_ p: Project) -> some View {
+        let groups = ThreadGroup.all(store.boardRows(p.id), lanes: store.taskLanes(in: p.id))
+        if groups.isEmpty {
+            Text("No threads yet. Tell Triage what you want done; each piece of work gets a thread here.")
+                .ui(13).foregroundStyle(theme.secondary)
+                .padding(.horizontal, 10).padding(.top, 16)
+        }
+        ForEach(groups) { group in
+            if group.folds {
+                let open = store.unfolded.contains(group.id)
+                fold("\(group.name) · \(group.rows.count)", group.id)
+                if open {
+                    let shown = group.column == .done && !allDone ? Array(group.rows.prefix(20)) : group.rows
+                    ForEach(shown) { thread($0, p) }
+                    if shown.count < group.rows.count {
+                        Button("Show all") { allDone = true }.buttonStyle(.link).padding(.leading, 34).padding(.vertical, 6)
+                    }
+                }
+            } else {
+                label("\(group.name) · \(group.rows.count)")
+                ForEach(group.rows) { thread($0, p) }
+            }
+        }
+    }
+
+    @ViewBuilder private func thread(_ row: BoardRow, _ p: Project) -> some View {
+        if let t = row.task { taskRow(t, row.state ?? store.taskState(t)) } else { laterRow(row, p) }
+    }
+
+    private func taskRow(_ t: WorkTask, _ state: TaskState) -> some View {
+        let session = store.liveTaskSession(t)
+        let asking = state == .needsYou ? session : nil
+        let busy = store.taskBusy.contains(t.id)
+        let line = busy ? "One moment…" : asking?.pending.isEmpty == false ? "" : store.threadLine(t, state: state)
+        let blocked = !store.blockers(t).isEmpty
+        return threadRow(t.title, mark: state, when: t.closedAt ?? session?.lastEvent ?? t.createdAt, line: line,
+                         lines: state == .ready || state == .setupFailed ? 2 : 1) {
+            if let asking { ThreadAsk(session: asking) { open(t) }.padding(.top, 2) }
+            if !busy, TaskButtons.any(state, blocked: blocked) { TaskButtons(task: t, state: state).padding(.top, 5) }
+        }
+        .modifier(RowButton(selected: false) { open(t) })
+        .help("\(state.label) · \(TooltipText.short(t.title, fallback: t.title))")
+        .task(id: state) { if state == .ready { await store.loadChanges(t.id) } }
+        .contextMenu {
+            Button("Open") { open(t) }
+            Button("Rename…") { renameText = t.title; renaming = .task(t.id) }
+            if FileManager.default.fileExists(atPath: t.workdir) {
+                Button("Show in Finder") { store.showInFinder(t.workdir) }
+            }
+            Divider()
+            if t.isOpen {
+                if state == .ready, store.taskChanges[t.id]?.files.isEmpty == false {
+                    Button("Merge with a message…") { store.mergingTask = t.id }
+                }
+                Button("Discard…", role: .destructive) { discarding = t }
+            } else {
+                if t.phase == .discarded { Button("Reopen") { Task { await store.reopenTask(t.id) } } }
+                Button("Remove from list", role: .destructive) { store.forgetTask(t.id) }
+            }
+        }
+    }
+
+    private func open(_ t: WorkTask) { store.selection = .task(project: t.projectID, id: t.id) }
+
+    /// Something nobody has started: on the board for later, given to Triage, or done without a task.
+    private func laterRow(_ row: BoardRow, _ p: Project) -> some View {
+        let handed = row.column == .next
+        return threadRow(row.title, mark: row.column == .done ? .done : .waiting, when: row.column == .done ? row.date : nil,
+                         line: handed ? "With Triage" : store.threadLine(row), lines: 1) {
+            if row.column == .later {
+                Button("Start") { store.moveOnBoard(row, to: .working, in: p.id) }
+                    .controlSize(.small).padding(.top, 5)
+                    .help("Give it to Triage, who makes a thread of it")
+            }
+        }
+        .modifier(RowButton(selected: false) { store.selection = .board(project: p.id) })
+        .help("On the board")
+        .contextMenu {
+            if row.column == .later { Button("Mark done") { store.moveOnBoard(row, to: .done, in: p.id) } }
+            if row.column == .done { Button("Not done") { store.moveOnBoard(row, to: .later, in: p.id) } }
+            if !handed, let item = row.item { Button("Remove", role: .destructive) { store.removeFromBoard(item, in: p.id) } }
+        }
+    }
+
+    private func threadRow(_ title: String, mark: TaskState, when: Date?, line: String, lines: Int,
+                           @ViewBuilder below: () -> some View) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Group {
+                if mark == .working || mark == .settingUp { ProgressView().controlSize(.mini) } else { TaskDot(state: mark) }
+            }
+            .frame(width: 14, height: 17)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(title).ui(13, .semibold).foregroundStyle(theme.text).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if let when {
+                        TimelineView(.periodic(from: .now, by: 30)) { now in
+                            Text(Self.ago(when, now: now.date)).ui(11.5).foregroundStyle(theme.secondary).monospacedDigit().fixedSize()
+                        }
+                    }
+                }
+                if !line.isEmpty {
+                    Text(line).ui(12.5).foregroundStyle(theme.secondary).lineLimit(lines)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                below()
+            }
+        }
+        .modifier(RowChrome(selected: false, look: look, leading: 10, vertical: 8))
+    }
+
+    /// "now", "6m", "3h", "2d": short enough to stand beside a title.
+    static func ago(_ date: Date, now: Date = Date()) -> String {
+        let s = max(0, now.timeIntervalSince(date))
+        if s < 60 { return "now" }
+        if s < 3600 { return "\(Int(s / 60))m" }
+        if s < 86400 { return "\(Int(s / 3600))h" }
+        return "\(Int(s / 86400))d"
     }
 
     private func newButton(_ p: Project) -> some View {
@@ -139,7 +270,7 @@ struct SidebarView: View {
     }
 
     private func label(_ text: String) -> some View {
-        Text(text).ui(11, .semibold).foregroundStyle(theme.secondary)
+        Text(text).ui(12).foregroundStyle(theme.secondary)
             .padding(.horizontal, 10).padding(.top, 14).padding(.bottom, 4)
     }
 
@@ -153,71 +284,17 @@ struct SidebarView: View {
         .modifier(RowButton(selected: selected) { action(); focused = true })
     }
 
-    // MARK: Tasks
-
-    private func taskRow(_ t: WorkTask) -> some View {
-        let sel = Selection.task(project: t.projectID, id: t.id)
-        let state = store.taskStates[t.id] ?? store.taskState(t)
-        let role = store.activeRole(t)
-        let progress = store.taskRowLine(t)
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 7) {
-                TaskDot(state: state, unread: t.unread).frame(width: 16)
-                Text(t.title).ui(13).foregroundStyle(theme.text).lineLimit(1)
-                Spacer(minLength: 0)
-                if store.taskShowsChat(t.id) {
-                    SideBubble(active: store.selection == sel && store.sideChatOpen) { store.openSideChat(sel); focused = true }
-                }
-            }
-            HStack(spacing: 5) {
-                RoleTag(role: role)
-                Text(state.label).ui(11)
-                    .foregroundStyle(state == .waiting ? theme.secondary : TaskDot.color(state, theme: theme))
-                    .lineLimit(1)
-            }
-            .padding(.leading, 23)
-            if !progress.isEmpty {
-                Text(progress).ui(11).foregroundStyle(theme.secondary).lineLimit(1)
-                    .padding(.leading, 23)
-            }
-        }
-        .modifier(RowChrome(selected: store.selection == sel, look: look, leading: 10))
-        .modifier(RowButton(selected: store.selection == sel) { store.selection = sel; focused = true })
-        .help("\(state.label) · \(TooltipText.short(t.title, fallback: t.title))")
-        .contextMenu {
-            Button("Rename…") { renameText = t.title; renaming = .task(t.id) }
-            if FileManager.default.fileExists(atPath: t.workdir) {
-                Button("Show in Finder") { store.showInFinder(t.workdir) }
-            }
-            Divider()
-            if t.isOpen {
-                Button("Discard…", role: .destructive) { discarding = t }
-            } else {
-                if t.phase == .discarded { Button("Reopen") { Task { await store.reopenTask(t.id) } } }
-                Button("Remove from list", role: .destructive) { store.forgetTask(t.id) }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func closedTasks(_ p: Project) -> some View {
-        let closed = store.tasks(in: p.id, open: false)
-        if !closed.isEmpty {
-            fold("Done (\(closed.count))", $showClosed, p)
-            if showClosed.contains(p.id) { ForEach(closed) { taskRow($0) } }
-        }
-    }
-
-    private func fold(_ title: String, _ shown: Binding<Set<UUID>>, _ p: Project) -> some View {
-        let open = shown.wrappedValue.contains(p.id)
+    private func fold(_ title: String, _ id: String) -> some View {
+        let open = store.unfolded.contains(id)
         return HStack(spacing: 6) {
-            Image(systemName: open ? "chevron.down" : "chevron.right").ui(8, .semibold).foregroundStyle(look.faint).frame(width: 8)
             Text(title).ui(12).foregroundStyle(theme.secondary)
+            Image(systemName: open ? "chevron.down" : "chevron.right").ui(8, .semibold).foregroundStyle(look.faint)
             Spacer(minLength: 0)
         }
         .modifier(RowChrome(selected: false, look: look, leading: 10))
-        .modifier(RowButton(selected: false) { if open { shown.wrappedValue.remove(p.id) } else { shown.wrappedValue.insert(p.id) } })
+        .modifier(RowButton(selected: false) { if open { store.unfolded.remove(id) } else { store.unfolded.insert(id) } })
         .accessibilityValue(open ? "expanded" : "collapsed")
+        .padding(.top, 8)
     }
 
     // MARK: Conversations
@@ -238,11 +315,9 @@ struct SidebarView: View {
                 .modifier(RowChrome(selected: true, look: look, leading: 10))
         }
         ForEach(open) { sessionRow($0, in: p) }
-        Color.clear.frame(height: 10)
-        closedTasks(p)
         if !history.isEmpty {
-            fold("History (\(history.count))", $showHistory, p)
-            if showHistory.contains(p.id) { ForEach(history) { sessionRow($0, in: p) } }
+            fold("History · \(history.count)", "History")
+            if store.unfolded.contains("History") { ForEach(history) { sessionRow($0, in: p) } }
         }
     }
 
@@ -290,17 +365,13 @@ struct SidebarView: View {
 
     // MARK: Keys
 
-    /// The rows you can currently see that open something, top to bottom.
+    /// General's rows you can currently see that open something, top to bottom.
     private var visible: [Selection] {
         let p = project
-        var out: [Selection] = []
-        if p.id != AppStore.general.id { out += [store.chatSelection(p.id), .board(project: p.id), .home(project: p.id)] }
-        out += store.taskLanes(in: p.id).all.map { .task(project: p.id, id: $0.id) }
-        if p.id == AppStore.general.id { out += store.incognito.map { .incognito(token: $0) } }
-        if let cur = store.selection, case .newTask(let pid, _) = cur, pid == p.id, !store.isTriage(cur) { out.append(cur) }
+        var out: [Selection] = store.incognito.map { .incognito(token: $0) }
+        if let cur = store.selection, case .newTask = cur { out.append(cur) }
         out += store.openChats(in: p.id).map { selection(for: $0, in: p) }
-        if showClosed.contains(p.id) { out += store.tasks(in: p.id, open: false).map { .task(project: p.id, id: $0.id) } }
-        if showHistory.contains(p.id) { out += store.history(in: p.id).map { selection(for: $0, in: p) } }
+        if store.unfolded.contains("History") { out += store.history(in: p.id).map { selection(for: $0, in: p) } }
         return out
     }
 
@@ -314,10 +385,6 @@ struct SidebarView: View {
     }
 
     private func deleteSelected() -> KeyPress.Result {
-        if case .task(_, let id) = store.selection, let t = store.task(id) {
-            if t.isOpen { discarding = t }
-            return .handled
-        }
         if case .incognito(let token) = store.selection {
             // Nothing brings it back, and the key is pressed easily. An empty one has nothing to lose.
             if store.sessions[.incognito(token: token)]?.items.isEmpty ?? true { store.endIncognito(token) } else { ending = token }
@@ -329,7 +396,33 @@ struct SidebarView: View {
     }
 }
 
-/// Colours of the sidebar; the dark values are the ones in the HTML draft.
+/// A group of the list. Its rows are the board's cards, so both always say the same.
+struct ThreadGroup: Identifiable {
+    let column: BoardRow.Column
+    let rows: [BoardRow]
+    var id: String { column.rawValue }
+    var name: String { column.rawValue }
+    var folds: Bool { column == .later || column == .done }
+
+    /// In the order they are shown, without the empty ones.
+    static func all(_ rows: [BoardRow], lanes: TaskLanes) -> [ThreadGroup] {
+        BoardRow.Column.allCases.compactMap { column in
+            var list = rows.filter { $0.column == column }
+            switch column {
+            case .needsYou:
+                // What holds an agent up comes before finished work.
+                let order = lanes.needsYou.map(\.id)
+                list.sort { (order.firstIndex(of: $0.id) ?? .max) < (order.firstIndex(of: $1.id) ?? .max) }
+            case .next: list.reverse()
+            case .done: list.sort { $0.date > $1.date }
+            case .working, .later: break
+            }
+            return list.isEmpty ? nil : ThreadGroup(column: column, rows: list)
+        }
+    }
+}
+
+/// Colours of the panel and its rows; the dark values are the ones in the HTML draft.
 struct SidebarLook {
     let theme: AppTheme
     var sel: Color { theme.dark ? Color(hex: 0x1A2233) : .black.opacity(0.07) }
@@ -339,7 +432,7 @@ struct SidebarLook {
     var faint: Color { theme.dark ? Color(hex: 0x58627B) : Color(hex: 0xA0A0A8) }
 }
 
-/// Padding, rounded selection / hover pill for a sidebar row.
+/// Padding, rounded selection / hover pill for a row.
 private struct RowChrome: ViewModifier {
     let selected: Bool
     let look: SidebarLook
@@ -468,7 +561,7 @@ struct ProjectList<Menu: View>: View {
                             .ui(11).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer(minLength: 4)
-                    if let s = store.projectState(p.id) { TaskDot(state: s.state, unread: s.unread).help(s.state.label) }
+                    if let s = store.projectState(p.id) { TaskDot(state: s.state).help(s.state.label) }
                     if p.id == current { Image(systemName: "checkmark").ui(11, .semibold).foregroundStyle(.secondary) }
                 }
                 .padding(.horizontal, 8).padding(.vertical, 5)
@@ -484,32 +577,6 @@ struct ProjectList<Menu: View>: View {
             }
             if list.isEmpty { Text("No project with that name").ui(12).foregroundStyle(.secondary).padding(8) }
         }
-    }
-}
-
-/// What is left on the account, at the bottom of the sidebar.
-private struct BalanceLine: View {
-    @EnvironmentObject var store: AppStore
-    @Environment(\.openWindow) private var openWindow
-    @State private var balance: BalanceInfo?
-
-    var body: some View {
-        let provider = store.activeProvider
-        Button { openWindow(id: "costs") } label: {
-            Text(balance.map { "Balance \($0.text)" } ?? provider.name)
-                .ui(12).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-        }
-            .buttonStyle(.plain)
-            .help("What every turn cost, and the comparison with the bill")
-            .task(id: provider.id) {
-                balance = nil
-                while !Task.isCancelled {
-                    if let now = await Balance.fetch(provider) { balance = now }
-                    try? await Task.sleep(nanoseconds: 180_000_000_000)
-                }
-            }
     }
 }
 

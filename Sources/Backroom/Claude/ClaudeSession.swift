@@ -157,6 +157,25 @@ final class ClaudeSession: ObservableObject {
     var turnStart: Date?
     /// First item of the running turn, so its answer never comes from an earlier turn.
     private var turnFirstItem = 0
+    /// Triage's answers about tasks by themselves, by row: the short ids of those tasks.
+    private(set) var about: [String: [String]] = [:]
+    private var aboutNext: (tasks: [String], from: Int)?
+
+    /// A report on tasks goes to Triage; its answer is about those.
+    private func noteReport(_ text: String) {
+        aboutNext = text.hasPrefix(TaskReport.prefix) ? (TaskReport.tasks(in: text), items.count) : nil
+    }
+
+    /// The answer to the report is there.
+    func markAnswer() {
+        guard let next = aboutNext else { return }
+        aboutNext = nil
+        guard !next.tasks.isEmpty, next.from < items.count, let item = items[next.from...].last(where: {
+            if case .assistant(_, let text) = $0 { return !Dispatch.visible(text).isEmpty }
+            return false
+        }) else { return }
+        about[item.id] = next.tasks
+    }
     /// The running turn was started by Claude Code itself (background work that ended), not by
     /// a message from the owner or Backroom.
     private(set) var turnSelfStarted = false
@@ -227,7 +246,7 @@ final class ClaudeSession: ObservableObject {
     static let live = NSHashTable<ClaudeSession>.weakObjects()
     /// When it was last looked at or at work.
     var lastUsed = Date()
-    /// Passes changes on to the AppStore, and what it last told the sidebar.
+    /// Passes changes on to the AppStore, and what it last told the list of threads.
     var watcher: AnyCancellable?
     var watchScheduled = false
     var shownActivity = ""
@@ -303,6 +322,7 @@ final class ClaudeSession: ObservableObject {
     private func replay(_ events: [[String: Any]]) {
         replaying = true
         defer {
+            markAnswer()
             replaying = false
             places = [:]
             placed = 0
@@ -323,6 +343,7 @@ final class ClaudeSession: ObservableObject {
                     }
                 }
                 text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { markAnswer(); noteReport(text) }
                 if text.hasPrefix("This session is being continued from a previous conversation") {
                     items.append(.note(text: "Conversation compacted (earlier part summarized)"))
                 } else {
@@ -401,7 +422,7 @@ final class ClaudeSession: ObservableObject {
         startedSetup = setup
         // The project's chat has rules of its own, not the ones for changing code. Incognito
         // sessions cannot be restarted, so they get no model-switching rule.
-        let extra = [(role == .triage || role == .board) ? nil : effort.protocolText(inTask: task != nil, limit: workLimit?() ?? WorkLimit(),
+        let extra = [role == .triage ? nil : effort.protocolText(inTask: task != nil, limit: workLimit?() ?? WorkLimit(),
                                                                    provider: incognito == nil ? provider : nil, tier: modelTier),
                      task?.prompt, setup.prompt].compactMap { $0 }
         if !extra.isEmpty { args += ["--append-system-prompt", extra.joined(separator: "\n\n")] }
@@ -707,6 +728,7 @@ final class ClaudeSession: ObservableObject {
             content = [["type": "text", "text": Self.hintPrefix + "\n" + context + "\n</backroom-hint>"] as [String: Any]] + blocks
         }
         guard write(["type": "user", "message": ["role": "user", "content": content] as [String: Any]]) else { return false }
+        noteReport(trimmed)
         if !OwnerText.isInternal(trimmed) { items.append(.user(text: trimmed, images: pics.map(\.data), files: files)) }
         if trimmed == "/compact" { compacting = true; compactTurn = true }
         else {

@@ -10,18 +10,17 @@ enum Selection: Hashable {
     case task(project: UUID, id: UUID)
     case home(project: UUID)
     case board(project: UUID)
-    /// The Board page's own coordinator chat, separate from Triage (see BoardChat.swift).
-    case boardChat(project: UUID)
     /// Always in General, and never saved.
     case incognito(token: UUID)
 
     var projectID: UUID {
         switch self {
-        case .newTask(let p, _), .session(let p, _), .claude(let p, _), .task(let p, _), .home(let p), .board(let p), .boardChat(let p): return p
+        case .newTask(let p, _), .session(let p, _), .claude(let p, _), .task(let p, _), .home(let p), .board(let p): return p
         case .incognito: return Project.generalID
         }
     }
     var isTask: Bool { if case .task = self { return true }; return false }
+    var isBoard: Bool { if case .board = self { return true }; return false }
 }
 
 /// The app's state: projects, conversations, tasks and settings. What can be done with them is in
@@ -41,10 +40,16 @@ final class AppStore: ObservableObject {
             if case .task(_, let id) = selection { markTaskRead(id) }
             if let s = selection.flatMap({ sessions[$0] }) {
                 s.lastUsed = Date()
-                if s.role == .triage { triageUnread.remove(s.project.id) }
             }
+            // The project's chat stays on screen beside its pages and threads.
+            if let p = selection?.projectID, triageUnread.contains(p) { triageUnread.remove(p) }
             // No side-chat column on a page or on a selection that does not show a conversation.
             if sideChatOpen, !hasSideChat(selection) { sideChatOpen = false }
+            // A thread closes to where it was opened; a fresh one starts beside the chat.
+            if oldValue != selection {
+                if !isThread(selection) { threadFromBoard = false; threadFull = false }
+                else if !isThread(oldValue) { threadFromBoard = oldValue?.isBoard == true }
+            }
             // Remember where the owner was in General, so its tab opens there again.
             if let sel = selection, sel.projectID == Self.general.id {
                 lastGeneralSelection = sel
@@ -58,6 +63,14 @@ final class AppStore: ObservableObject {
     }
     /// The last selection in General: where its tab returns when the owner has been in a project.
     var lastGeneralSelection: Selection?
+    /// The thread on screen was opened from the board and goes back there.
+    private(set) var threadFromBoard = false
+    /// The thread on screen has the whole window, without the project's chat beside it.
+    @Published var threadFull = false {
+        didSet { if !threadFull, triageUnread.contains(page) { triageUnread.remove(page) } }
+    }
+    /// Groups of the list that are open: things for later, finished work and old conversations start folded.
+    @Published var unfolded: Set<String> = []
     /// One message for the owner, shown as an alert.
     @Published var notice: String?
 
@@ -140,13 +153,7 @@ final class AppStore: ObservableObject {
     @Published var boardProblems: [UUID: BoardStore.Problem] = [:]
     /// Dates Triage gave without the owner's words, until it has been told.
     var boardRefused: [UUID: [String]] = [:]
-    // The Board page's own coordinator chat (see BoardChat.swift).
-    /// Whether a project's board chat has a saved conversation yet (shows Clear).
-    @Published var boardChats: [UUID: Bool] = [:]
-    /// What is typed in the board chat and not sent, while its panel is closed or moves. Not
-    /// published: typing must not redraw the window.
-    var boardChatDrafts: [UUID: String] = [:]
-    /// The board coordinator's session ids per project (current + old), kept out of History.
+    /// Conversations of the board's former chat per project, kept out of History (see BoardChat.swift).
     var boardChatIDs: [UUID: Set<String>] = [:]
 
     // Settings.
@@ -242,7 +249,7 @@ final class AppStore: ObservableObject {
         sideChatOpen.toggle()
     }
 
-    /// Sidebar bubble: turns to that conversation and opens its side chat, or closes it if it is open.
+    /// Turns to that conversation and opens its side chat, or closes it if it is open.
     func openSideChat(_ sel: Selection) {
         guard hasSideChat(sel) else { return }
         if selection == sel && sideChatOpen {
@@ -253,15 +260,26 @@ final class AppStore: ObservableObject {
         }
     }
 
-    /// The project's chat row: same as `openSideChat`, for Triage.
-    func openSideChat(of projectID: UUID) {
-        let here = selection.map { $0.projectID == projectID && isTriage($0) } ?? false
-        if here && sideChatOpen {
-            sideChatOpen = false
-        } else {
-            openChat(projectID)
-            sideChatOpen = true
+    // MARK: Threads
+
+    /// Whether a selection is shown beside the project's chat: a task or a separate conversation.
+    /// General has no chat of its own, so its conversations take the main place.
+    func isThread(_ sel: Selection?) -> Bool {
+        guard let sel, sel.projectID != Self.general.id else { return false }
+        switch sel {
+        case .task: return true
+        case .session, .claude, .newTask: return !isTriage(sel)
+        case .home, .board, .incognito: return false
         }
+    }
+
+    /// The conversation the selection stands for; the side chat and the details belong to it.
+    var shownSession: ClaudeSession? { selection.flatMap { sessions[$0] } }
+
+    /// From a thread back to the list or the board it was opened from.
+    func closeThread() {
+        guard let sel = selection else { return }
+        if threadFromBoard { selection = .board(project: sel.projectID) } else { openChat(sel.projectID) }
     }
 
     /// Conversations and tasks in which an agent is at work.
