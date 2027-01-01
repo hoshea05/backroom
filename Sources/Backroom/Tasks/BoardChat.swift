@@ -100,7 +100,8 @@ extension AppStore {
                 if let role = r.task?.role { line += " · role \(role.label)" }
                 if let state = r.state { line += " · \(state.label)" } else { line += " · \(r.column == .done ? "Done" : "Later")" }
                 let note = r.note
-                if !note.isEmpty { line += " · note: \(note)" }
+                // A note can have several lines; they are indented, so none reads as another card.
+                if !note.isEmpty { line += " · note: \(note.split(whereSeparator: \.isNewline).joined(separator: "\n    "))" }
                 if let due = r.item?.due {
                     let span = r.item?.start.map { "\($0) to \(due)" } ?? "due \(due)"
                     line += " · dates: \(span)" + (r.item?.byHand == true ? " (set by the owner)" : "")

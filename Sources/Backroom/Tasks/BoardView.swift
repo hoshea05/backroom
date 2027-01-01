@@ -632,7 +632,7 @@ private struct BoardCard: View {
         if let role = row.task?.role { parts.append(role.label) }
         parts.append(row.state?.label ?? row.column.rawValue)
         if let due = row.item?.due { parts.append(DayText.due(row.item?.start, due) + (row.isLate ? ", late" : "")) }
-        if !row.note.isEmpty { parts.append("Note: \(row.note)") } else if !row.detail.isEmpty { parts.append(row.detail) }
+        if !row.note.isEmpty { parts.append("Note: \(TooltipText.short(row.note))") } else if !row.detail.isEmpty { parts.append(row.detail) }
         return parts.joined(separator: ", ")
     }
 }
@@ -824,7 +824,7 @@ private struct BoardCardDetailPopover: View {
             Divider()
             actions
         }
-        .padding(14).frame(width: 300)
+        .padding(14).frame(width: 380)
         .onAppear { note = detail.note; kept = detail.note }
         .onDisappear(perform: keepNote)
     }
@@ -894,14 +894,17 @@ private struct BoardCardDetailPopover: View {
     private var noteSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Note").ui(11, .medium).foregroundStyle(theme.secondary)
-            TextField("Note", text: $note, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
-                .lineLimit(3...6)
-                .ui(12)
+            // An editor, not a field: Return starts a new line, and a long note scrolls.
+            TextEditor(text: $note).ui(12.5).foregroundStyle(theme.text).scrollContentBackground(.hidden)
+                .padding(.horizontal, 4).padding(.vertical, 7).frame(height: 180)
+                .background(RoundedRectangle(cornerRadius: 8).fill(theme.dark ? Color(hex: 0x0E121B) : Color.black.opacity(0.03)))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(theme.dark ? Color(hex: 0x222A3B) : Color.black.opacity(0.09)))
+                .onExitCommand(perform: close)
                 .accessibilityLabel("Note for \(detail.title)")
             HStack(spacing: 8) {
                 Button("Save") { keepNote(); close() }
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .help("Save and close (⌘Return)")
                 Spacer(minLength: 0)
                 Text("Saved when you close this").ui(10.5).foregroundStyle(theme.secondary)
             }

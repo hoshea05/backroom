@@ -373,6 +373,12 @@ extension SelfTest {
                   lookupTask.flatMap { noted?.item(for: $0.id) }?.note == "等设计稿"
                   && store.board(id).items.filter { $0.task == lookupTask?.id }.count == 1
                   && store.boardRows(id).filter { $0.title == "查登录方式" }.count == 1)
+            let long = (1...40).map { "- 第 \($0) 行，写得长一点" }.joined(separator: "\n")
+            if let icon = store.boardRows(id).first(where: { $0.title == "图标" }) { store.setNote(long + "\n", on: icon, in: id) }
+            let context = store.boardChatContext(id)
+            check("a long note keeps its lines, and the coordinator does not take them for cards",
+                  BoardStore.load(id)?.items.first { $0.title == "图标" }?.note == long
+                  && context.contains("note: - 第 1 行，写得长一点\n    - 第 2 行") && !context.contains("\n- 第"))
             if let icon = store.boardRows(id).first(where: { $0.title == "图标" }) { store.setNote("", on: icon, in: id) }
             check("an empty note is removed",
                   store.boardRows(id).first { $0.title == "图标" }?.note == ""

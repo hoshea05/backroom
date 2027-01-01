@@ -11,6 +11,7 @@ never rewritten.
 - Auto mode asks before it opens places with keys or passwords (such as `~/.ssh`) or a blocked folder, also in a command that
   names one, and before it changes git's own files (`.git`), whose hooks run later without a question. Other files outside
   the project are checked first; files you attach are read at once.
+- The note in a card's details holds longer text with line breaks: Return starts a new line, ⌘Return saves.
 - **Delete** in the sidebar asks before it ends an incognito session that has messages.
 ### Fixed
 - An approval shows the whole change, also several edits at once and notebook cells. It used to cut long ones without a word.
