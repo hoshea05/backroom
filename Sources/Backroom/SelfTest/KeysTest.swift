@@ -3,6 +3,10 @@ import Foundation
 extension SelfTest {
     /// Saving an API key, with a made-up one in the real login Keychain. It takes its items out again.
     static func runKeysTest() {
+        guard !KeyStore.closed else {
+            print("KEYS: SKIPPED, it needs the real home folder, where the login Keychain is")
+            exit(0)
+        }
         let check = Checks("KEYS")
         let service = "backroom-selftest-" + UUID().uuidString
         func security(_ args: String...) -> Int32 {
