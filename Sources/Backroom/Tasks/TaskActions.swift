@@ -100,13 +100,13 @@ private final class OutputTail: @unchecked Sendable {
 
 // MARK: - Tasks
 
-/// Open tasks split into the sidebar's lanes, in the order they are shown.
+/// Open tasks split into the lanes of the list of threads, in the order they are shown.
 struct TaskLanes {
-    /// Tasks that block on the owner: a question, a stopped turn or a failed setup.
+    /// Tasks that wait for the owner: a question, a stopped turn, a failed setup, then ready work.
     var needsYou: [WorkTask] = []
     /// Tasks an agent is working on now, including one whose copy of the code is being made.
     var working: [WorkTask] = []
-    /// Ready work waiting for the owner's next look, then queued tasks, oldest first.
+    /// Queued tasks, oldest first.
     var next: [WorkTask] = []
     var isEmpty: Bool { needsYou.isEmpty && working.isEmpty && next.isEmpty }
     var all: [WorkTask] { needsYou + working + next }
@@ -128,8 +128,7 @@ extension AppStore {
             .sorted { ($0.closedAt ?? $0.createdAt) > ($1.closedAt ?? $1.createdAt) }
     }
 
-    /// The project's open tasks in the sidebar's lanes: those that need the owner, ones at work,
-    /// and ready work or queued tasks that come next.
+    /// The project's open tasks in their lanes.
     func taskLanes(in projectID: UUID) -> TaskLanes {
         var lanes = TaskLanes()
         let open = tasks(in: projectID, open: true)
@@ -139,38 +138,14 @@ extension AppStore {
             switch s.lane {
             case .needsYou: lanes.needsYou.append(t)
             case .working: lanes.working.append(t)
-            case .next where s == .ready: lanes.next.append(t)
             case .next, nil: break
             }
         }
+        // What holds an agent up comes before finished work.
+        lanes.needsYou = lanes.needsYou.filter { state($0) != .ready } + lanes.needsYou.filter { state($0) == .ready }
         // Queued tasks in the order they will start.
         for t in open.reversed() where state(t) == .waiting { lanes.next.append(t) }
         return lanes
-    }
-
-    /// The task whose question or approval waits above Triage's input, picked the same way as
-    /// the card below it.
-    func taskWithQuestion(in projectID: UUID) -> WorkTask? {
-        ownerTask(in: projectID) { liveTaskSession($0)?.pending.isEmpty == false }
-    }
-
-    /// The one card above Triage's input: the task that most needs the owner now, leaving out
-    /// a task whose question is already shown above the input.
-    func taskNeedingOwner(in projectID: UUID, excluding excluded: UUID? = nil) -> WorkTask? {
-        ownerTask(in: projectID) { $0.id != excluded }
-    }
-
-    /// The open task that most needs the owner: a question, a stopped turn, a failed setup, then
-    /// ready work. Among equals the newest comes first, like `tasks(in:open:)`.
-    private func ownerTask(in projectID: UUID, where ok: (WorkTask) -> Bool) -> WorkTask? {
-        let order: [TaskState] = [.needsYou, .proHold, .interrupted, .setupFailed, .ready]
-        var best: (task: WorkTask, rank: Int)?
-        for t in tasks(in: projectID, open: true) where ok(t) {
-            let state = taskStates[t.id] ?? taskState(t)
-            guard let rank = order.firstIndex(of: state) else { continue }
-            if best == nil || rank < best!.rank { best = (t, rank) }
-        }
-        return best?.task
     }
 
     /// The latest thing the agent said, as one plain line. Empty when there is none yet.
@@ -185,12 +160,42 @@ extension AppStore {
         return line
     }
 
-    /// The progress line under a sidebar task row; closed tasks show none.
+    /// How far a task at work is: its part, when it has several, and the latest it said.
     func taskRowLine(_ t: WorkTask) -> String {
-        t.isOpen ? taskProgressLine(t) : ""
+        guard t.isOpen else { return "" }
+        let line = taskProgressLine(t)
+        guard let plan = t.plan, plan.parts.count > 1, plan.part != nil, !line.hasPrefix("Part ") else { return line }
+        return "Part \(plan.current + 1) of \(plan.parts.count)" + (line.isEmpty ? "" : " · " + line)
     }
 
-    /// What Triage's task card says under the title. What the task asks of the owner comes
+    /// The line under a thread's title in the list.
+    func threadLine(_ t: WorkTask, state: TaskState) -> String {
+        switch state {
+        case .waiting:
+            let before = blockers(t).map { "“\($0.title)”" }
+            if !before.isEmpty { return "Starts after \(before.joined(separator: " and ")) is merged." }
+            return ownerIsAway(t.projectID) ? "Waits for you: nobody was here for a while." : "Starts when another thread has ended."
+        case .settingUp: return "Preparing its own copy of the code."
+        case .working:
+            let role = activeRole(t), line = taskRowLine(t)
+            if role != t.agentRole { return "\(role.label) is looking at it" + (line.isEmpty ? "." : " · " + line) }
+            return line.isEmpty ? "Just started." : line
+        case .merged: return "Merged into \(t.baseBranch)"
+        case .done: return "No files changed"
+        case .discarded: return "Discarded"
+        case .ready:
+            // The buttons under it say how much changed.
+            if let waits = t.plan?.waitsFor, !waits.isEmpty { return waits }
+            let line = taskProgressLine(t)
+            if !line.isEmpty { return line }
+            return taskChanges[t.id]?.files.isEmpty == true ? "No files changed." : "Its work is ready for you."
+        default: return taskCardLine(t, state: state)
+        }
+    }
+
+    func threadLine(_ row: BoardRow) -> String { Self.oneLine(row.note) }
+
+    /// What a task that waits for the owner says. What the task asks of the owner comes
     /// first (its question, a waiting plan, a failed setup's error, a stopped turn); ready work
     /// shows its latest progress and change summary.
     func taskCardLine(_ t: WorkTask, state: TaskState) -> String {
@@ -285,7 +290,7 @@ extension AppStore {
         return TaskState.of(t, working: s?.isThinking ?? false || partJobs[t.id] != nil, waiting: !(s?.pending.isEmpty ?? true))
     }
 
-    /// Conversations change many times a second; the sidebar only hears about a new state.
+    /// Conversations change many times a second; the list of threads only hears about a new state.
     func refreshTaskState(_ id: UUID) {
         let now = task(id).map(taskState)
         if taskStates[id] != now { taskStates[id] = now; taskMoved(id) }
@@ -624,6 +629,18 @@ extension AppStore {
             if !problems.isEmpty { notice = "The task is merged, but its branch was kept.\n\n" + problems.joined(separator: "\n\n") }
         }
         return outcome
+    }
+
+    /// One click: merges under the task's title. A conflict goes back to the agent, which combines both sides.
+    func mergeNow(_ id: UUID) async {
+        guard let t = task(id) else { return }
+        do {
+            switch try await mergeTask(id, message: t.title) {
+            case .merged: break
+            case .nothing: notice = "\(t.baseBranch) already has everything “\(t.title)” changed. You can discard it."
+            case .conflicts(let files): resolveConflicts(id, files: files)
+            }
+        } catch { notice = error.localizedDescription }
     }
 
     /// Lets the agent combine both sides on the task's own branch; the owner merges again afterwards.

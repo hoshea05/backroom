@@ -14,24 +14,34 @@ never rewritten.
 - How long the balance lasts is told in hours of work, not days: a range from a busy hour to an average one, and by the
   speed of the last half hour while money goes faster than usual.
 - Compacting a long conversation keeps your requests, decisions and rules first, and what is still open.
+- The window works like a project page with threads. The sidebar is gone: Triage is always on the left, and a panel on the right has
+  **Threads**, **Board** and **Project**. Threads are grouped by what they need: Needs you, Working, Next, Later, Done. A click
+  opens a thread in the panel, where you see each step and can write to it, and Triage stays beside it. The line between them can be dragged.
+- **Merge** is one click, on the row or in the thread, with the title as the message. A conflict goes back to the agent by itself.
+  **Merge with a message…** is in the menu.
+- A question with a few answers is answered on its row, without opening anything.
+- Work that is ready to merge is in **Needs you** instead of Next, in the list and on the board.
+- The balance is always in view, at the right end of the title bar.
+- What Triage says by itself names the thread it is about; a click opens it.
 - **Merge** also removes the task's branch, once the base branch has everything on it. A branch with more on it stays, and
   Backroom says so. Branches of tasks merged earlier are not touched.
 - Auto mode asks before it opens places with keys or passwords (such as `~/.ssh`) or a blocked folder, also in a command that
   names one, and before it changes git's own files (`.git`), whose hooks run later without a question. Other files outside
   the project are checked first; files you attach are read at once.
 - The note in a card's details holds longer text with line breaks: Return starts a new line, ⌘Return saves.
-- **Delete** in the sidebar asks before it ends an incognito session that has messages.
+- **Delete** in the list of conversations asks before it ends an incognito session that has messages.
+### Removed
+- The Board coordinator. Triage is beside the board and changes it. Its old conversations stay on disk and out of History.
+- The task card above the chat's input; the row in the list does the same.
 ### Fixed
 - "Runs out in" counted made-up costs of self-tests. It now goes by the record of every turn, and the daily totals file is no longer used.
 - An approval shows the whole change, also several edits at once and notebook cells. It used to cut long ones without a word.
 - A note typed in a card's details is kept however they close.
 - A card given to Triage no longer jumps back to **Later** while its message still waits, which invited a second task.
 - A task dropped on **Done** is left alone when git cannot read its changes; it could close without being merged.
-- On a narrow board, a card let go over the coordinator no longer lands on a list hidden under it.
-- The coordinator keeps what you typed when its panel closes or moves, and lays out only the newest part of a long chat.
 - A new API key is stored before the old one goes, and is never visible to other programs as a command.
 - Ending one incognito session no longer removes the opened pictures of another.
-- VoiceOver calls the rows of the sidebar buttons.
+- VoiceOver calls the rows of the list buttons.
 
 ## [0.5.3] - 2026-12-31
 ### Added

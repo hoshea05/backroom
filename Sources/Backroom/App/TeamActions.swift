@@ -63,7 +63,7 @@ extension AppStore {
             return sessions[sel] != nil
         case .incognito(let token):
             return incognito.contains(token)
-        case .task, .home, .board, .boardChat:
+        case .task, .home, .board:
             return false
         }
     }
@@ -94,7 +94,7 @@ extension AppStore {
     func projectState(_ id: UUID) -> (state: TaskState, unread: Bool)? {
         let tasks = tasks(in: id, open: true)
         var states = tasks.map(taskState)
-        for (sel, _) in sessions where sel.projectID == id && !sel.isTask && !isBoardChat(sel) { chatState(sel).map { states.append($0) } }
+        for (sel, _) in sessions where sel.projectID == id && !sel.isTask { chatState(sel).map { states.append($0) } }
         for s in [TaskState.needsYou, .proHold, .interrupted, .setupFailed, .working, .settingUp, .waiting] where states.contains(s) { return (s, false) }
         return triageUnread.contains(id) || tasks.contains(where: \.unread) ? (.ready, true) : nil
     }
@@ -194,9 +194,6 @@ extension AppStore {
                 project: p.path, isRepo: GitWorktree.isRepository(p.path), team: teams[id], roles: helpers(in: id),
                 draft: TeamStore.draftFile(id), current: teams[id] == nil ? nil : file, language: Coordinator.language,
                 provider: activeProvider))
-        }
-        if role == .board {
-            return AgentSetup(prompt: BoardCoordinator.prompt(language: Coordinator.language))
         }
         var team = teams[id] ?? ProjectTeam()
         // One of Backroom's own, for a project without such a role.

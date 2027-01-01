@@ -9,6 +9,8 @@ struct ChatView: View {
     let project: Project
     /// The task this conversation works on, shown above it.
     var taskID: UUID? = nil
+    /// A thread, in the panel beside the project's chat.
+    var inPanel = false
     @State private var draft = ""
     @State private var inputHeight: CGFloat = 30
     @State private var attachments: [Attachment] = []
@@ -25,6 +27,9 @@ struct ChatView: View {
     private var isMain: Bool { session.role == .triage }
 
     private var theme: AppTheme { .of(colorScheme) }
+    /// The side chat and the details belong to one of the conversations on screen.
+    private var isShown: Bool { store.shownSession === session }
+    private var gutter: CGFloat { inPanel ? 18 : 28 }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -48,11 +53,6 @@ struct ChatView: View {
                 }
                 // Also while looking at the changes: the agent waits for the answer.
                 PendingRequest(session: session)
-                if isMain, session.pending.isEmpty { TaskQuestions(projectID: project.id) }
-                if isMain {
-                    TriageTaskCard(projectID: project.id, follow: follow,
-                                   excluded: session.pending.isEmpty ? store.taskWithQuestion(in: project.id)?.id : nil)
-                }
                 if !showChanges { composer }
             }
             .background(GeometryReader { geo in
@@ -60,20 +60,19 @@ struct ChatView: View {
                     .onAppear { columnHeight = geo.size.height }
                     .onChange(of: geo.size.height) { _, h in columnHeight = h }
             })
-            if store.sideChatOpen {
+            if store.sideChatOpen, isShown {
                 Divider()
                 SideChatView(session: session) { store.sideChatOpen = false }
-                    .frame(width: 300)
+                    .frame(width: PanelLayout.sideChat)
+            }
+            if showInspector, isShown {
+                Divider()
+                InspectorView(session: session, project: project)
+                    .frame(width: PanelLayout.details)
+                    .background(theme.inspectorBG)
             }
         }
         .background(ThemedBackground(theme: theme))
-        .inspector(isPresented: $showInspector) {
-            InspectorView(session: session, project: project)
-                .inspectorColumnWidth(min: 220, ideal: 260, max: 480)
-        }
-        .sheet(isPresented: Binding(get: { isMain && store.mergingTask != nil }, set: { if !$0 { store.mergingTask = nil } })) {
-            if let task = store.mergingTask.flatMap(store.task) { MergeSheet(task: task) }
-        }
         .onAppear {
             if let taskID, store.showChangesOf == taskID {
                 showChanges = true
@@ -81,8 +80,9 @@ struct ChatView: View {
             }
             draft = session.draft
             attachments = session.draftAttachments
-            // Focus the input for a new task; leave keyboard focus in the sidebar when browsing.
-            if session.sessionID == nil { focusToken = UUID() }
+            // Ready to write in a new conversation and in a thread; in General the keyboard stays in
+            // the list while browsing.
+            if session.sessionID == nil || inPanel { focusToken = UUID() }
         }
         .onDisappear {
             session.draft = draft
@@ -93,14 +93,14 @@ struct ChatView: View {
             NSApp.dockTile.badgeLabel = nil
         }
         .titleBarMenu(label: "More", systemImage: "ellipsis",
-                      help: "Effort, permissions, details and more") {
+                      help: "Effort, permissions, details and more", front: inPanel) {
             ChatMenu(store: store, session: session, project: project, taskID: taskID)
         }
     }
 
     @ViewBuilder private var conversation: some View {
         ChatTranscript(session: session, project: project, providerName: store.activeProvider.name,
-                       follow: follow)
+                       follow: follow, gutter: gutter)
             .environment(\.incognito, session.incognito)
         if session.contextUsed > ContextGuard.threshold, !session.busy, session.pending.isEmpty {
             ContextGuard(session: session, project: project)
@@ -173,7 +173,7 @@ struct ChatView: View {
                                   onComposing: { composing = $0 })
                         .frame(height: inputHeight)
                     if draft.isEmpty && !composing {
-                        Text(isMain ? "Tell Triage what you want done" : "Message…   ⇧↩ new line · / commands")
+                        Text(isMain ? "Tell Triage what you want done" : taskID != nil ? "Message this thread" : "Message…   ⇧↩ new line · / commands")
                             .foregroundStyle(theme.placeholder)
                             .padding(.leading, 9).padding(.top, 6)
                             .allowsHitTesting(false)
@@ -213,7 +213,7 @@ struct ChatView: View {
             .overlay(RoundedRectangle(cornerRadius: theme.composerRadius).stroke(theme.composerBorder))
         }
         .frame(maxWidth: ChatLayout.width)
-        .padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 14)
+        .padding(.horizontal, gutter).padding(.top, 8).padding(.bottom, 14)
         .frame(maxWidth: .infinity)
     }
 
@@ -400,10 +400,12 @@ private struct ChatMenu: View {
         .pickerStyle(.menu)
         .help(session.mode.help)
         Divider()
-        Button(store.sideChatOpen ? "Close Side Chat  ⌘;" : "Side Chat  ⌘;") { store.toggleSideChat() }
-            .help("Ask something on the side, without adding to this conversation. Each conversation keeps its own thread (⌘;).")
-        Button(showInspector ? "Hide Details" : "Show Details") { showInspector.toggle() }
-            .help("What runs, what it costs, and how full the conversation is")
+        if store.shownSession === session {
+            Button(store.sideChatOpen ? "Close Side Chat  ⌘;" : "Side Chat  ⌘;") { store.toggleSideChat() }
+                .help("Ask something on the side, without adding to this conversation. Each conversation keeps its own thread (⌘;).")
+            Button(showInspector ? "Hide Details" : "Show Details") { showInspector.toggle() }
+                .help("What runs, what it costs, and how full the conversation is")
+        }
         // Triage is the one to talk to; the project's menu still has this.
         if session.incognito == nil, session.role != .triage {
             Button("New Separate Chat") { store.newTask(in: project.id) }

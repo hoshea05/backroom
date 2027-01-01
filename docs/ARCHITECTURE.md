@@ -85,8 +85,8 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   moved aside and never overwritten). It uses the control request `side_question`, so answers come only from the
   conversation's known context, with no tools, and never enter the main conversation. `AppStore` loads the thread
   into `ClaudeSession.side` when a session is attached and saves answers back; deleting a conversation or forgetting
-  a task removes its thread; an incognito session keeps its side chat in memory only. The sidebar has a bubble on
-  every conversation and task row; the thread opens in its own column beside the info panel, and ⌘; and `/btw` act on
+  a task removes its thread; an incognito session keeps its side chat in memory only. In General every row has a
+  bubble for it; the thread opens in its own column beside the info panel, and ⌘; and `/btw` act on
   the current conversation.
 - `TaskStore.swift`: the task record (`~/.claude-ds/backroom-tasks.json`), its states, its model
   choice (`model`: nil = Auto, or `main`/`pro`) and the worktree rules given to the agent. Worktrees
@@ -100,9 +100,12 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
 - `TeamActions.swift`: AppStore's pages, history and roles at work; the Triage prompt gets the active
   provider so it can assign Pro to genuinely hard problems when available (and hold those tasks for the
   owner's OK). `ProjectPage.swift`: a project's setup,
-  notes and Progress tracker (`Selection.home`). `Sidebar.swift`: the project's list (Triage, board, page,
-  tasks). `ProjectTabs.swift`: the row of project tabs above the window; the ⇧⌘P quick-switch list is in
-  `Sidebar.swift` (`ProjectList`).
+  notes and Progress tracker (`Selection.home`). `ContentView.swift` and `PanelLayout.swift`: the window is the
+  project's chat on the left and a panel on the right; `AppStore.selection` alone says what the panel shows: a thread (`isThread`: a
+  task or a separate chat), `.board`, `.home`, or else the list. General has no chat of its own, so its chosen conversation is on the
+  left. `ThreadsPanel.swift`: the panel's tabs and list, grouped like the board (`ThreadGroup`, from `boardRows`).
+  `TaskButtons.swift`: what a row can do; Merge is one click (`mergeNow`), and a question with a few answers is answered there (`ThreadAsk`). `ProjectTabs.swift`: the row of project tabs above the window; the ⇧⌘P quick-switch list is in
+  `ThreadsPanel.swift` (`ProjectList`).
 - `ProjectProgress.swift`: a project's Progress / Notes tracker in `~/.backroom/projects/<id>/progress.json`:
   the owner's notes and one summary per task. `onTurnEnd` gives a `TurnSummary` (`ClaudeSession.swift`,
   `SessionEvents.turnEnded`): `completed` is true only for a normally finished turn (not stopped, failed,
@@ -112,9 +115,9 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   non-self-started turn with a non-empty answer replaces the task's entry (`AppStore.recordProgress`);
   `AppStore.renameProgress` keeps the entry's title in step when the task is renamed or forgotten. Every task
   prompt asks for a short summary in `TaskContext.prompt`. The page lists open tasks by `TaskState.lane` and
-  finished tasks beside the recorded entries; `AppStore.taskLanes` is shared with the sidebar. Typed notes stay
+  finished tasks beside the recorded entries; `AppStore.taskLanes` is shared with the list of threads. Typed notes stay
   in view state and are written after a short pause or when the field is left.
-- `Dispatch.swift`, `DispatchActions.swift`, `TaskCards.swift`: the project's chat, a `ClaudeSession` with the
+- `Dispatch.swift`, `DispatchActions.swift`, `TaskButtons.swift`: the project's chat, a `ClaudeSession` with the
   role `triage` (`Project.triageSession`), which hands out work. It ends a turn with a `backroom-work` block:
   new tasks, messages to open tasks, notes. New tasks wait (`WorkTask.queued`) until there is room
   (`AppStore.atOnce`), the tasks they need are closed, and the owner was there within `aloneMinutes`. When one is
@@ -123,22 +126,18 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   block may carry `"model": "pro"` (guided by the provider-dependent Triage prompt) and keeps it as its model choice.
 - `FollowUp.swift`: Triage speaks up by itself. `watchTasks` looks at the tasks every 20 seconds, without a model, and sends a
   `<backroom-report>` when one made progress, waits for an answer or is silent (`FollowPace`); `DispatchActions` does it when one
-  ends or was cut off. Triage answers `NOTHING-NEW`, which is not shown, when there is nothing to tell.
+  ends or was cut off. Triage answers `NOTHING-NEW`, which is not shown, when there is nothing to tell. `ClaudeSession.about` remembers
+  which tasks such an answer is about; the chat shows their titles above it.
 - `Board.swift`, `BoardMove.swift`, `BoardActions.swift`, `BoardView.swift`: a project's board (`Selection.board`), a kanban whose columns are
-  the sidebar's lanes (Needs you, Working, Next, Later, Done). Any card can be dragged; `BoardMove.of` is the one table of what a
+  the groups of the list of threads (Needs you, Working, Next, Later, Done). Any card can be dragged; `BoardMove.of` is the one table of what a
   drop on a column means (nil: not taken) and `moveOnBoard` does it, so a card's column always follows the real state. A thing
   handed to Triage waits in Next (`AppStore.boardHanded`, not saved) until the turn that read its message ends. The pointer lives in `BoardLift`,
   outside the view's state, so a drag redraws only the lifted card. Tasks are on it by themselves; `board.json` beside the setup holds what is for later, and
   dates. Every card has a stable per-project number (`#N`), kept as `nextNumber` + a UUID map in `board.json` and assigned
   in creation order when an older board is read (`Board.assignNumbers`); the number survives moves and task/item linking, and
   Triage resolves `#N` names in chat and its board block. A card shows its due date only when it has one (red when late),
-  and a docked Board coordinator chat (`BoardChatPanel`, `BoardChat.swift`) sits beside the board or, on narrow windows, below
-  it. The coordinator is its own per-project `ClaudeSession` (`Selection.boardChat`, role `board`) with the prompt
-  `BoardCoordinator.prompt`; its session id is kept in `~/.backroom/projects/<id>/board-chat.json` (`BoardChatStore`), old ids
-  stay out of History, and `boardChatContext` gives every message all cards with `#N`, column, note, dates, role/state/progress
-  and the open tasks. `takeBoardWork` applies only its `board` entries through `takeBoard` (tasks/messages/notes are dropped);
-  it runs on the main model at low effort and never uses Pro. **Clear** (`clearBoardChat`) trashes the old transcript and starts
-  over. An unreadable board file is kept aside when it can be moved, and a failed save is said on the board
+  and opens its thread from its details. The board had a chat of its own up to 0.5.3; `BoardChat.swift` only keeps those old
+  conversations out of History. An unreadable board file is kept aside when it can be moved, and a failed save is said on the board
   (`AppStore.boardProblems`). Triage also changes it through `board` in its block. A date needs the owner's own words (`said`),
   which `Board.isSaid` looks up in their messages.
 - Triage can give a task to a role of the project or to one of `TeamRole.builtIn`. One that only answers and changed no file is closed

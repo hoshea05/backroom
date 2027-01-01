@@ -20,11 +20,10 @@ struct ProjectPage: View {
                 helpersSection
             }
             .frame(maxWidth: 760, alignment: .leading)
-            .padding(.horizontal, 32).padding(.vertical, 28)
+            .padding(.horizontal, 24).padding(.vertical, 22)
             .frame(maxWidth: .infinity)
         }
         .background(ThemedBackground(theme: theme))
-        .modifier(PageToolbar(project: project))
     }
 
     // MARK: Helpers
@@ -576,7 +575,7 @@ private struct ProgressSection: View {
         let state = store.taskStates[t.id] ?? store.taskState(t)
         let what = entry?.what ?? ""
         return Button { store.selection = .task(project: project.id, id: t.id) } label: {
-            rowBody(title: t.title, role: store.activeRole(t), dot: state, unread: t.unread,
+            rowBody(title: t.title, role: store.activeRole(t), dot: state,
                     label: state.label, what: what)
         }
         .buttonStyle(.plain)
@@ -586,14 +585,14 @@ private struct ProgressSection: View {
     private func entryRow(_ e: ProgressEntry) -> some View {
         rowBody(title: e.title.isEmpty ? "Task" : e.title,
                 role: WorkTask.Role(rawValue: e.role.isEmpty ? WorkTask.Role.coder.rawValue : e.role),
-                dot: nil, unread: false, label: "Finished", what: e.what)
+                dot: nil, label: "Finished", what: e.what)
     }
 
-    private func rowBody(title: String, role: WorkTask.Role, dot: TaskState?, unread: Bool,
+    private func rowBody(title: String, role: WorkTask.Role, dot: TaskState?,
                          label: String, what: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                if let dot { TaskDot(state: dot, unread: unread) }
+                if let dot { TaskDot(state: dot) }
                 Text(title).ui(13).foregroundStyle(theme.text).lineLimit(1)
                 RoleTag(role: role)
                 Spacer(minLength: 8)
@@ -933,19 +932,6 @@ private struct DraftCard: View {
                 CodeLine(text: text)
             }
         }
-    }
-}
-
-/// The items that do not belong to one conversation, put at the right end of the app-drawn
-/// title bar. The window title stays the app name.
-struct PageToolbar: ViewModifier {
-    @EnvironmentObject var store: AppStore
-    let project: Project
-
-    func body(content: Content) -> some View {
-        content
-            .titleBarMenu(label: "More", systemImage: "ellipsis",
-                          help: "Weekly report, costs and the manual") { CommonMenu() }
     }
 }
 

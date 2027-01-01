@@ -8,6 +8,7 @@ struct ChatTranscript: View {
     let project: Project
     let providerName: String
     let follow: ScrollFollow
+    var gutter: CGFloat = 28
     @StateObject private var window = ChatWindow()
 
     private var introduction: String {
@@ -49,7 +50,16 @@ struct ChatTranscript: View {
                     }
                     ForEach(blocks[start...]) { block in
                         switch block {
-                        case .single(let item): ItemView(item: item).equatable().id(item.id)
+                        case .single(let item):
+                            if let tasks = session.about[item.id] {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    AboutThreads(tasks: tasks, project: project.id)
+                                    ItemView(item: item).equatable()
+                                }
+                                .id(item.id)
+                            } else {
+                                ItemView(item: item).equatable().id(item.id)
+                            }
                         case .tools(let id, let items):
                             ToolGroupView(items: items, live: session.busy && block.id == blocks.last?.id)
                                 .equatable()
@@ -68,7 +78,7 @@ struct ChatTranscript: View {
                 .background(ScrollWatcher(follow: follow))
                 // A comfortable reading width, centered, like the Claude app.
                 .frame(maxWidth: ChatLayout.width)
-                .padding(.horizontal, 28).padding(.top, 20)
+                .padding(.horizontal, gutter).padding(.top, 20)
                 .frame(maxWidth: .infinity)
             }
             .opensAtBottom()
@@ -114,6 +124,25 @@ struct ChatTranscript: View {
         guard start > 0 else { return }
         follow.holdPlace()
         window.showEarlier(blocks, before: start, weight: \.weight)
+    }
+}
+
+/// Above what Triage says by itself: the threads it is about. A click opens one.
+private struct AboutThreads: View {
+    @EnvironmentObject var store: AppStore
+    /// Their short ids.
+    let tasks: [String]
+    let project: UUID
+
+    var body: some View {
+        let found = store.allTasks.filter { $0.projectID == project && tasks.contains($0.shortID) }
+        ForEach(found) { t in
+            Button { store.selection = .task(project: project, id: t.id) } label: {
+                Text("↳ \(t.title)").ui(12).foregroundStyle(.secondary).lineLimit(1).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Open this thread")
+        }
     }
 }
 

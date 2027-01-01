@@ -1,6 +1,8 @@
 import UniformTypeIdentifiers
 import SwiftUI
 
+/// The window: the project tabs, the project's chat on the left, and the panel with its threads,
+/// board and page on the right. A thread opens in the panel, so the chat stays in view.
 struct ContentView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.colorScheme) private var colorScheme
@@ -8,6 +10,9 @@ struct ContentView: View {
     @State private var alert: String?
     @State private var renaming: RenameTarget?
     @State private var renameText = ""
+    /// The width the owner dragged the panel to; 0 = it follows the window.
+    @AppStorage("panelWidth") private var panelWidth = 0.0
+    @AppStorage("showDetails") private var showDetails = false
 
     enum RenameTarget: Identifiable {
         case project(UUID)
@@ -42,41 +47,7 @@ struct ContentView: View {
             ProjectTabsBar(menu: { projectMenu($0) }) {
                 store.pickingProject = true
             }
-            NavigationSplitView {
-                SidebarView(alert: $alert, renaming: $renaming, renameText: $renameText)
-                    .toolbar(removing: .sidebarToggle)
-            } detail: {
-                if case .task(_, let id) = store.selection, let task = store.task(id) {
-                    TaskPane(task: task).id(id)
-                } else if case .home(let id) = store.selection, let p = store.project(id) {
-                    ProjectPage(project: p).id(id)
-                } else if case .board(let id) = store.selection, let p = store.project(id) {
-                    BoardView(project: p).id(id)
-                } else if let sel = store.selection, case .incognito = sel, let session = store.session(for: sel) {
-                    ChatView(session: session, project: AppStore.general).id(sel)
-                } else if let sel = store.selection, let project = store.project(sel.projectID),
-                   let session = store.session(for: sel) {
-                    if case .claude = sel, let info = store.info(for: sel) {
-                        HStack(spacing: 0) {
-                            ImportedView(session: session, info: info, project: project) {
-                                alert = store.continueClaude(info, in: project.id)
-                            }
-                            if store.sideChatOpen {
-                                Divider()
-                                SideChatView(session: session) { store.sideChatOpen = false }
-                                    .frame(width: 300)
-                            }
-                        }
-                        .id(sel)
-                    } else {
-                        ChatView(session: session, project: project)
-                            .id(sel)
-                    }
-                } else {
-                    ContentUnavailableView("Start a task", systemImage: "square.and.pencil",
-                                           description: Text("Pick a project or General in the tabs above."))
-                }
-            }
+            GeometryReader { geo in split(geo.size.width) }
             .tint(theme.accent)
             .sheet(isPresented: $store.pickingProject) {
                 ProjectList(current: store.page, look: SidebarLook(theme: theme), theme: theme, menu: { projectMenu($0) }) {
@@ -85,6 +56,9 @@ struct ContentView: View {
                     DispatchQueue.main.async { alert = store.addProject() }
                 }
                 .environmentObject(store)
+            }
+            .sheet(isPresented: Binding(get: { store.mergingTask != nil }, set: { if !$0 { store.mergingTask = nil } })) {
+                if let task = store.mergingTask.flatMap(store.task) { MergeSheet(task: task) }
             }
         }
         .background(WindowTheme(theme: theme))
@@ -108,6 +82,98 @@ struct ContentView: View {
         }
         .alert(store.notice ?? "", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) {
             Button("OK") { store.notice = nil }
+        }
+    }
+}
+
+extension ContentView {
+    private var content: PanelLayout.Content {
+        if store.isThread(store.selection) { return .thread }
+        switch store.selection {
+        case .board: return .board
+        case .home: return .page
+        default: return .list
+        }
+    }
+
+    private func split(_ width: CGFloat) -> some View {
+        let content = self.content
+        let extra: CGFloat = store.hasSideChat(store.selection)
+            ? (store.sideChatOpen ? PanelLayout.sideChat + 1 : 0) + (showDetails ? PanelLayout.details + 1 : 0) : 0
+        let inPanel = content == .thread ? extra : 0
+        let sizes = PanelLayout.sizes(width: width, content: content, wanted: CGFloat(panelWidth), chatExtra: extra - inPanel,
+                                      panelExtra: inPanel, full: content == .thread && store.threadFull)
+        return HStack(spacing: 0) {
+            if sizes.chat > 0 {
+                mainChat.frame(width: sizes.chat)
+                if content == .list || content == .thread {
+                    PanelHandle(theme: theme, panel: sizes.panel - inPanel) {
+                        panelWidth = Double(PanelLayout.clamp($0, width: width, extras: extra))
+                    }
+                } else {
+                    Rectangle().fill(theme.dark ? Color(hex: 0x222A3B) : Color.black.opacity(0.08)).frame(width: 1)
+                        .frame(width: PanelLayout.handle)
+                }
+            }
+            panel(content).frame(width: sizes.panel)
+        }
+        .background(ThemedBackground(theme: theme))
+    }
+
+    /// The project's chat, on every page of the project. In General: the conversation that is chosen.
+    @ViewBuilder private var mainChat: some View {
+        if let sel = store.selection, let project = store.project(sel.projectID) {
+            let shown = project.id == AppStore.general.id ? sel : store.chatSelection(project.id)
+            if let session = store.session(for: shown) {
+                conversation(shown, session, project)
+            } else {
+                nothing
+            }
+        } else {
+            nothing
+        }
+    }
+
+    private var nothing: some View {
+        ContentUnavailableView("Start a task", systemImage: "square.and.pencil",
+                               description: Text("Pick a project or General in the tabs above."))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func conversation(_ sel: Selection, _ session: ClaudeSession, _ project: Project, inPanel: Bool = false) -> some View {
+        if case .claude = sel, let info = store.info(for: sel) {
+            ImportedView(session: session, info: info, project: project) {
+                alert = store.continueClaude(info, in: project.id)
+            }
+            .id(sel)
+        } else {
+            // The same conversation keeps its view when it gets its id.
+            ChatView(session: session, project: project, inPanel: inPanel).id(ObjectIdentifier(session))
+        }
+    }
+
+    @ViewBuilder private func panel(_ content: PanelLayout.Content) -> some View {
+        if content == .thread, let sel = store.selection {
+            if case .task(_, let id) = sel, let task = store.task(id) {
+                TaskPane(task: task).id(id)
+            } else if let project = store.project(sel.projectID), let session = store.session(for: sel) {
+                VStack(spacing: 0) {
+                    PanelBar {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(store.info(for: sel)?.title ?? "New separate chat").ui(14, .semibold).lineLimit(1)
+                            Text("Works in the project folder itself").ui(12).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    } actions: {} more: {}
+                    Divider()
+                    conversation(sel, session, project, inPanel: true)
+                }
+            } else {
+                // It is gone: the list is still right.
+                ThreadsPanel(alert: $alert, renaming: $renaming, renameText: $renameText)
+            }
+        } else {
+            ThreadsPanel(alert: $alert, renaming: $renaming, renameText: $renameText)
         }
     }
 }

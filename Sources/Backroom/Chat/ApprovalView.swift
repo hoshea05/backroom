@@ -43,8 +43,7 @@ struct ApprovalView: View {
                     Button("Allow all edits this task") { session.answer(request, allow: true, always: true) }
                 }
                 Button { session.answer(request, allow: true) } label: {
-                    Text(request.toolName == "ExitPlanMode" ? "Approve" : "Allow")
-                        .foregroundStyle(theme.sendIcon)
+                    FilledLabel(request.toolName == "ExitPlanMode" ? "Approve" : "Allow")
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(theme.accent)
@@ -108,7 +107,7 @@ struct QuestionView: View {
                 Button("Skip") { session.skipQuestion(request) }
                 Spacer()
                 Button { submit() } label: {
-                    Text("Send answer").foregroundStyle(answeredAll ? theme.sendIcon : theme.secondary)
+                    if answeredAll { FilledLabel("Send answer") } else { Text("Send answer").foregroundStyle(theme.secondary) }
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(theme.accent)

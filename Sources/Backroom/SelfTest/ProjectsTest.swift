@@ -66,8 +66,8 @@ extension SelfTest {
             // page has already put there (each page owns its entry until it disappears).
             let host = TitleBarMenuHost()
             let ownerA = UUID(), ownerB = UUID()
-            host.show(TitleBarMenuHost.Entry(owner: ownerA, label: "A", systemImage: "ellipsis", help: "", content: AnyView(EmptyView())))
-            host.show(TitleBarMenuHost.Entry(owner: ownerB, label: "B", systemImage: "ellipsis", help: "", content: AnyView(EmptyView())))
+            host.show(TitleBarMenuHost.Entry(owner: ownerA, front: false, label: "A", systemImage: "ellipsis", help: "", content: AnyView(EmptyView())))
+            host.show(TitleBarMenuHost.Entry(owner: ownerB, front: false, label: "B", systemImage: "ellipsis", help: "", content: AnyView(EmptyView())))
             host.hide(owner: ownerA)
             check("a leaving page does not clear the next page's title-bar menu", host.entry?.owner == ownerB)
             host.hide(owner: ownerB)
