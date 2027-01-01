@@ -11,6 +11,8 @@ never rewritten.
 - It thinks more by default: **Effort → Auto** is High, and Max for work that is clearly hard. It was Low and High.
 - It is interrupted less: a stretch of work may change 400 lines instead of 150, and time without a changed file no longer
   makes it stop and check itself.
+- How long the balance lasts is told in hours of work, not days: a range from a busy hour to an average one, and by the
+  speed of the last half hour while money goes faster than usual.
 - Compacting a long conversation keeps your requests, decisions and rules first, and what is still open.
 - **Merge** also removes the task's branch, once the base branch has everything on it. A branch with more on it stays, and
   Backroom says so. Branches of tasks merged earlier are not touched.
@@ -20,7 +22,7 @@ never rewritten.
 - The note in a card's details holds longer text with line breaks: Return starts a new line, ⌘Return saves.
 - **Delete** in the sidebar asks before it ends an incognito session that has messages.
 ### Fixed
-- Self-tests no longer add made-up costs to the daily spend behind "how long the balance lasts".
+- "Runs out in" counted made-up costs of self-tests. It now goes by the record of every turn, and the daily totals file is no longer used.
 - An approval shows the whole change, also several edits at once and notebook cells. It used to cut long ones without a word.
 - A note typed in a card's details is kept however they close.
 - A card given to Triage no longer jumps back to **Later** while its message still waits, which invited a second task.
