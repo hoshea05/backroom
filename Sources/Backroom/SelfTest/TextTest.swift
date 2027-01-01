@@ -74,61 +74,26 @@ extension SelfTest {
         p.mainPrice = .init(cacheHit: 1, input: 10, output: 100)
         let used = ProviderCall.usage(["input_tokens": 500_000, "cache_creation_input_tokens": 500_000, "cache_read_input_tokens": 1_000_000, "output_tokens": 100_000])
         check("helper calls have a price", abs(p.charge(["x": used], for: ChargeSource(kind: .title)) - 21) < 0.001, "\(p.charge(["x": used], for: ChargeSource(kind: .title)))")
-        // Balance ETA: the faster of today's pace and the window average, else the session pace.
-        let etaCases: [(String, Double, Double, Double, UsageLog.Pace?, String?, String?)] = [
-            ("today", 12.5, 0.4, 180.0, UsageLog.Pace(perDay: 2.0, days: 1), "~6d 6h", "at ¥2.00/day (today's pace)"),
-            ("average", 12.5, 0.4, 180.0, UsageLog.Pace(perDay: 1.5, days: 4, averagePerDay: 1.5),
-             "~8d 8h", "at ¥1.50/day (4-day avg)"),
-            ("burst day", 12.5, 0.4, 180.0,
-             UsageLog.Pace(perDay: 4.0, days: 6, todayPerDay: 4.0, averagePerDay: 1.5, usesToday: true),
-             "~3d 3h", "at ¥4.00/day (today's pace) · ¥1.50/day 6-day avg"),
-            ("this session", 12.5, 0.4, 180.0, nil as UsageLog.Pace?, "~1h 33m active", "at this session's pace (¥8.00/h active)"),
-            ("nothing known", 12.5, 0.0, 0.0, nil as UsageLog.Pace?, nil as String?, nil as String?),
-            ("small balance", 0.3, 0.4, 180.0, UsageLog.Pace(perDay: 2.0, days: 1), "~3h 36m", "at ¥2.00/day (today's pace)"),
-        ]
-        for (name, balance, cost, active, pace, wantText, wantDetail) in etaCases {
-            let eta = UsageLog.eta(balance: balance, sessionCost: cost, activeSeconds: active, pace: pace)
-            check("the balance lasts: \(name)", eta?.text == wantText && eta?.detail == wantDetail,
-                  "\(eta?.text ?? "nil") | \(eta?.detail ?? "nil")")
+        // How long the balance lasts: hours of work, by the spread of what they cost.
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func spent(_ cost: Double, hoursAgo: Double, minutes: Double = 10, deepSeek: Bool = true) -> TurnRecord {
+            let end = now.addingTimeInterval(-hoursAgo * 3600)
+            return TurnRecord(start: end.addingTimeInterval(-minutes * 60), end: end, kind: .turn, provider: "x", deepSeek: deepSeek,
+                              use: [.init(model: "m", out: 1, cost: cost)])
         }
-        // Daily pace: a burst today outruns the window average; the first hour skips today's
-        // rate; zero or out-of-window data gives no pace.
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "en_US_POSIX")
-        df.dateFormat = "yyyy-MM-dd HH:mm"
-        let noon = df.date(from: "2026-12-18 12:00") ?? Date()
-        let early = df.date(from: "2026-12-18 00:20") ?? Date()
-        var burstDays: [String: Double] = ["2026-12-18": 5.0]
-        for d in 12...17 { burstDays["2026-12-\(d)"] = 1.0 }
-        let burst = UsageLog.pace(now: noon, window: 7, days: burstDays)
-        let burstAvg = 11.0 / 6.5
-        check("burst day uses today's pace", burst?.days == 7 && burst?.usesToday == true
-              && abs((burst?.perDay ?? 0) - 10.0) < 1e-9
-              && abs((burst?.todayPerDay ?? 0) - 10.0) < 1e-9
-              && abs((burst?.averagePerDay ?? 0) - burstAvg) < 1e-9, "\(String(describing: burst))")
-        let burstETA = UsageLog.eta(balance: 12.5, sessionCost: 0, activeSeconds: 0, pace: burst)
-        check("burst day detail names both rates", burstETA?.text == "~1d 6h"
-              && burstETA?.detail == "at ¥10.00/day (today's pace) · ¥1.69/day 7-day avg",
-              "\(burstETA?.text ?? "nil") | \(burstETA?.detail ?? "nil")")
-        var earlierDays = burstDays
-        earlierDays.removeValue(forKey: "2026-12-18")
-        let steady = UsageLog.pace(now: noon, window: 7, days: earlierDays)
-        let steadyAvg = 6.0 / 6.5
-        check("when today is slower the window average answers", steady?.usesToday == false
-              && steady?.todayPerDay == 0 && abs((steady?.perDay ?? 0) - steadyAvg) < 1e-9,
-              "\(String(describing: steady))")
-        let floorPace = UsageLog.pace(now: early, window: 7, days: burstDays)
-        let floorAvg = 11.0 / (6.0 + 20.0 / 1440.0)
-        check("first hour skips today's rate", floorPace?.usesToday == false && floorPace?.todayPerDay == nil
-              && abs((floorPace?.perDay ?? 0) - floorAvg) < 1e-9, "\(String(describing: floorPace))")
-        let floorETA = UsageLog.eta(balance: 12.5, sessionCost: 0, activeSeconds: 0, pace: floorPace)
-        check("first hour explains the window average", floorETA?.detail == "at ¥1.83/day (7-day avg)",
-              floorETA?.detail ?? "nil")
-        check("first day in the first hour falls back to the session",
-              UsageLog.pace(now: early, window: 7, days: ["2026-12-18": 2.0]) == nil)
-        check("zero data gives no pace", UsageLog.pace(now: noon, window: 7, days: [:]) == nil
-              && UsageLog.pace(now: noon, window: 7, days: ["2026-12-18": 0]) == nil
-              && UsageLog.pace(now: noon, window: 7, days: ["2026-11-01": 9]) == nil)
+        let quiet = (1...9).map { spent(1, hoursAgo: Double($0) * 5 + 0.5) } + [spent(11, hoursAgo: 60.5)]
+        let calm = Outlook(quiet, now: now)
+        check("the balance counts hours of work", calm?.average == 2 && calm?.dearest == 11 && calm?.current == nil, "\(String(describing: calm))")
+        check("as a range from busy to average", calm?.text(balance: 40)?.short == "≈ 20–40 h of work" || calm?.text(balance: 40)?.short == "≈ 20 h of work",
+              calm?.text(balance: 40)?.short ?? "nil")
+        let burst = Outlook(quiet + [spent(10, hoursAgo: 0.1)], now: now)
+        check("a burst counts by its own speed", abs((burst?.current ?? 0) - 20) < 0.001 && burst?.text(balance: 30)?.short == "≈ 1.5 h at this speed"
+              && burst?.text(balance: 30)?.low == true && burst?.text(balance: 10)?.short == "≈ 30 min at this speed", "\(String(describing: burst))")
+        let spread = Outlook((1...5).map { spent(3, hoursAgo: Double($0) * 10, minutes: 180) }, now: now)
+        check("a long turn is spread over its hours", abs((spread?.average ?? 0) - 1) < 0.35 && spread?.current == nil, "\(String(describing: spread))")
+        check("other providers and single turns say nothing", Outlook([spent(5, hoursAgo: 3)], now: now) == nil
+              && Outlook((1...9).map { spent(1, hoursAgo: Double($0) * 5, deepSeek: false) }, now: now) == nil
+              && calm?.text(balance: 0) == nil)
 
         // Paths.
         let text = Data("/x/foobar /x/foo-2 /x/foo/a \"/x/foo\" 在/x/foo里".utf8)

@@ -24,7 +24,10 @@ extension SelfTest {
         // Reading a proposal.
         let text = "I would do this.\n\n```backroom-plan\n{\"parts\":[{\"title\":\"One\",\"files\":[\"src/a.txt\",\"docs/\",\"t/*.md\"],\"effort\":\"high\"},{\"title\":\" \"},{\"title\":\"Two\"}]}\n```"
         let parts = TaskPlan.parse(text) ?? []
-        check("reads a plan", parts.map(\.title) == ["One", "Two"] && parts[0].effort == .high && parts[1].effort == .low, "\(parts)")
+        let limit = WorkLimit()
+        check("time counts only once a file has changed", limit.used(seconds: 600, lines: 0) < 0.8 && limit.used(seconds: 600, lines: 1) > 1
+              && limit.used(seconds: 1800, lines: 0) >= 1 && limit.used(seconds: 0, lines: 400) >= 1)
+        check("reads a plan", parts.map(\.title) == ["One", "Two"] && parts[0].effort == .max && parts[1].effort == .high, "\(parts)")
         check("a plan is not shown as data", TaskPlan.visible(text) == "I would do this." && TaskPlan.visible(String(text.dropLast(20))) == "I would do this."
               && TaskPlan.visible("```backroom-plan\n{oops\n```").contains("oops") && TaskPlan.visible("```swift\nx\n```") == "```swift\nx\n```")
         if let p = parts.first {
@@ -77,7 +80,7 @@ extension SelfTest {
           *"Checkpoint from Backroom"*) echo checkpoint >> $log; end;;
           *"why"*) echo '{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"because"}],"usage":{"input_tokens":1}}}'; end;;
           *"go long"*)
-            lines=$(printf 'x\\n%.0s' $(seq 1 400))
+            lines=$(printf 'x\\n%.0s' $(seq 1 900))
             say '{"type":"assistant","message":{"id":"m3","content":[{"type":"tool_use","id":"w1","name":"Write","input":{"file_path":"/x/b.txt","content":"'"$lines"'"}}],"usage":{"input_tokens":1}}}';;
           esac
         done
@@ -108,14 +111,14 @@ extension SelfTest {
             guard let t = store.task(id), let s = store.taskSession(id) else { finish() }
             let log = (t.worktree as NSString).deletingLastPathComponent + "/log-" + (t.worktree as NSString).lastPathComponent + ".txt"
             check("nothing was changed yet", read(t.worktree + "/a.txt") == "(missing)")
-            check("the thinking depth is an option", read(log).hasPrefix("--effort low\nenv none"), read(log))
+            check("the thinking depth is an option", read(log).hasPrefix("--effort high\nenv none"), read(log))
 
             store.startPart(id)
             await wait("a part ends in a review") { plan()?.state == .review && idle() }
             check("the check failed once and was repaired", read(log).contains("fix") && plan()?.result?.check?.ok == true
                   && plan()?.result?.check?.output.contains("checking") == true && plan()?.failures == 0, "\(String(describing: plan()))")
             check("the next part did not start", plan()?.current == 0 && read(t.worktree + "/b.txt") == "(missing)")
-            check("each part has its own thinking depth", read(log).contains("\"effortLevel\":\"high\"\n") && s.thinking == .high, read(log))
+            check("a repair gets more thought", read(log).contains("\"effortLevel\":\"max\"\n") && s.thinking == .max, read(log))
             check("one process", read(log).components(separatedBy: "--effort").count == 2, read(log))
             let seen = plan()?.result
             s.send("why", effort: s.effort, provider: provider)
@@ -142,7 +145,7 @@ extension SelfTest {
             s.limitTick = 0.1
             s.limitGrace = 0.5
             s.send("go long", effort: s.effort, provider: provider)
-            await wait("a part that gets too long is stopped") { plan()?.state == .review && idle() && plan()?.result?.stopped?.contains("150 lines") == true }
+            await wait("a part that gets too long is stopped") { plan()?.state == .review && idle() && plan()?.result?.stopped?.contains("400 lines") == true }
             check("after it was asked to wrap up", read(log).hasSuffix("wrap-up\ninterrupted\n"), read(log))
             await s.stopAndWait()
 

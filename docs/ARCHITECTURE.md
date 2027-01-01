@@ -9,8 +9,7 @@ Backroom.app (SwiftUI)
        --append-system-prompt <how to work, plus the worktree rules in a task>
        --system-prompt-snapshot off     (if known: a resumed conversation would keep its old prompt)
        --settings <provider json>       (base URL, models, key helper of the active provider)
-       --model <main model, or the Pro model when the task's Model choice / thinking depth routes
-                it to Pro, or the agent asked for Pro for a hard step>
+       --model <main model, or the Pro model when the owner chose it>
                                         (a resumed conversation would keep its old model)
        --effort <low|high|max>          (first thinking depth; later changed with apply_flag_settings)
        --agents <json>                  (the project's sub-agents, if it has a setup)
@@ -64,7 +63,7 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   re-joins `parentUuid` links over dropped lines, and replaces block types the DeepSeek
   endpoint rejects (e.g. `tool_reference`) with a text note.
 - `SettingsView.swift`: General and Providers tabs.
-- `UsageLog.swift`: daily spend history and the balance ETA (the faster of today's run rate, skipped in the first hour, and the recent daily average). `Provider.charge` adds both turns and the small calls of `ProviderCall`.
+- `Outlook.swift`: how long the balance lasts, in hours of work, from `TurnLog`'s last 14 days: a range from a busy hour to an average one, or the speed of the last 30 minutes when that is faster. `OutlookModel.shared.text(balance:)` is what views show.
 - `TurnLog.swift`: every charge as one line in `~/.claude-ds/backroom-turns/<month>.jsonl`: time, kind, project and session id,
   tokens per model, cost; no text. `Bill.swift`: reads DeepSeek's export (`amount-*.csv` and `cost-*.csv`, one row per hour, model
   and key; no single requests), keeps it as `bill-<month>.json` beside it, and `BillCheck` compares both. A turn's `start` to
@@ -148,7 +147,7 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
 - `Incognito.swift`: incognito sessions in General (`Selection.incognito`). Claude Code runs with
   `--no-session-persistence`, without auto memory and with a temporary folder of its own, which is deleted at
   the end. There is nothing to resume, so the process is never replaced: a new provider or **Stops** waits for
-  the next session. AppStore writes nothing down about it except its cost in `UsageLog` and `TurnLog` (as `incognito`, without an id).
+  the next session. AppStore writes nothing down about it except its cost in `TurnLog` (as `incognito`, without an id).
 - `TaskView.swift`: task page and header (with the Model picker). `ClaudeFlags.swift`: which newer options the
   installed Claude Code knows.
 - `SelfTest/`: checks without a person, against a fake Claude Code
@@ -166,12 +165,11 @@ Changing Effort or provider restarts the process on the same session, so the nex
 turn uses the new setting without losing the conversation.
 
 Model routing: `ModelChoice` (Auto by default, Main, Pro) picks the starting tier through
-`ModelChoice.tier(thinking:provider:)`, gated by `Provider.canUsePro`. Auto is conservative: only
-High or Max thinking (clearly hard work; also a Pro task Triage assigns) goes to Pro, while
-Low stays on the main model; Main and Pro pin the task. `WorkTask.model` stores the task's choice
+`ModelChoice.tier(provider:)`, gated by `Provider.canUsePro`. Auto is the main model, also for hard
+work, which gets Max thinking instead of `Thinking.usual` (High). `WorkTask.model` stores the task's choice
 (nil = Auto); Triage sets it from `"model"` in its `backroom-work` block, the task header and the
 … menu let the owner change it, and `ClaudeSession.setModelChoice` applies the next start without
-cutting off a working turn. Triage is told to assign Pro only to genuinely hard problems and is
+cutting off a working turn. Triage is told to assign Pro only when the owner asks for it and is
 given the cost ratio (`Provider.proCostRange`, read from the prices); a Pro task it hands out is
 held as `WorkTask.proHold` — shown as **Allow Pro?** — until the owner answers (`AppStore.holdsForPro`,
 `answerProHold`; Settings → General → Ask before Triage starts a task on Pro). On any other provider
@@ -179,7 +177,7 @@ or without a Pro model every choice uses the main model. The info panel shows th
 through `ClaudeSession.shownModel` (the running tier while alive, the routed tier otherwise).
 Incognito sessions cannot be restarted and get no switching rule.
 
-Model switching: when the provider can use Pro, the Effort protocol tells the agent it may ask
+Model switching: where the owner chose Pro, the Effort protocol tells the agent it may ask
 for the Pro model for a genuinely hard step by ending a message (with no tool call) with
 `<backroom-model>pro</backroom-model>`, and return to the main model the same way with
 `<backroom-model>main</backroom-model>`. `ClaudeSession` hides these marks in the chat
@@ -187,7 +185,7 @@ for the Pro model for a genuinely hard step by ending a message (with no tool ca
 the same session with `--model` set to the requested tier and sends a hidden continuation
 prompt, so the agent goes on without the owner typing. A restart the agent did not ask for
 (settings or model choice changed, process stopped) goes back to the conversation's starting
-tier (Pro for a Pro task or hard Auto work, main otherwise). On any other provider, or without a
+tier (Pro where the owner chose it, main otherwise). On any other provider, or without a
 Pro model, no rule is shown and no switch is made. A hard sub-agent can use the Pro model by
 passing `model: "opus"` to the Agent tool (the provider's opus slot is
 `ANTHROPIC_DEFAULT_OPUS_MODEL`).

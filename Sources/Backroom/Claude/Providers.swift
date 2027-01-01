@@ -67,8 +67,7 @@ struct Provider: Identifiable, Codable, Hashable {
     }
 
     /// What `usage` (tokens per model, as Claude Code reports them) costs right now. Also goes into
-    /// the log behind "how long the balance lasts", which is only about DeepSeek's
-    /// (UsageLog), and into the record of every turn (TurnLog).
+    /// the record of every turn (TurnLog), from which `Outlook` tells how long the balance lasts.
     func charge(_ usage: UsageMeter.Usage, for source: ChargeSource) -> Double {
         let now = Date(), rate = offPeakHalfPrice ? Pricing.multiplier(at: now) : 1
         let use = usage.sorted { $0.key < $1.key }.map { model, u in
@@ -80,7 +79,6 @@ struct Provider: Identifiable, Codable, Hashable {
         let deepSeek = baseURL.contains("api.deepseek.com")
         let record = TurnRecord(start: min(source.start, now), end: now, kind: source.kind, project: source.project,
                                 session: source.session, provider: name, deepSeek: deepSeek, use: use)
-        if deepSeek { UsageLog.add(record.cost) }
         TurnLog.add(record)
         return record.cost
     }

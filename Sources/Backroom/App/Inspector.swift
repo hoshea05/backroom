@@ -6,6 +6,7 @@ struct InspectorView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var session: ClaudeSession
     let project: Project
+    @ObservedObject private var outlook = OutlookModel.shared
     @State private var balance: BalanceInfo?
     @State private var loadingBalance = false
     @State private var showAllOutputs = false
@@ -44,23 +45,17 @@ struct InspectorView: View {
                                 .buttonStyle(.borderless).help("Refresh balance")
                         }
                         if let cny = balance?.cny {
-                            let eta = UsageLog.eta(balance: cny, sessionCost: session.costCNY,
-                                                   activeSeconds: session.activeSeconds,
-                                                   pace: UsageLog.pace())
-                            HStack(alignment: .firstTextBaseline) {
-                                Text("Est. runs out in").foregroundStyle(.secondary)
-                                Spacer()
-                                VStack(alignment: .trailing, spacing: 2) {
-                                    Text(eta?.text ?? "–").monospacedDigit()
-                                    if let detail = eta?.detail {
-                                        Text(detail).ui(12).foregroundStyle(.secondary)
-                                    }
+                            let left = outlook.text(balance: cny)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(alignment: .firstTextBaseline) {
+                                    Text("Lasts").foregroundStyle(.secondary)
+                                    Spacer()
+                                    Text(left?.short ?? "–").monospacedDigit().foregroundStyle(left?.low == true ? .orange : .primary)
                                 }
+                                if let detail = left?.detail { Text(detail).ui(12).foregroundStyle(.secondary) }
                             }
                             .ui(13)
-                            .help(eta == nil
-                                  ? "Shows after the first completed task (needs a little spend history)."
-                                  : "Estimated time until the balance runs out, at whichever is faster: today's spending pace or your recent daily average. Display only — no limit is enforced.")
+                            .help(left == nil ? "Shows after a few hours of work." : "How much work the balance is enough for, from what work has cost lately.")
                         }
                     }
                     if session.tokensIn + session.tokensCached + session.tokensOut > 0 {

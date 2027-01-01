@@ -9,7 +9,7 @@ struct TaskPlan: Codable, Equatable {
         var files: [String] = []
         /// How to tell that it is finished.
         var done = ""
-        var effort = Thinking.low
+        var effort = Thinking.usual
         /// What the agent said it did when the part ended. Optional so older saved plans still read.
         var summary: String? = nil
 
@@ -126,9 +126,9 @@ struct TaskPlan: Codable, Equatable {
         - \(wait ? "Anything larger" : "Larger work"): first only read. Then change nothing and end your turn with 2-6 lines about your approach and the plan:
           \(fence)
           {"parts": [{"title": "short, in the owner's language", "files": ["paths it changes or creates, tests too"],
-                      "done": "how to tell it is finished", "effort": "low"}]}
+                      "done": "how to tell it is finished", "effort": "normal"}]}
           ```
-          Use 1 to 5 parts that each leave the project working, the riskiest assumption first. "effort" is "low" for normal
+          Use 1 to 5 parts that each leave the project working, the riskiest assumption first. "effort" is "normal" for most
           work and "high" only for a part that is hard to get right.
         - \(wait ? "Backroom shows the plan. The owner starts each part, and you get it as a message."
              : "Do not ask whether the plan is fine. Backroom gives you one part after the other as a message.") Do that part only and change only its
@@ -182,7 +182,7 @@ struct TaskPlan: Codable, Equatable {
             guard let title = (p["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return nil }
             return Part(title: title, files: (p["files"] as? [String] ?? []).filter { !$0.isEmpty },
                         done: p["done"] as? String ?? "",
-                        effort: ["high", "max"].contains(p["effort"] as? String) ? .high : .low)
+                        effort: ["high", "max"].contains(p["effort"] as? String) ? .max : .usual)
         }
         return parts.isEmpty ? nil : parts
     }

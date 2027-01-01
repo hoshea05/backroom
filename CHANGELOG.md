@@ -6,6 +6,14 @@ never rewritten.
 
 ## [Unreleased]
 ### Changed
+- **Model → Auto** stays on the main model, also for hard work. It used to move to the Pro model as soon as it had to think
+  more, which on DeepSeek is now the older, dearer and for most coding weaker one. Pro is used where you choose it.
+- It thinks more by default: **Effort → Auto** is High, and Max for work that is clearly hard. It was Low and High.
+- It is interrupted less: a stretch of work may change 400 lines instead of 150, and time without a changed file no longer
+  makes it stop and check itself.
+- How long the balance lasts is told in hours of work, not days: a range from a busy hour to an average one, and by the
+  speed of the last half hour while money goes faster than usual.
+- Compacting a long conversation keeps your requests, decisions and rules first, and what is still open.
 - The window works like a project page with threads. The sidebar is gone: Triage is always on the left, and a panel on the right has
   **Threads**, **Board** and **Project**. Threads are grouped by what they need: Needs you, Working, Next, Later, Done. A click
   opens a thread in the panel, where you see each step and can write to it, and Triage stays beside it. The line between them can be dragged.
@@ -26,6 +34,7 @@ never rewritten.
 - The Board coordinator. Triage is beside the board and changes it. Its old conversations stay on disk and out of History.
 - The task card above the chat's input; the row in the list does the same.
 ### Fixed
+- "Runs out in" counted made-up costs of self-tests. It now goes by the record of every turn, and the daily totals file is no longer used.
 - An approval shows the whole change, also several edits at once and notebook cells. It used to cut long ones without a word.
 - A note typed in a card's details is kept however they close.
 - A card given to Triage no longer jumps back to **Later** while its message still waits, which invited a second task.

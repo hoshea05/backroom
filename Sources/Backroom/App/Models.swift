@@ -131,6 +131,8 @@ enum ProjectStore {
 /// How deep the model thinks. DeepSeek knows these three; it takes "medium" for "high".
 enum Thinking: String, Codable, CaseIterable {
     case low, high, max
+    /// What work gets unless something says otherwise. Only Backroom's own small talk uses less.
+    static let usual = Thinking.high
     var label: String { rawValue.capitalized }
     var raised: Thinking { self == .low ? .high : .max }
 }
@@ -157,8 +159,8 @@ enum Effort: String, CaseIterable, Identifiable {
     }
 
     /// Appended to Claude Code's system prompt. Subagents default to the fast model.
-    /// On DeepSeek with a Pro model set, the agent also learns how to ask for the Pro model for
-    /// a hard step and how to return to the main model.
+    /// With `provider` (only when the owner chose Pro), the agent also learns how to move between the
+    /// Pro model and the main one.
     func protocolText(inTask: Bool, limit: WorkLimit, provider: Provider? = nil, tier: ModelTier = .main) -> String {
         let asking = self == .natural ? """
         HOW YOU WORK (set by the owner in the Backroom app). Be like a capable colleague:
@@ -167,7 +169,7 @@ enum Effort: String, CaseIterable, Identifiable {
         - Ask when the answer changes the result and you cannot find it yourself: approaches with really different outcomes, an
           unclear goal, or something very complex or hard to take back. Ask once, with the AskUserQuestion tool: 2-4 concrete
           options, recommended first, each with its trade-off.
-        - Do not run in the wrong direction for long. After about \(limit.minutes) minutes or \(limit.lines) changed lines Backroom asks you
+        - Do not run in the wrong direction for long. After about \(limit.minutes) minutes of changing files, or \(limit.lines) changed lines, Backroom asks you
           to stop and check yourself. If you notice earlier that something does not fit, stop and say so.
         """ : """
         HOW YOU WORK (set by the owner in the Backroom app). The owner wants to see every part before the next one:
@@ -246,7 +248,7 @@ enum ModelTier: String, Codable {
     case main, pro
 }
 
-/// An agent asks for the other model by ending its message with a mark on a line of its own:
+/// Where the owner chose Pro, an agent asks for the other model by ending its message with a mark on a line of its own:
 /// `<backroom-model>pro</backroom-model>` or `<backroom-model>main</backroom-model>`.
 /// Backroom hides the mark in the chat and continues the same session on that model.
 enum ModelSwitch {
@@ -292,8 +294,10 @@ enum ModelSwitch {
     }
 }
 
-/// Which model a task or conversation runs on: Auto sends clearly hard work (High or Max
-/// thinking, complex Triage tasks) to the provider's Pro model, while Main and Pro pin it.
+/// Which model a task or conversation runs on. Auto is the main model, also for hard work, which
+/// gets more thought instead: DeepSeek's Pro model is older than its main one, weaker at most coding
+/// and several times dearer (checked 2027-01-01), and a switch makes it read everything again.
+/// Look at this again when a newer Pro model comes out.
 /// On a provider without a usable Pro model (`Provider.canUsePro`) every choice uses Main.
 enum ModelChoice: String, Codable, CaseIterable, Identifiable {
     case auto, main, pro
@@ -309,21 +313,15 @@ enum ModelChoice: String, Codable, CaseIterable, Identifiable {
 
     var help: String {
         switch self {
-        case .auto: return "Clearly hard work (High or Max thinking) uses the Pro model; ordinary work stays on Main."
+        case .auto: return "Uses the main model, and thinks more about hard work."
         case .main: return "Always starts on the main model."
         case .pro: return "Starts on the Pro model when the provider has one."
         }
     }
 
-    /// The tier a conversation with this choice and thinking depth starts on. Auto is
-    /// conservative: only High or Max thinking (clearly hard work) goes to Pro; Low stays on Main.
-    func tier(thinking: Thinking, provider: Provider) -> ModelTier {
-        guard provider.canUsePro else { return .main }
-        switch self {
-        case .main: return .main
-        case .pro: return .pro
-        case .auto: return thinking == .low ? .main : .pro
-        }
+    /// The tier a conversation with this choice starts on.
+    func tier(provider: Provider) -> ModelTier {
+        self == .pro && provider.canUsePro ? .pro : .main
     }
 
     /// Reads the choice Triage writes in a task (`"pro"`, `"main"`, `"auto"`; `"opus"` = Pro).
@@ -340,7 +338,9 @@ enum ModelChoice: String, Codable, CaseIterable, Identifiable {
 /// How long one stretch of work may get before Claude has to hand back.
 struct WorkLimit: Equatable {
     var minutes = 8
-    var lines = 150
+    var lines = 400
+    /// How long it may read, build or test without changing a file: there is nothing to check yet.
+    var quietMinutes = 30
     /// Sub-agents it may start; each one reads the files again and costs accordingly.
     var agents = 1
     /// What Claude is told shortly before the limit.
@@ -348,11 +348,13 @@ struct WorkLimit: Equatable {
 
     /// Time or lines used, as a share of what is allowed.
     func used(seconds: Double, lines changed: Int) -> Double {
-        Swift.max(seconds / Double(minutes * 60), Double(changed) / Double(lines))
+        Swift.max(seconds / Double(time(changed) * 60), Double(changed) / Double(lines))
     }
 
+    private func time(_ changed: Int) -> Int { changed == 0 ? Swift.max(minutes, quietMinutes) : minutes }
+
     func reason(seconds: Double, lines changed: Int) -> String {
-        seconds >= Double(minutes * 60) ? "it took longer than \(minutes) minutes" : "it changed more than \(lines) lines"
+        seconds >= Double(time(changed) * 60) ? "it took longer than \(time(changed)) minutes" : "it changed more than \(lines) lines"
     }
 }
 

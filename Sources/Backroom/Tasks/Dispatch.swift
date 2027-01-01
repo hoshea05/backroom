@@ -124,11 +124,8 @@ enum Coordinator {
             if p.canUsePro {
                 let cost = p.proCostRange ?? "several times"
                 modelRule = """
-                - MODEL: Leave "model" out (Auto, on \(p.mainName)) for ordinary work: UI or layout changes, docs, tests, reviews, broad but
-                  straightforward multi-file edits and any task with a clear spec do well on the main model. Add "model": "pro" (Pro model:
-                  \(p.proName)) ONLY for a genuinely hard problem: a tricky bug with an unclear cause, concurrency or performance work, a
-                  security-sensitive change, or a deep design with real trade-offs. Pro costs about \(cost) the main model per token (half
-                  price off-peak). When unsure, leave it out. The owner can change it in the task's thread.
+                - MODEL: Leave "model" out: every task runs on \(p.mainName), also hard ones, which get more thought there. Add "model": "pro"
+                  only when the owner asks for the Pro model (\(p.proName)) in so many words. It is older and costs about \(cost) as much.
                 """
             } else {
                 modelRule = """

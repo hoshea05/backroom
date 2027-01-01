@@ -77,7 +77,7 @@ extension AppStore {
         s.effort = effort
         connect(s)
         s.judgeDepth = { [weak self, weak s] text in
-            guard let provider = s?.startedProvider ?? self?.activeProvider else { return .low }
+            guard let provider = s?.startedProvider ?? self?.activeProvider else { return .usual }
             return await DepthJudge.judge(text, provider: provider)
         }
         s.onIdle = { [weak self, weak s] in if let s { self?.checkpoint(s) } }
