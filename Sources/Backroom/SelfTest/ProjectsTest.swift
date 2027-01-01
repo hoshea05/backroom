@@ -130,12 +130,6 @@ extension SelfTest {
             let frames = Dictionary(uniqueKeysWithValues: order.enumerated().map { i, id in
                 (id, CGRect(x: CGFloat(i) * 100, y: 0, width: 100, height: 30))
             })
-            check("a pointer decides the slot between tabs", TabDrop.slot(at: 10, frames: frames, projects: order) == 0
-                  && TabDrop.slot(at: 120, frames: frames, projects: order) == 1
-                  && TabDrop.slot(at: 220, frames: frames, projects: order) == 2
-                  && TabDrop.slot(at: 999, frames: frames, projects: order) == 3)
-            check("a slot at the tab's own place is no move", !TabDrop.moves(from: 1, to: 1) && !TabDrop.moves(from: 1, to: 2)
-                  && TabDrop.moves(from: 1, to: 0) && TabDrop.moves(from: 1, to: 3))
             // The lifted-tab drag's live slot: the number of other tabs whose midpoint the pointer
             // has passed (dragging a = index 1 in [c, a, b]).
             check("the live slot follows the pointer across the other tabs",

@@ -249,8 +249,8 @@ struct MergeSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(conflicts.isEmpty ? "Merge into \(task.baseBranch)" : "This task conflicts with \(task.baseBranch)").ui(16, .semibold)
             if conflicts.isEmpty {
-                Text("All changes of this task become one commit on \(task.baseBranch). The task closes and its folder is removed; "
-                     + "its branch stays. Nothing is pushed.")
+                Text("All changes of this task become one commit on \(task.baseBranch). The task closes and its folder and branch are removed. "
+                     + "Nothing is pushed.")
                     .ui(13).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 TextField("Commit message", text: $message, axis: .vertical).textFieldStyle(.roundedBorder).lineLimit(1...5)
             } else {

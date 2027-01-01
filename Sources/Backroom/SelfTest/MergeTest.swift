@@ -94,7 +94,8 @@ extension SelfTest {
             check("the project folder has it", read(main + "/a.txt").contains("LINE 2\n") && read(main + "/ü new.txt") == "neu\n"
                   && !fm.fileExists(atPath: main + "/old name.txt"))
             check("other uncommitted work stays", read(main + "/mine.txt") == "still mine\n" && git("diff", "--name-only") == "mine.txt")
-            check("folder gone, branch kept", !fm.fileExists(atPath: a.worktree) && GitWorktree.branchExists(a.branch, in: main, path: path))
+            check("folder and branch gone", !fm.fileExists(atPath: a.worktree)
+                  && !GitWorktree.branchExists(a.branch, in: main, path: path) && store.notice == nil, store.notice ?? "")
             check("saved", TaskStore.load().first { $0.id == a.id }?.phase == .merged)
 
             // The other task changed the same line.
@@ -116,8 +117,45 @@ extension SelfTest {
             check("merges into a branch that is not open", second == "merged" && git("show", "main:a.txt").contains("LINE two")
                   && git("show", "main:mine.txt") == "still mine" && git("branch", "--show-current") == "elsewhere"
                   && git("status", "--porcelain").isEmpty, second)
+            check("branch gone when the base is not open", !GitWorktree.branchExists(b.branch, in: main, path: path) && store.notice == nil,
+                  store.notice ?? "")
             let nothing = await merge(c)
             check("nothing to merge", nothing == "nothing" && store.task(c.id)?.phase == .active, nothing)
+            check("and its branch stays", GitWorktree.branchExists(c.branch, in: main, path: path))
+
+            // The agent left the branch: what only the branch has is not merged, so it stays.
+            if let d = add("d") {
+                write("branch\n", d.worktree + "/branch-only.txt")
+                git("add", "-A", at: d.worktree); git("commit", "-q", "-m", "branch step", at: d.worktree)
+                git("checkout", "-q", "--detach", "HEAD~1", at: d.worktree)
+                write("detached\n", d.worktree + "/detached.txt")
+                git("add", "-A", at: d.worktree); git("commit", "-q", "-m", "detached step", at: d.worktree)
+                let saved = d.branch + "-saved-" + String(git("rev-parse", "HEAD", at: d.worktree).prefix(7))
+                let detached = await merge(d)
+                check("merges the detached work", detached == "merged" && git("show", "main:detached.txt") == "detached", detached)
+                check("a branch with more on it stays, and that is said", GitWorktree.branchExists(d.branch, in: main, path: path)
+                      && store.notice?.contains(d.branch) == true, store.notice ?? "")
+                check("the one made for the merged work is gone", !GitWorktree.branchExists(saved, in: main, path: path))
+                store.notice = nil
+            } else { check("detached worktree", false) }
+            func refused(_ branch: String) -> Bool {
+                do { try GitWorktree.deleteBranch(branch, from: "main", repo: main, path: path); return false } catch { return true }
+            }
+            git("branch", "feature/mine", "main")
+            check("the owner's branches are never deleted", refused("feature/mine") && GitWorktree.branchExists("feature/mine", in: main, path: path))
+            check("nor one that is open", refused(c.branch) && GitWorktree.branchExists(c.branch, in: main, path: path))
+
+            // Dropped on Done while git cannot be read: an old "no files" must not close it.
+            write("later\n", c.worktree + "/later.txt")
+            store.taskChanges[c.id] = TaskChanges()
+            let gitFile = read(c.worktree + "/.git")
+            write("gitdir: /nowhere\n", c.worktree + "/.git")
+            let ask = await store.finishFromBoard(c.id)
+            check("unread changes do not close a task", !ask && store.task(c.id)?.phase == .active && store.mergingTask == nil && store.notice != nil)
+            write(gitFile, c.worktree + "/.git")
+            store.notice = nil
+            _ = await store.finishFromBoard(c.id)
+            check("read again, it is offered for merging", store.mergingTask == c.id && store.notice == nil, store.notice ?? "")
 
             let text = LineComment.message([LineComment(path: "a.txt", line: 2, removed: false, code: "  LINE two", text: "why?\nsay so")])
             check("comments name file and line", text.hasSuffix("- a.txt:2 `LINE two`\n  why?\n  say so"), text)

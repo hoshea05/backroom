@@ -103,7 +103,7 @@ struct FAQView: View {
 
         ## How does a task's work get into my project?
         **Changes** shows it file by file; click a line to comment, then **Send to agent**.
-        **Merge** puts everything on the base branch as one commit and closes the task. Nothing is
+        **Merge** puts everything on the base branch as one commit and closes the task and removes its branch. Nothing is
         pushed. **Discard** closes the task without merging and keeps its branch.
 
         ## What is the side chat?

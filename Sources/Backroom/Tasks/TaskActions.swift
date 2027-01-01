@@ -555,12 +555,16 @@ extension AppStore {
     // MARK: Changes and merging
 
     /// Reads what the task changed. While the agent writes this can fail; the last answer stays.
-    func loadChanges(_ id: UUID) async {
-        guard let t = task(id), t.phase == .active, GitWorktree.isWorktree(t.worktree) else { return }
+    /// False when git could not be read, so what is known may be old.
+    @discardableResult
+    func loadChanges(_ id: UUID) async -> Bool {
+        guard let t = task(id), t.phase == .active, GitWorktree.isWorktree(t.worktree) else { return false }
         let now = await Task.detached {
             try? GitWorktree.changes(t.worktree, baseBranch: t.baseBranch, baseCommit: t.baseCommit, path: ClaudeSession.loginPath)
         }.value
-        if let now, task(id)?.isOpen == true, taskChanges[id] != now { taskChanges[id] = now }
+        guard let now else { return false }
+        if task(id)?.isOpen == true, taskChanges[id] != now { taskChanges[id] = now }
+        return true
     }
 
     /// Hands the remarks on the changes to the agent. False when they could not be sent.
@@ -571,8 +575,9 @@ extension AppStore {
         return true
     }
 
-    /// Puts the task's work on its base branch as one commit and closes the task. The task's
-    /// branch stays. Throws, and leaves both sides alone, when git cannot do it.
+    /// Puts the task's work on its base branch as one commit, closes the task and removes its
+    /// folder and branch. A branch that may hold more stays, and the owner is told.
+    /// Throws, and leaves both sides alone, when git cannot merge.
     func mergeTask(_ id: UUID, message: String) async throws -> MergeOutcome {
         guard let t = task(id), t.phase == .active, !taskBusy.contains(id) else {
             throw GitWorktree.Failure("The task is not open.")
@@ -601,8 +606,22 @@ extension AppStore {
         let closed = await Task.detached {
             Result { try GitWorktree.close(t.worktree, branch: t.branch, message: message, repo: t.repo, path: path) }
         }.value
-        if case .failure(let error) = closed {
+        switch closed {
+        case .failure(let error):
             notice = "The task is merged, but its folder could not be removed: \(t.worktree)\n\n\(error.localizedDescription)"
+        case .success(let kept):
+            // Its own branch, and the one `close` made for work that was on no branch. Any other
+            // branch the agent switched to is not the task's to delete.
+            let own = Set([t.branch] + (kept.hasPrefix(t.branch + "-saved-") ? [kept] : []))
+            let branches = own.filter { b in !allTasks.contains { $0.isOpen && $0.baseBranch == b } }.sorted()
+            let problems = await Task.detached {
+                branches.compactMap { b -> String? in
+                    guard GitWorktree.branchExists(b, in: t.repo, path: path) else { return nil }
+                    do { try GitWorktree.deleteBranch(b, from: t.baseBranch, repo: t.repo, path: path); return nil }
+                    catch { return "\(b): \(error.localizedDescription)" }
+                }
+            }.value
+            if !problems.isEmpty { notice = "The task is merged, but its branch was kept.\n\n" + problems.joined(separator: "\n\n") }
         }
         return outcome
     }
@@ -639,7 +658,7 @@ extension AppStore {
         }
     }
 
-    /// Takes a closed task off the list. Its branch and transcript stay.
+    /// Takes a closed task off the list. Its transcript stays, and the branch of one that was not merged.
     func forgetTask(_ id: UUID) {
         guard let t = task(id), !t.isOpen, !taskBusy.contains(id) else { return }
         // Its progress entry stays; keep the title it has now.

@@ -23,6 +23,59 @@ extension SelfTest {
         check("folder with the same start", !AutoJudge.insideProject(root + "-other/a.txt", project: root))
         check("home is not a project", !AutoJudge.insideProject(Paths.home + "/a.txt", project: Paths.home))
 
+        // What Auto mode reads and changes without a question.
+        let blocked = dir + "/Blocked Place"
+        try? fm.createDirectory(atPath: blocked + "/in", withIntermediateDirectories: true)
+        try? fm.createSymbolicLink(atPath: root + "/secret-link", withDestinationPath: blocked)
+        let before = fm.contents(atPath: Paths.blockedFile)
+        try? fm.createDirectory(atPath: Paths.configDir, withIntermediateDirectories: true)
+        try? Data((blocked + "/\n").utf8).write(to: URL(fileURLWithPath: Paths.blockedFile))
+        func place(_ tool: String, _ input: [String: Any]) -> String { AutoJudge.readPlace(tool, input, project: root) }
+        check("keys are guarded", AutoJudge.guarded(Paths.home + "/.ssh/id_ed25519") != nil && AutoJudge.guarded(Paths.home + "/.SSH/x") != nil
+              && AutoJudge.guarded(Paths.home + "/.sshrc") == nil)
+        check("blocked folders are guarded", AutoJudge.guarded(blocked + "/in/a.txt") != nil && AutoJudge.guarded(dir + "/blocked place/in") != nil
+              && AutoJudge.guarded(root + "/secret-link/a.txt") != nil && AutoJudge.guarded(blocked + "2/a.txt") == nil)
+        check("a search above one is too", AutoJudge.guarded(dir, searched: true) != nil && AutoJudge.guarded(dir) == nil
+              && AutoJudge.guarded(root, searched: true) == nil)
+        check("where a tool looks", place("Read", ["file_path": "/x/a"]) == "/x/a" && place("Grep", ["pattern": "x"]) == root + "/"
+              && place("Glob", ["pattern": "**/*.swift"]) == root + "/" && place("Glob", ["pattern": "/x/y/*.txt"]) == "/x/y"
+              && place("Glob", ["pattern": "~/.ssh/*"]) == Paths.home + "/.ssh" && place("Glob", ["pattern": "*/../../x"]) == "/",
+              place("Glob", ["pattern": "/x/y/*.txt"]))
+        check("commands that name them", AutoJudge.guardedMention("cat ~/.ssh/id_rsa") != nil && AutoJudge.guardedMention("ls \"$HOME/.aws\"") != nil
+              && AutoJudge.guardedMention("cat \(dir)/Blocked\\ Place/a") != nil && AutoJudge.guardedMention("cat '\(blocked)'") != nil
+              && AutoJudge.guardedMention("cat \(dir)/Blocked Places/a") == nil && AutoJudge.guardedMention("ssh-keygen -l; cat ~/.sshrc") == nil)
+        check("git's own files", AutoJudge.isGitFile(root + "/.git/hooks/pre-commit") && AutoJudge.isGitFile(root + "/sub/.GIT/config")
+              && AutoJudge.isGitFile(root + "/.git") && !AutoJudge.isGitFile(root + "/.gitignore"))
+        let unreachable = fakeProvider
+        let verdicts = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var allowed: [Bool] = []
+        Task.detached {
+            func ok(_ tool: String, _ input: [String: Any], given: Set<String> = []) async -> Bool {
+                await AutoJudge.judge(tool: tool, input: input, project: root, provider: unreachable, given: given).allow
+            }
+            allowed = [await ok("Read", ["file_path": root + "/a"]), await ok("Grep", ["pattern": "x"]), await ok("Edit", ["file_path": root + "/a"]),
+                       await ok("Read", ["file_path": dir + "/given.txt"], given: [dir + "/given.txt"]),
+                       // Not allowed by itself: the model decides, and it does not answer here.
+                       await ok("Read", ["file_path": dir + "/outside/a"]), await ok("Read", ["file_path": Paths.home + "/.ssh/id_rsa"]),
+                       await ok("Read", ["file_path": root + "/secret-link/a"]), await ok("Edit", ["file_path": root + "/.git/hooks/pre-commit"]),
+                       await ok("Bash", ["command": "cat ~/.ssh/id_rsa"])]
+            verdicts.signal()
+        }
+        verdicts.wait()
+        check("Auto asks outside the project and for git's own files", allowed == [true, true, true, true, false, false, false, false, false], "\(allowed)")
+        if let before { try? before.write(to: URL(fileURLWithPath: Paths.blockedFile)) } else { try? fm.removeItem(atPath: Paths.blockedFile) }
+
+        // An approval shows all of it.
+        let long = String(repeating: "x\n", count: 5000) + "END"
+        func shown(_ tool: String, _ input: [String: Any]) -> String { ClaudeSession.approvalDetail(tool, input) }
+        check("long changes are shown in full", shown("Edit", ["file_path": "/a", "old_string": long, "new_string": long + "2"]).hasSuffix("+ END2")
+              && shown("Write", ["file_path": "/a", "content": long]).hasSuffix("END")
+              && shown("MultiEdit", ["file_path": "/a", "edits": [["old_string": "one", "new_string": "two", "replace_all": true] as [String: Any]]])
+                  == "/a\n- one\n+ two\n(everywhere in the file)")
+        check("and what else belongs to it", shown("NotebookEdit", ["notebook_path": "/n", "new_source": "s", "cell_id": "c7"]).contains("c7")
+              && shown("Bash", ["command": "ls", "run_in_background": true]).contains("run_in_background"))
+        check("a cut is said first", ClaudeSession.approvalDetail("Write", ["content": long], limit: 100).hasPrefix("NOT SHOWN IN FULL"))
+
         let store = AppStore()
         let wasAllowed = store.allowBypass, wasMode = store.mode
         store.allowBypass = true

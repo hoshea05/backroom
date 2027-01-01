@@ -19,12 +19,12 @@ enum MDColor {
         .property: dynamic(0xC4453A, 0xF07F87), .added: dynamic(0x2F7D32, 0x63C98F), .removed: dynamic(0xC0392B, 0xFF7E74),
     ]
 
-    private static func dynamic(_ light: UInt32, _ dark: UInt32, darkAlpha: CGFloat = 1) -> NSColor {
-        func color(_ hex: UInt32, _ alpha: CGFloat) -> NSColor {
+    private static func dynamic(_ light: UInt32, _ dark: UInt32) -> NSColor {
+        func color(_ hex: UInt32) -> NSColor {
             NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
-                    blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
+                    blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
         }
-        let l = color(light, 1), d = color(dark, darkAlpha)
+        let l = color(light), d = color(dark)
         return NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? d : l }
     }
 }

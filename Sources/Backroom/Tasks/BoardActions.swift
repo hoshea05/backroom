@@ -26,7 +26,7 @@ extension AppStore {
 
     /// Everything on the board, grouped the way it is shown.
     func boardRows(_ id: UUID) -> [BoardRow] {
-        BoardRow.rows(board(id), tasks: tasks(in: id, open: true) + tasks(in: id, open: false), handed: boardHanded[id] ?? []) {
+        BoardRow.rows(board(id), tasks: tasks(in: id, open: true) + tasks(in: id, open: false), handed: Set((boardHanded[id] ?? [:]).keys)) {
             taskStates[$0.id] ?? taskState($0)
         }
     }
@@ -165,11 +165,6 @@ extension AppStore {
 
     func removeFromBoard(_ item: Board.Item, in id: UUID) {
         changeBoard(id) { $0.items.removeAll { $0.id == item.id } }
-    }
-
-    /// Hands something from the list to Triage, who makes a task of it.
-    func startItem(_ item: Board.Item, in id: UUID) {
-        openChat(id, message: Self.boardMessage(item))
     }
 
     static func boardMessage(_ item: Board.Item) -> String { fromBoard + item.title + (item.note.map { "\n\($0)" } ?? "") }

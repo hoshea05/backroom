@@ -50,6 +50,7 @@ extension AppStore {
             if !isBoard { self.checkpoint(s) }
             if isChat { self.sendReports(project.id) }
         }
+        if isChat { s.onUnqueued = { [weak self] text in self?.takeBack(message: text, in: project.id) } }
         s.onTurnStart = { [weak self, weak s] in
             guard let self, let s else { return }
             if let id = s.sessionID, !isBoard { self.recentChats.insert(id) }

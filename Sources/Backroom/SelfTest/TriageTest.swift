@@ -395,6 +395,21 @@ extension SelfTest {
                   taskRow.flatMap { store.moveOnBoard($0, to: .later, in: id) } == nil
                   && taskRow.flatMap { store.moveOnBoard($0, to: .needsYou, in: id) } == nil)
 
+            // Cards given to Triage: one whose message still waits behind another turn stays in Next.
+            if let chat {
+                let items = store.board(id).items.filter { $0.task == nil && $0.doneAt == nil }.prefix(2)
+                if items.count == 2, let first = items.first, let last = items.last {
+                    let waiting = AppStore.boardMessage(last)
+                    store.boardHanded[id] = [first.id: AppStore.boardMessage(first), last.id: waiting]
+                    chat.queue.append(QueuedMessage(text: waiting, attachments: [], stretch: .owner, depth: nil))
+                    chat.turnText = ""
+                    store.takeWork(id, from: chat)
+                    check("only the card Triage has read goes back", store.boardHanded[id].map { Array($0.keys) } == [last.id])
+                    chat.clearQueue()
+                    check("and one whose message is removed", store.boardHanded[id]?.isEmpty == true && chat.queue.isEmpty)
+                } else { check("two cards for later", false, "\(store.board(id).items)") }
+            }
+
             // The drag path: the column under the pointer, the columns that take a card, and edge autoscroll.
             let frames: [BoardRow.Column: CGRect] = [
                 .needsYou: CGRect(x: 0, y: 0, width: 120, height: 300),
@@ -403,20 +418,24 @@ extension SelfTest {
                 .later: CGRect(x: 378, y: 0, width: 120, height: 300),
                 .done: CGRect(x: 504, y: 0, width: 120, height: 300),
             ]
+            let screen = CGRect(x: 0, y: 0, width: 640, height: 300)
+            check("a column scrolled out of view, under the chat, takes nothing",
+                  BoardDrop.column(at: CGPoint(x: 560, y: 30), frames: frames, visible: CGRect(x: 0, y: 0, width: 500, height: 300)) == nil
+                  && BoardDrop.column(at: CGPoint(x: 560, y: 30), frames: frames, visible: screen) == .done)
             check("a drop lands on the column under the pointer",
-                  BoardDrop.column(at: CGPoint(x: 450, y: 30), frames: frames) == .later
-                  && BoardDrop.column(at: CGPoint(x: 560, y: 290), frames: frames) == .done
-                  && BoardDrop.column(at: CGPoint(x: 100, y: 30), frames: frames) == .needsYou)
+                  BoardDrop.column(at: CGPoint(x: 450, y: 30), frames: frames, visible: screen) == .later
+                  && BoardDrop.column(at: CGPoint(x: 560, y: 290), frames: frames, visible: screen) == .done
+                  && BoardDrop.column(at: CGPoint(x: 100, y: 30), frames: frames, visible: screen) == .needsYou)
             let dropLater = BoardRow(item: Board.Item(title: "Move me"), task: nil, state: nil, column: .later, number: 1)
             let dropDone = BoardRow(item: Board.Item(title: "Done"), task: nil, state: nil, column: .done, number: 2)
             let dropTask = BoardRow(item: Board.Item(title: "Task"), task: sample, state: .working, column: .working, number: 3)
             check("a released card goes to the column under it, if that column takes it",
-                  BoardDrop.target(at: CGPoint(x: 560, y: 30), frames: frames, row: dropLater) == .done
-                  && BoardDrop.target(at: CGPoint(x: 450, y: 30), frames: frames, row: dropDone) == .later
-                  && BoardDrop.target(at: CGPoint(x: 450, y: 30), frames: frames, row: dropLater) == nil
-                  && BoardDrop.target(at: CGPoint(x: 100, y: 30), frames: frames, row: dropLater) == nil
-                  && BoardDrop.target(at: CGPoint(x: 300, y: 30), frames: frames, row: dropTask) == .next
-                  && BoardDrop.target(at: CGPoint(x: 900, y: 30), frames: frames, row: dropLater) == nil)
+                  BoardDrop.target(at: CGPoint(x: 560, y: 30), frames: frames, visible: screen, row: dropLater) == .done
+                  && BoardDrop.target(at: CGPoint(x: 450, y: 30), frames: frames, visible: screen, row: dropDone) == .later
+                  && BoardDrop.target(at: CGPoint(x: 450, y: 30), frames: frames, visible: screen, row: dropLater) == nil
+                  && BoardDrop.target(at: CGPoint(x: 100, y: 30), frames: frames, visible: screen, row: dropLater) == nil
+                  && BoardDrop.target(at: CGPoint(x: 300, y: 30), frames: frames, visible: screen, row: dropTask) == .next
+                  && BoardDrop.target(at: CGPoint(x: 900, y: 30), frames: frames, visible: screen, row: dropLater) == nil)
             check("the sides scroll the board",
                   BoardDrop.edge(x: 20, width: 600) == -1 && BoardDrop.edge(x: 580, width: 600) == 1
                   && BoardDrop.edge(x: 300, width: 600) == 0 && BoardDrop.edge(x: 10, width: 60) == 0)

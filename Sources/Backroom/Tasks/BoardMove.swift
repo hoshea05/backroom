@@ -93,10 +93,26 @@ extension AppStore {
         guard let provider = s.sendConfig?()?.provider else { notice = noKeyMessage; return }
         if item.doneAt != nil { setDone(item, false, in: id) }
         ownerIsHere(id)
-        boardHanded[id, default: []].insert(item.id)
-        s.sendWhenLoaded(Self.boardMessage(item), provider: provider)
+        let message = Self.boardMessage(item).trimmingCharacters(in: .whitespacesAndNewlines)
+        boardHanded[id, default: [:]][item.id] = message
+        s.sendWhenLoaded(message, provider: provider)
         // It could not be sent.
-        if !s.loading, !s.isThinking, s.queue.isEmpty { boardHanded[id]?.remove(item.id) }
+        if !s.loading, !s.isThinking, s.queue.isEmpty { boardHanded[id]?[item.id] = nil }
+    }
+
+    /// The cards Triage was given and has read by now. One whose message still waits behind other
+    /// work is not among them.
+    func readCards(_ id: UUID, by s: ClaudeSession) -> [UUID] {
+        (boardHanded[id] ?? [:]).filter { _, message in !s.queue.contains { $0.text == message } }.map(\.key)
+    }
+
+    func takeBack(_ cards: [UUID], in id: UUID) {
+        for card in cards { boardHanded[id]?[card] = nil }
+    }
+
+    /// The owner removed a waiting message: its card goes back to Later.
+    func takeBack(message: String, in id: UUID) {
+        takeBack((boardHanded[id] ?? [:]).filter { $0.value == message }.map(\.key), in: id)
     }
 
     private func stopTask(_ id: UUID) {
@@ -111,9 +127,14 @@ extension AppStore {
     /// A card dropped on Done: merges after a look at the message, or closes a task that changed
     /// nothing. True when closing would leave work behind, so the owner has to be asked.
     func finishFromBoard(_ id: UUID) async -> Bool {
-        await loadChanges(id)
+        let fresh = await loadChanges(id)
         guard let t = task(id), t.isOpen else { return false }
-        guard taskState(t) == .ready, t.plan?.waitsFor == nil, let changes = taskChanges[id] else { return true }
+        guard taskState(t) == .ready, t.plan?.waitsFor == nil, GitWorktree.isWorktree(t.worktree) else { return true }
+        // An old answer could be "no files", and the task would close with its work not merged.
+        guard fresh, let changes = taskChanges[id] else {
+            notice = "“\(t.title)” was left as it is: git could not read its changes. Try again in a moment."
+            return false
+        }
         if changes.files.isEmpty { await discardTask(id, answered: true) } else { mergingTask = id }
         return false
     }

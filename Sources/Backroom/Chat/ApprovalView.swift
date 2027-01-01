@@ -7,6 +7,7 @@ struct ApprovalView: View {
     @ObservedObject var session: ClaudeSession
 
     private var theme: AppTheme { .of(colorScheme) }
+    private var lines: Int { request.detail.utf8.reduce(1) { $1 == 0x0A ? $0 + 1 : $0 } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -32,6 +33,9 @@ struct ApprovalView: View {
                 }
             }
             .frame(maxHeight: request.toolName == "ExitPlanMode" ? 360 : 180)
+            if lines > 11, request.toolName != "ExitPlanMode" {
+                Text("\(lines) lines. Scroll to see all of them.").ui(12).foregroundStyle(.secondary)
+            }
             HStack {
                 Button(request.toolName == "ExitPlanMode" ? "Keep planning" : "Deny", role: .destructive) { session.answer(request, allow: false) }
                 Spacer()

@@ -12,6 +12,8 @@ struct BoardChatPanel: View {
     @State private var draft = ""
     @State private var clearing = false
     @FocusState private var typing: Bool
+    @StateObject private var window = ChatWindow()
+    @State private var follow = ScrollFollow()
 
     private var theme: AppTheme { .of(colorScheme) }
     private var hasKey: Bool { store.usableProvider() != nil }
@@ -28,6 +30,8 @@ struct BoardChatPanel: View {
             composer
         }
         .background(theme.inspectorBG)
+        .onAppear { draft = store.boardChatDrafts[project.id] ?? "" }
+        .onChange(of: draft) { _, text in store.boardChatDrafts[project.id] = text.isEmpty ? nil : text }
     }
 
     private var header: some View {
@@ -87,11 +91,15 @@ struct BoardChatPanel: View {
                 } else if session.items.isEmpty {
                     emptyState
                 } else {
-                    ForEach(blocks) { block in
+                    // Only the newest part is laid out, as in the main chat.
+                    let blocks = blocks
+                    let start = window.start(blocks, following: follow.following, weight: \.weight)
+                    if start > 0 { EarlierMessages { showEarlier() } }
+                    ForEach(blocks[start...]) { block in
                         switch block {
-                        case .single(let item): ItemView(item: item).id(item.id)
+                        case .single(let item): ItemView(item: item).equatable().id(item.id)
                         case .tools(let id, let items):
-                            ToolGroupView(items: items, live: session.busy && block.id == blocks.last?.id).id(id)
+                            ToolGroupView(items: items, live: session.busy && block.id == blocks.last?.id).equatable().id(id)
                         }
                     }
                     if session.busy, session.pending.isEmpty {
@@ -102,11 +110,25 @@ struct BoardChatPanel: View {
                     }
                 }
             }
+            .background(ScrollWatcher(follow: follow))
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .defaultScrollAnchor(session.items.isEmpty ? .top : .bottom)
+        .opensAtBottom()
         .id(session.loading)
+        .onReceive(follow.restingNearTop) { showEarlier() }
+        .onReceive(session.itemsDidChange) { _ in follow.pin() }
+        .onChange(of: session.busy) { follow.pin() }
+        // macOS 15 and later open a ScrollView at the top (see opensAtBottom).
+        .task(id: session.loading) { if !session.loading { follow.jump() } }
+    }
+
+    private func showEarlier() {
+        let blocks = blocks
+        let start = window.start(blocks, following: false, weight: \.weight)
+        guard start > 0 else { return }
+        follow.holdPlace()
+        window.showEarlier(blocks, before: start, weight: \.weight)
     }
 
     private var emptyState: some View {
@@ -157,7 +179,7 @@ struct BoardChatPanel: View {
 
     private func send() {
         guard canSend else { return }
-        if store.sendBoardChat(draft, in: project.id) { draft = "" }
+        if store.sendBoardChat(draft, in: project.id) { draft = ""; follow.jump() }
     }
 
     private func clear() {

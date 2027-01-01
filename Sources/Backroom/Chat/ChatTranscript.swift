@@ -118,7 +118,7 @@ struct ChatTranscript: View {
 }
 
 /// On top of a long conversation, whose earlier part is not laid out until asked for.
-private struct EarlierMessages: View {
+struct EarlierMessages: View {
     let show: () -> Void
     var body: some View {
         Button("Show earlier messages", action: show)

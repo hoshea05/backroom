@@ -3,7 +3,8 @@ import Foundation
 /// The git commands behind tasks: every task works in its own worktree and branch, so tasks and
 /// the project folder never overwrite each other. Backroom runs git itself instead of using
 /// Claude Code's `--worktree`, which always starts from the remote's default branch.
-/// Nothing here deletes a branch, forces a removal or touches the project folder's files.
+/// Nothing here forces a removal or touches the project folder's files. Only `deleteBranch` in
+/// GitChanges.swift deletes a branch: a merged task's own, once the base branch has all of it.
 enum GitWorktree {
     struct Failure: LocalizedError {
         let message: String

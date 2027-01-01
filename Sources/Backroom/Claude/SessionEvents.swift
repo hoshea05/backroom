@@ -21,7 +21,7 @@ extension ClaudeSession {
             answerSide(id, (r["response"] as? [String: Any])?["response"] as? String, error: r["error"] as? String)
         case "command_lifecycle":
             guard let id = o["command_uuid"] as? String else { return }
-            if o["state"] as? String == "cancelled" { queue.removeAll { $0.id == id } }
+            if o["state"] as? String == "cancelled" { unqueue { $0.id == id } }
         case "system":
             noticed(o)
         case "assistant":
@@ -217,7 +217,7 @@ extension ClaudeSession {
               req["subtype"] as? String == "can_use_tool" else { return }
         let name = (req["tool_name"] as? String) ?? "tool"
         let input = req["input"] ?? [String: Any]()
-        let detail = Self.detail(name, input as? [String: Any] ?? [:])
+        let detail = Self.approvalDetail(name, input as? [String: Any] ?? [:])
         var request = PermissionRequest(id: rid, toolName: name, detail: detail, input: input,
                                         suggestions: (req["permission_suggestions"] as? [Any]) ?? [])
         // AskUserQuestion is not a permission check: the user must pick an answer, in every
@@ -236,10 +236,11 @@ extension ClaudeSession {
         if mode == .auto {
             let dict = input as? [String: Any] ?? [:]
             let path = project.path, prov = provider, task = task, file = allowedFile
+            let given = Set(items.flatMap { item -> [String] in if case .user(_, _, _, let files) = item { return files }; return [] })
             judging.insert(rid)
             Task { @MainActor in
                 let v = await AutoJudge.judge(tool: name, input: dict, project: path, provider: prov, task: task,
-                                              allowedFile: file)
+                                              allowedFile: file, given: given)
                 // Stopped, withdrawn or restarted while the check ran: the verdict is void.
                 guard self.judging.remove(rid) != nil else { return }
                 if v.allow {

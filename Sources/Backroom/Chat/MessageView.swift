@@ -174,8 +174,8 @@ enum ImageCache {
 
 /// Opens image data in the default viewer.
 enum QuickLook {
-    static func open(_ data: Data, incognito: Bool = false) {
-        let dir = incognito ? IncognitoFiles.pictureFolder() : FileManager.default.temporaryDirectory
+    static func open(_ data: Data, incognito: IncognitoFiles? = nil) {
+        let dir = incognito?.pictureFolder() ?? FileManager.default.temporaryDirectory
         let url = dir.appendingPathComponent("backroom-\(UUID().uuidString).png")
         try? data.write(to: url)
         NSWorkspace.shared.open(url)

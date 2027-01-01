@@ -51,8 +51,7 @@ struct TaskPane: View {
             message(task.isOpen ? "Closing the task…" : "Reopening the task…", working: true)
         } else if task.phase == .merged {
             message("Merged into \(task.baseBranch)",
-                    detail: "One commit, \((task.mergedCommit ?? "").prefix(7)): \(task.title). Nothing was pushed. "
-                        + "The single steps are still on the branch \(task.branch).") {
+                    detail: "One commit, \((task.mergedCommit ?? "").prefix(7)): \(task.title). Nothing was pushed.") {
                 Button("Back to chat") { store.openChat(task.projectID) }.buttonStyle(.borderedProminent)
                 Button("Remove from list") { store.forgetTask(task.id) }
             }

@@ -85,6 +85,7 @@ struct BoardView: View {
         if let session = store.boardChatSession(project.id) {
             BoardChatPanel(session: session, project: project) { boardChatOpen = false }
                 .frame(width: width)
+                .id(project.id)
         }
     }
 
@@ -92,6 +93,7 @@ struct BoardView: View {
         if let session = store.boardChatSession(project.id) {
             BoardChatPanel(session: session, project: project) { boardChatOpen = false }
                 .frame(height: chatBottomHeight)
+                .id(project.id)
         }
     }
 
@@ -298,7 +300,8 @@ struct BoardView: View {
             .popover(isPresented: Binding(get: { dating == row.id }, set: { if !$0 { dating = nil } }), arrowEdge: .bottom) { dateEditor(row) }
             .popover(isPresented: Binding(get: { detail == row.id }, set: { if !$0 { detail = nil } }), arrowEdge: .bottom) {
                 BoardCardDetailPopover(detail: BoardCardDetail(row), theme: theme,
-                                       saveNote: { text in saveNote(text, on: row); detail = nil },
+                                       saveNote: { text in saveNote(text, on: row) },
+                                       close: { detail = nil },
                                        setDates: { detail = nil; DispatchQueue.main.async { dating = row.id } },
                                        openTask: { detail = nil; open(row) },
                                        setDone: { done in if let item = row.item { store.setDone(item, done, in: project.id); detail = nil } },
@@ -362,7 +365,7 @@ struct BoardView: View {
 
     /// The column the held card would go to right now, if it takes it.
     private func refreshTarget() {
-        let target = drag.flatMap { BoardDrop.target(at: lift.pointer, frames: lift.columns, row: $0.row) }
+        let target = drag.flatMap { BoardDrop.target(at: lift.pointer, frames: lift.columns, visible: lift.viewport, row: $0.row) }
         if target != dropTarget { dropTarget = target }
     }
 
@@ -797,11 +800,21 @@ private struct BoardCardDetailPopover: View {
     let detail: BoardCardDetail
     let theme: AppTheme
     let saveNote: (String) -> Void
+    let close: () -> Void
     let setDates: () -> Void
     let openTask: () -> Void
     let setDone: (Bool) -> Void
     let remove: () -> Void
     @State private var note = ""
+    /// The note as it is on the card, so closing saves only what the owner changed.
+    @State private var kept = ""
+
+    /// However the popover closes, what was typed stays.
+    private func keepNote() {
+        guard note != kept else { return }
+        kept = note
+        saveNote(note)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -812,7 +825,8 @@ private struct BoardCardDetailPopover: View {
             actions
         }
         .padding(14).frame(width: 300)
-        .onAppear { note = detail.note }
+        .onAppear { note = detail.note; kept = detail.note }
+        .onDisappear(perform: keepNote)
     }
 
     private var header: some View {
@@ -886,11 +900,10 @@ private struct BoardCardDetailPopover: View {
                 .ui(12)
                 .accessibilityLabel("Note for \(detail.title)")
             HStack(spacing: 8) {
-                Button("Save") { saveNote(note) }
+                Button("Save") { keepNote(); close() }
                     .keyboardShortcut(.defaultAction)
-                    .help("Save the note")
                 Spacer(minLength: 0)
-                Text("Return saves · Esc closes").ui(10.5).foregroundStyle(theme.secondary)
+                Text("Saved when you close this").ui(10.5).foregroundStyle(theme.secondary)
             }
         }
     }
@@ -898,26 +911,26 @@ private struct BoardCardDetailPopover: View {
     @ViewBuilder private var actions: some View {
         HStack(spacing: 8) {
             if detail.isTask {
-                Button("Open task page") { openTask() }
+                Button("Open task page") { keepNote(); openTask() }
                     .buttonStyle(.borderedProminent)
                     .help("Open the task's conversation and details")
                 Spacer(minLength: 0)
                 if detail.canSetDates { setDatesButton }
             } else {
                 if detail.done {
-                    Button("Move to Later") { setDone(false) }
+                    Button("Move to Later") { keepNote(); setDone(false) }
                 } else {
-                    Button("Move to Done") { setDone(true) }
+                    Button("Move to Done") { keepNote(); setDone(true) }
                 }
                 if detail.canSetDates { setDatesButton }
                 Spacer(minLength: 0)
-                Button("Remove", role: .destructive) { remove() }
+                Button("Remove", role: .destructive) { kept = note; remove() }
             }
         }
     }
 
     private var setDatesButton: some View {
-        Button("Set dates…") { setDates() }
+        Button("Set dates…") { keepNote(); setDates() }
             .help("Choose the start and due dates for this card")
     }
 }
@@ -1108,13 +1121,15 @@ private struct BoardChatResizeHandle: View {
 
 /// Where a dragged card may land and how the board scrolls while it is dragged.
 enum BoardDrop {
-    static func column(at point: CGPoint, frames: [BoardRow.Column: CGRect]) -> BoardRow.Column? {
-        BoardRow.Column.allCases.first { frames[$0]?.contains(point) ?? false }
+    /// `visible`: the part of the board on screen. A column scrolled out of it, under the chat, takes nothing.
+    static func column(at point: CGPoint, frames: [BoardRow.Column: CGRect], visible: CGRect) -> BoardRow.Column? {
+        guard visible.contains(point) else { return nil }
+        return BoardRow.Column.allCases.first { frames[$0]?.contains(point) ?? false }
     }
 
     /// The column under the pointer, if it takes the card.
-    static func target(at point: CGPoint, frames: [BoardRow.Column: CGRect], row: BoardRow) -> BoardRow.Column? {
-        column(at: point, frames: frames).flatMap { BoardMove.of(row, to: $0) == nil ? nil : $0 }
+    static func target(at point: CGPoint, frames: [BoardRow.Column: CGRect], visible: CGRect, row: BoardRow) -> BoardRow.Column? {
+        column(at: point, frames: frames, visible: visible).flatMap { BoardMove.of(row, to: $0) == nil ? nil : $0 }
     }
 
     /// -1 at the leading edge, +1 at the trailing edge, 0 elsewhere.

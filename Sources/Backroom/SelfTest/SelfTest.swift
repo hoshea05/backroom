@@ -11,6 +11,7 @@ enum SelfTest {
 
     private static let tests: [String: (String) -> Void] = [
         "BILL": runBillTest, "BOARD_DRAG": runBoardDragTest, "COST": runCostTest, "DISPATCH": runDispatchTest, "DRAG": runDragTest, "TRIAGE": runTriageTest, "INCOGNITO": runIncognitoTest,
+        "KEYS": { _ in runKeysTest() },
         "MANUAL": { _ in runManualTest() }, "MARKDOWN": { _ in runMarkdownTest() }, "MERGE": runMergeTest, "MODEL": runModelTest,
         "PERF": runPerfTest, "PLAN": runPlanTest, "PROJECTS": runProjectsTest, "QUEUE": runQueueTest,
         "SAFETY": runSafetyTest, "SCROLL": { dir in Task { await runScrollTest(dir) } }, "SESSION": runSessionTest,

@@ -78,6 +78,7 @@ extension AppStore {
         reports[id] = nil
         boardChatIDs[id] = nil
         boardChats[id] = nil
+        boardChatDrafts[id] = nil
         try? FileManager.default.removeItem(atPath: BoardChatStore.file(id))
         triageTokens = triageTokens.filter { $0.value != id }
         if selection?.projectID == id { newTask(in: Self.general.id) }

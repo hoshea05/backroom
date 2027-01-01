@@ -71,6 +71,8 @@ final class ClaudeSession: ObservableObject {
     let itemsDidChange = PassthroughSubject<Void, Never>()
     @Published var pending: [PermissionRequest] = []
     @Published var queue: [QueuedMessage] = []
+    /// A waiting message was taken out before Claude read it.
+    var onUnqueued: ((String) -> Void)?
     @Published var busy = false
     @Published var running = false
     @Published var costCNY: Double = 0
@@ -949,12 +951,20 @@ final class ClaudeSession: ObservableObject {
     func removeQueued(_ id: String) {
         // Claude Code may be reading it right now; its answer ("cancelled") removes the row.
         if queue.contains(where: { $0.id == id && $0.handedOver }) { takeBack(id); return }
-        queue.removeAll { $0.id == id }
+        unqueue { $0.id == id }
     }
 
     func clearQueue() {
         for q in queue where q.handedOver { takeBack(q.id) }
-        queue.removeAll { !$0.handedOver }
+        unqueue { !$0.handedOver }
+    }
+
+    /// Takes messages out that Claude never read.
+    func unqueue(_ which: (QueuedMessage) -> Bool) {
+        let gone = queue.filter(which)
+        guard !gone.isEmpty else { return }
+        queue.removeAll(where: which)
+        for q in gone { onUnqueued?(q.text) }
     }
 
     /// Send the next queued message now (after Stop or an error paused the queue).
@@ -1131,6 +1141,46 @@ final class ClaudeSession: ObservableObject {
             lines.append(String(s.prefix(3000)))
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// Everything the owner says yes to. Only something enormous is cut, and then that is said first.
+    static func approvalDetail(_ name: String, _ input: [String: Any], limit: Int = 50_000) -> String {
+        if name == "ExitPlanMode", let plan = input["plan"] as? String { return plan }
+        func marked(_ text: String, _ mark: String) -> String {
+            mark + " " + text.replacingOccurrences(of: "\n", with: "\n" + mark + " ")
+        }
+        func change(_ o: [String: Any]) -> [String] {
+            var out: [String] = []
+            if let old = o["old_string"] as? String { out.append(marked(old, "-")) }
+            if let new = o["new_string"] as? String { out.append(marked(new, "+")) }
+            return out
+        }
+        var lines: [String] = []
+        if let c = input["command"] as? String { lines.append("$ " + c) }
+        if let d = input["description"] as? String { lines.append(d) }
+        for key in ["file_path", "notebook_path"] { if let f = input[key] as? String { lines.append(f) } }
+        lines += change(input)
+        for e in input["edits"] as? [[String: Any]] ?? [] {
+            lines += change(e)
+            if e["replace_all"] as? Bool == true { lines.append("(everywhere in the file)") }
+        }
+        if input["replace_all"] as? Bool == true { lines.append("(everywhere in the file)") }
+        for key in ["content", "new_source"] { if let text = input[key] as? String { lines.append(text) } }
+        // Whatever else belongs to it, such as the cell of a notebook or a command in the background.
+        let texts: Set = ["command", "description", "file_path", "notebook_path", "old_string", "new_string", "content", "new_source"]
+        let rest = input.filter { key, value in
+            switch key {
+            case "edits": return !(value is [[String: Any]])
+            case "replace_all": return !(value is Bool)
+            default: return !(texts.contains(key) && value is String)
+            }
+        }
+        if !rest.isEmpty, let data = try? JSONSerialization.data(withJSONObject: rest, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) {
+            lines.append(String(decoding: data, as: UTF8.self))
+        }
+        let text = lines.joined(separator: "\n")
+        guard text.count > limit else { return text }
+        return "NOT SHOWN IN FULL: the first \(limit) of \(text.count) characters.\n\n" + text.prefix(limit)
     }
 
     static func text(of content: Any?) -> String {

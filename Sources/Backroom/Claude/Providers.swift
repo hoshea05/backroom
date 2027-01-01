@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 /// An Anthropic-compatible model endpoint that Claude Code can talk to.
 struct Provider: Identifiable, Codable, Hashable {
@@ -158,17 +159,52 @@ enum KeyStore {
             cache[service] = nil
             lock.unlock()
         }
-        // Remove every older item with this service (any account), so readers get the new key.
-        var guardCount = 0
-        while run(["delete-generic-password", "-s", service]) == 0 && guardCount < 10 { guardCount += 1 }
-        return run(["add-generic-password", "-U", "-s", service, "-a", NSUserName(), "-w", key]) == 0
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let account = NSUserName()
+        guard !key.isEmpty else { return false }
+        // The old key goes only once the new one is there.
+        if !put(key, service: service, account: account) {
+            // An item made by another program can refuse the change: replace it, or put it back.
+            guard let old = read(service, account: account) else { return false }
+            guard run(["delete-generic-password", "-s", service, "-a", account]) == 0 else { return false }
+            guard put(key, service: service, account: account) else {
+                _ = put(old, service: service, account: account)
+                return false
+            }
+        }
+        // Older items of other accounts would hide it from readers, which ask by service alone.
+        for other in accounts(service) where other != account {
+            _ = run(["delete-generic-password", "-s", service, "-a", other])
+        }
+        return read(service) == key
+    }
+
+    /// Adds or changes an item and reads it again. The key goes through a pipe: every program can
+    /// see the arguments of a running one.
+    private static func put(_ key: String, service: String, account: String) -> Bool {
+        func quoted(_ s: String) -> String {
+            "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+        }
+        let hex = key.utf8.map { String(format: "%02x", $0) }.joined()
+        let line = "add-generic-password -U -s \(quoted(service)) -a \(quoted(account)) -X \(hex)\n"
+        _ = run(["-i"], input: line)
+        return read(service, account: account) == key
+    }
+
+    /// Everyone who has an item for this service. Reads no key, so the Mac does not ask.
+    private static func accounts(_ service: String) -> [String] {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                    kSecMatchLimit as String: kSecMatchLimitAll, kSecReturnAttributes as String: true]
+        var found: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess else { return [] }
+        return (found as? [[String: Any]] ?? []).compactMap { $0[kSecAttrAccount as String] as? String }
     }
 
     /// Reads a key (used only to ask the provider for the account balance).
-    static func read(_ service: String) -> String? {
+    static func read(_ service: String, account: String? = nil) -> String? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/security")
-        p.arguments = ["find-generic-password", "-s", service, "-w"]
+        p.arguments = ["find-generic-password", "-s", service] + (account.map { ["-a", $0] } ?? []) + ["-w"]
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
@@ -180,13 +216,19 @@ enum KeyStore {
         return (s?.isEmpty ?? true) ? nil : s
     }
 
-    private static func run(_ args: [String]) -> Int32 {
+    private static func run(_ args: [String], input: String? = nil) -> Int32 {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/security")
         p.arguments = args
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
+        let pipe = input == nil ? nil : Pipe()
+        if let pipe { p.standardInput = pipe }
         do { try p.run() } catch { return -1 }
+        if let pipe, let input {
+            try? pipe.fileHandleForWriting.write(contentsOf: Data(input.utf8))
+            try? pipe.fileHandleForWriting.close()
+        }
         p.waitUntilExit()
         return p.terminationStatus
     }

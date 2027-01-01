@@ -14,16 +14,20 @@ enum Paths {
         p.hasPrefix("~") ? home + p.dropFirst() : p
     }
 
-    static func blockedRoots() -> [String] {
+    static func blockedRoots() -> [String] { blockedFolders().map(real) }
+
+    /// The blocked folders as they are written in the file, without `~`.
+    static func blockedFolders() -> [String] {
         guard let text = try? String(contentsOfFile: blockedFile, encoding: .utf8) else { return [] }
         return text.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && !$0.hasPrefix("#") }
-            .map { real(expand($0)) }
+            .map { expand($0) }
+            .map { $0.count > 1 && $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
     }
 
     /// The path without links in it.
-    private static func real(_ path: String) -> String {
+    static func real(_ path: String) -> String {
         URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
     }
 

@@ -199,6 +199,32 @@ extension GitWorktree {
         return .merged(commit)
     }
 
+    /// Deletes a task's branch after its work is on `base`. Only Backroom's own branches
+    /// (`backroom/…`), never one that is checked out, and only when merging it into `base` again
+    /// would change nothing: a task becomes one new commit, so git's own `branch -d` cannot tell.
+    /// Throws, and leaves the branch, when anything is not sure.
+    static func deleteBranch(_ branch: String, from base: String, repo: String, path: String) throws {
+        guard branch.hasPrefix("backroom/") else { throw Failure("\(branch) is not a branch of a Backroom task.") }
+        func value(_ args: [String]) throws -> String {
+            let r = run(args, in: repo, path: path)
+            guard r.ok else { throw Failure(r.message) }
+            return r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let ref = "refs/heads/" + branch
+        let list = try value(["worktree", "list", "--porcelain"])
+        guard !list.split(separator: "\n").contains(where: { $0 == "branch " + ref }) else {
+            throw Failure("\(branch) is still checked out.")
+        }
+        let tip = try value(["rev-parse", "--verify", ref])
+        let onto = try value(["rev-parse", "--verify", "refs/heads/" + base])
+        let combined = run(["merge-tree", "--write-tree", "--no-messages", onto, tip], in: repo, path: path)
+        guard combined.ok, try value(["rev-parse", onto + "^{tree}"]) == combined.out.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            throw Failure("\(branch) has changes that are not in \(base).")
+        }
+        // Only if it is still at the commit that was looked at.
+        _ = try value(["update-ref", "-d", ref, tip])
+    }
+
     /// The folder in which a branch is checked out.
     private static func checkout(of ref: String, repo: String, path: String) -> String? {
         let list = run(["worktree", "list", "--porcelain"], in: repo, path: path).out
