@@ -91,16 +91,15 @@ final class ClaudeSession: ObservableObject {
     @Published var mode: PermissionMode = .auto
     /// Effort chosen for this conversation (saved per session; new sessions start from Settings).
     @Published var effort: Effort = .natural
-    /// Which model the main thread uses right now: the main model, or the Pro model for a hard
-    /// task, hard step, or a step the agent asked for with a model mark (see `ModelSwitch`).
+    /// Which model the main thread uses right now: the main model, or the Pro model where the owner
+    /// chose it. There the agent can go back and forth with a model mark (see `ModelSwitch`).
     @Published private(set) var modelTier: ModelTier = .main
-    /// The task's or conversation's model choice (Auto by default). Auto starts clearly hard
-    /// work (High or Max thinking) on the Pro model when the provider has one.
+    /// The task's or conversation's model choice. Auto, the default, is the main model.
     @Published var modelChoice: ModelChoice = .auto
     /// Called when the Model choice changes (AppStore persists it for this session).
     var onModelChoiceChange: ((ModelChoice) -> Void)?
     /// Thinking depth right now. Automatic unless the owner picked one.
-    private(set) var thinking = Thinking.low
+    private(set) var thinking = Thinking.usual
     /// The owner's choice for this conversation; nil = automatic.
     @Published private(set) var fixedThinking: Thinking?
     var onThinkingChange: ((Thinking?) -> Void)?
@@ -402,7 +401,7 @@ final class ClaudeSession: ObservableObject {
         // The project's chat has rules of its own, not the ones for changing code. Incognito
         // sessions cannot be restarted, so they get no model-switching rule.
         let extra = [(role == .triage || role == .board) ? nil : effort.protocolText(inTask: task != nil, limit: workLimit?() ?? WorkLimit(),
-                                                                   provider: incognito == nil ? provider : nil, tier: modelTier),
+                                                                   provider: incognito == nil && modelChoice == .pro ? provider : nil, tier: modelTier),
                      task?.prompt, setup.prompt].compactMap { $0 }
         if !extra.isEmpty { args += ["--append-system-prompt", extra.joined(separator: "\n\n")] }
         // Claude Code otherwise keeps the prompt of the conversation's first message, so a changed
@@ -555,17 +554,17 @@ final class ClaudeSession: ObservableObject {
         // A new start would end the sub-agents that are at work.
         if running, provider == startedProvider, isThinking, applyThinking() { return }
         // A restart the agent did not ask for (settings or model choice changed, or a stopped
-        // process) goes back to the conversation's starting tier: Pro for a Pro task or a hard
-        // Auto task, main otherwise. Only the agent's model mark switches mid-task.
+        // process) goes back to the conversation's starting tier: Pro where the owner chose it, main
+        // otherwise. Only the agent's model mark switches mid-task.
         agentTier = nil
         modelTier = desired
         stop()
         start(effort: effort, provider: provider, resume: sessionID)
     }
 
-    /// The tier the conversation's choice and current thinking depth route to.
+    /// The tier the conversation's choice starts on.
     func routedTier(_ provider: Provider) -> ModelTier {
-        modelChoice.tier(thinking: thinking, provider: provider)
+        modelChoice.tier(provider: provider)
     }
 
     /// The model tier this conversation uses right now (while running), or will start on its
@@ -670,7 +669,7 @@ final class ClaudeSession: ObservableObject {
         guard t != fixedThinking else { return }
         fixedThinking = t
         onThinkingChange?(t)
-        useDepth(t ?? .low)
+        useDepth(t ?? .usual)
     }
 
     /// For a conversation that is opened again.
@@ -698,7 +697,7 @@ final class ClaudeSession: ObservableObject {
         interrupted = false
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !images.isEmpty else { return false }
-        if stretch == .owner || depth != nil { thinking = fixedThinking ?? depth ?? .low }
+        if stretch == .owner || depth != nil { thinking = fixedThinking ?? depth ?? .usual }
         ensure(effort: effort, provider: provider)
         guard running else { return false }
         var (content, pics, files) = Self.content(trimmed, images)
@@ -707,8 +706,11 @@ final class ClaudeSession: ObservableObject {
             content = [["type": "text", "text": Self.hintPrefix + "\n" + context + "\n</backroom-hint>"] as [String: Any]] + blocks
         }
         guard write(["type": "user", "message": ["role": "user", "content": content] as [String: Any]]) else { return false }
-        if !OwnerText.isInternal(trimmed) { items.append(.user(text: trimmed, images: pics.map(\.data), files: files)) }
-        if trimmed == "/compact" { compacting = true; compactTurn = true }
+        let compacts = trimmed == "/compact" || trimmed.hasPrefix("/compact ")
+        // What a summary has to keep is not the owner's text.
+        let shown = trimmed == Self.compactCommand ? "/compact" : trimmed
+        if !OwnerText.isInternal(trimmed) { items.append(.user(text: shown, images: pics.map(\.data), files: files)) }
+        if compacts { compacting = true; compactTurn = true }
         else {
             if stretch != .same { resetStretch() }
             if stretch == .owner { aloneSeconds = 0 }
@@ -717,7 +719,7 @@ final class ClaudeSession: ObservableObject {
                 let turn = ownerTurn
                 Task { [weak self] in
                     let depth = await judgeDepth(trimmed)
-                    guard let self, self.ownerTurn == turn, self.busy, depth != .low else { return }
+                    guard let self, self.ownerTurn == turn, self.busy, depth != .usual else { return }
                     self.useDepth(depth)
                 }
             }
@@ -1015,8 +1017,15 @@ final class ClaudeSession: ObservableObject {
 
     func compact(effort: Effort, provider: Provider) {
         guard !busy else { return }
-        send("/compact", effort: effort, provider: provider)
+        send(Self.compactCommand, effort: effort, provider: provider)
     }
+
+    /// A summary alone keeps the code and loses the owner: 250-400K tokens become about 10K. So it is
+    /// told what must not get lost. One line, as a command is.
+    static let compactCommand = "/compact Keep as completely as you can, before anything about code: every request, decision, rule and preference "
+        + "of the owner, in their own words and with the reason they gave; what was promised to them; what is done, still open or waiting for "
+        + "them; names and numbers of tasks and cards with their state; what was tried and did not work. Newer words of the owner replace older "
+        + "ones. Leave out tool output, file contents and details that can be read again from the files."
 
     /// Older Backroom builds added a hidden "<backroom-hint>" block; it is filtered when shown.
     static let hintPrefix = "<backroom-hint>"

@@ -19,13 +19,10 @@ struct FAQView: View {
         if p.canUsePro {
             let cost = p.proCostRange.map { "about \($0) the main model per token" } ?? "much more than the main model"
             modelText = """
-            **Model** (**Auto / Main / Pro**) can be chosen on a task's page and in the … menu. **Auto** sends clearly hard work
-            (High or Max thinking) to the Pro model (`\(p.proName)`) and ordinary work to `\(main)`. Triage assigns Pro only to
-            genuinely hard problems (an unclear-cause bug, concurrency or performance work, security, a deep design with real
-            trade-offs) and never for UI, docs, broad edits, tests or reviews; Pro costs \(cost). A task Triage marks Pro waits for
-            your OK on its card (Settings → General → Ask before Triage starts a task on Pro), and the agent can move a
-            conversation to Pro for a genuinely hard step and back on the same session. Main and Pro pin the model. Other
-            providers and providers without a Pro model never change.
+            **Model** (**Auto / Main / Pro**) can be chosen on a task's page and in the … menu. **Auto** is `\(main)`, also for
+            hard work, which gets more thought. **Pro** (`\(p.proName)`) is used only where you choose it or ask Triage for it, and
+            costs \(cost). A task Triage marks Pro waits for your OK on its card (Settings → General → Ask before Triage starts
+            a task on Pro). On Pro the agent can go back to the main model for ordinary steps.
             """
         } else {
             modelText = "This provider has no usable Pro model: every task and conversation stays on the main model (`\(main)`)."
@@ -35,7 +32,7 @@ struct FAQView: View {
 
         ## When does Claude ask, and when does it just work?
         It just works, and asks only when it matters: approaches with different outcomes, an unclear goal, something
-        very complex. After 8 minutes or 150 changed lines it has to check its own work against what you asked. If that is
+        very complex. After 8 minutes of changing files or 400 changed lines it has to check its own work against what you asked. If that is
         fine it goes on; if not, it stops and asks. After 30 minutes without you it always waits.
 
         In a task, larger work is split into parts. After each one Backroom runs the project's check itself; if that
@@ -43,9 +40,7 @@ struct FAQView: View {
         part**. All limits are in **Settings → General**.
 
         ## What does Effort do?
-        It is how deep the model thinks. **Auto** rates each message and part: ordinary work thinks little, hard work and
-        reviews think more. Pick **Low**, **High** or **Max** at the top to fix it for one conversation. With **Model → Auto**
-        on a provider with a Pro model, High and Max thinking run on Pro.
+        It is how deep the model thinks. **Auto** rates each message and part: work normally gets **High**, clearly hard work **Max**. Pick **Low**, **High** or **Max** at the top to fix it for one conversation.
 
         ## Which model does the work?
         Active provider: **\(p.name)**. `\(main)` plans and works, sub-agents use `\(fast)`. Change the models in **Settings → Providers**.

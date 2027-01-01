@@ -24,7 +24,7 @@ extension AppStore {
             if let id = s?.sessionID { SessionIndex.setModelChoice(choice, for: id) }
         }
         s.judgeDepth = { [weak self] text in
-            guard let provider = self?.activeProvider else { return .low }
+            guard let provider = self?.activeProvider else { return .usual }
             return await DepthJudge.judge(text, provider: provider)
         }
     }
@@ -46,7 +46,7 @@ extension AppStore {
 
     /// With a stop after every part, only a small change is fine without a plan.
     func workLimit(_ id: UUID) -> WorkLimit {
-        var limit = WorkLimit(minutes: partMinutes, lines: partLines, agents: partAgents)
+        var limit = WorkLimit(minutes: partMinutes, lines: partLines, agents: partAgents, quietMinutes: aloneMinutes)
         guard let t = task(id), liveTaskSession(t)?.effort == .steps else { return limit }
         if t.plan == nil || t.plan?.state == .proposed {
             limit.lines = min(40, partLines)
@@ -182,7 +182,7 @@ extension AppStore {
         // One try to repair it, with more thought, if there is time left.
         if looked, r.stopped == nil, r.check?.ok == false, plan.failures == 1, let check = r.check,
            workLimit(id).used(seconds: s.stretchSeconds, lines: s.stretchLines) < 0.8 {
-            if reply(TaskPlan.fixMessage(check), .same, depth: (plan.part?.effort ?? .low).raised) { return }
+            if reply(TaskPlan.fixMessage(check), .same, depth: (plan.part?.effort ?? .usual).raised) { return }
         }
         let fine = r.stopped == nil && r.check?.ok != false
         if onTrack, fine, !r.outside.isEmpty, !plan.explained {

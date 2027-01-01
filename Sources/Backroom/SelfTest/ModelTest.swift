@@ -34,23 +34,12 @@ extension SelfTest {
         check("the cost ratio is read from the prices",
               deep.proCostRange == "2×" && noPro.proCostRange == nil && other.proCostRange == nil && sameAsMain.proCostRange == nil)
 
-        // Routing by choice and thinking depth.
-        check("Auto sends High and Max thinking to Pro and keeps Low on main",
-              ModelChoice.auto.tier(thinking: .low, provider: deep) == .main
-              && ModelChoice.auto.tier(thinking: .high, provider: deep) == .pro
-              && ModelChoice.auto.tier(thinking: .max, provider: deep) == .pro)
-        check("Main and Pro pin the model when Pro is available",
-              ModelChoice.main.tier(thinking: .high, provider: deep) == .main
-              && ModelChoice.main.tier(thinking: .max, provider: deep) == .main
-              && ModelChoice.pro.tier(thinking: .low, provider: deep) == .pro
-              && ModelChoice.pro.tier(thinking: .high, provider: deep) == .pro)
+        // Routing by choice.
+        check("only the Pro choice uses Pro", ModelChoice.auto.tier(provider: deep) == .main
+              && ModelChoice.main.tier(provider: deep) == .main && ModelChoice.pro.tier(provider: deep) == .pro)
         var fallback = true
         for choice in ModelChoice.allCases {
-            for depth in Thinking.allCases {
-                if choice.tier(thinking: depth, provider: noPro) != .main { fallback = false }
-                if choice.tier(thinking: depth, provider: other) != .main { fallback = false }
-                if choice.tier(thinking: depth, provider: sameAsMain) != .main { fallback = false }
-            }
+            for p in [noPro, other, sameAsMain] where choice.tier(provider: p) != .main { fallback = false }
         }
         check("a provider without a usable Pro model stays on main for every choice", fallback)
         check("main is the default worker",
@@ -245,8 +234,8 @@ extension SelfTest {
             // The info panel shows the routed model before a conversation starts.
             let preview = ClaudeSession(project: Project(name: "preview", path: dir))
             preview.fixThinking(.high)
-            check("a High-thinking Auto conversation shows Pro before it starts",
-                  preview.shownTier(deep) == .pro && preview.shownModel(deep) == "pro-model", preview.shownModel(deep))
+            check("a High-thinking Auto conversation stays on main",
+                  preview.shownTier(deep) == .main && preview.shownModel(deep) == "main-model", preview.shownModel(deep))
             preview.fixThinking(.low)
             check("a Low-thinking Auto conversation shows main before it starts",
                   preview.shownTier(deep) == .main && preview.shownModel(deep) == "main-model", preview.shownModel(deep))
@@ -255,34 +244,42 @@ extension SelfTest {
             check("a no-Pro provider shows main even when pinned Pro",
                   preview.shownModel(noPro) == "main-model" && preview.shownModel(other) == "main-model")
 
-            // A hard step runs on Pro, then the agent returns to the main model.
+            // Auto never goes to Pro, not even when the agent asks.
+            let d0 = scenario("auto-mark")
+            let am = ClaudeSession(project: Project(name: "auto-mark", path: dir))
+            am.send("please start hard", effort: .natural, provider: deep)
+            await SelfTest.wait(20) { launches(d0) == 1 && !am.busy && assistant(am).contains("Hard step needed.") }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            check("Auto stays on main when the agent asks for Pro", launches(d0) == 1 && am.modelTier == .main, "\(launches(d0))")
+            check("and is not told about switching", !read(d0 + "/args-1.txt").contains("MODEL SWITCHING"))
+            check("work gets the usual depth", am.thinking == .high)
+            await am.stopAndWait()
+
+            // Where the owner chose Pro, the agent can go to Pro and back.
             let d1 = scenario("hard")
             let s = ClaudeSession(project: Project(name: "main", path: dir))
-            s.send("please start hard", effort: .natural, provider: deep)
-            let switched = await SelfTest.wait(20) {
-                launches(d1) == 3 && !s.busy && notes(s).contains { $0.contains("Back to the main model") }
-            }
-            check("hard step switches to Pro and back", switched, "\(launches(d1)) \(notes(s))")
+            s.modelChoice = .pro
+            s.send("complex auto", effort: .natural, provider: deep)
+            await SelfTest.wait(20) { launches(d1) == 2 && !s.busy && assistant(s).contains("Back on the main model.") }
             try? await Task.sleep(nanoseconds: 250_000_000)
-            check("three launches: main, pro, main", launches(d1) == 3, "\(launches(d1))")
-            check("first launch is the main model", arg(d1, 1, "--model") == "main-model" && arg(d1, 1, "--resume") == nil)
-            check("Pro launch resumes the same session", arg(d1, 2, "--model") == "pro-model"
-                  && arg(d1, 2, "--resume") == "sid-model-1")
-            check("main launch resumes the same session", arg(d1, 3, "--model") == "main-model"
-                  && arg(d1, 3, "--resume") == "sid-model-1")
-            check("session id and tier end on main", s.sessionID == "sid-model-1" && s.modelTier == .main)
+            check("cost counts both models across restarts", abs(s.costCNY - 48) < 0.001, "\(s.costCNY)")
+            s.send("please start hard", effort: .natural, provider: deep)
+            let switched = await SelfTest.wait(20) { launches(d1) == 4 && !s.busy && s.modelTier == .main }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            check("a hard step switches to Pro and back", switched && launches(d1) == 4, "\(launches(d1)) \(notes(s))")
+            check("each launch has its model", (1...4).map { arg(d1, $0, "--model") } == ["pro-model", "main-model", "pro-model", "main-model"])
+            check("Pro launch resumes the same session", arg(d1, 1, "--resume") == nil && arg(d1, 3, "--resume") == "sid-model-1"
+                  && arg(d1, 4, "--resume") == "sid-model-1" && s.sessionID == "sid-model-1")
             let shown = assistant(s)
-            check("the hard step ran on Pro, then main", shown.contains("Hard step needed.")
-                  && shown.contains("Hard step finished on Pro.") && shown.contains("Back on the main model."), shown)
+            check("the hard step ran on Pro", shown.contains("Hard step needed.") && shown.contains("Hard step finished on Pro."), shown)
             check("marks never show in the chat", !shown.contains(ModelSwitch.tag), shown)
             let users = s.items.compactMap { if case .user(_, let t, _, _) = $0 { return t } else { return nil } }
-            check("continuations are not user messages", users == ["please start hard"], "\(users)")
+            check("continuations are not user messages", users == ["complex auto", "please start hard"], "\(users)")
             let ns = notes(s)
             check("switches are noted", ns.contains { $0.contains("Switched to pro-model") }
                   && ns.contains { $0.contains("Back to the main model (main-model)") }, "\(ns)")
             check("the agent got the rule", read(d1 + "/args-1.txt").contains("MODEL SWITCHING")
                   && read(d1 + "/args-1.txt").contains(ModelSwitch.mark(.pro)))
-            check("cost counts both models across restarts", abs(s.costCNY - 93) < 0.001, "\(s.costCNY)")
             await s.stopAndWait()
 
             // Ordinary work never switches.
@@ -318,16 +315,17 @@ extension SelfTest {
             check("no rule sent on another provider", !read(d4 + "/args-1.txt").contains("MODEL SWITCHING"))
             await ot.stopAndWait()
 
-            // Auto + High starts on Pro, and the agent's mark returns it to main.
+            // Pro starts on Pro, and the agent's mark returns it to main.
             let d5 = scenario("complex")
             let c = ClaudeSession(project: Project(name: "complex", path: dir))
             c.fixThinking(.high)
+            c.modelChoice = .pro
             c.send("complex auto", effort: .natural, provider: deep)
             await SelfTest.wait(20) {
                 launches(d5) == 2 && !c.busy && assistant(c).contains("Back on the main model")
             }
             try? await Task.sleep(nanoseconds: 250_000_000)
-            check("Auto + High starts on the Pro model", arg(d5, 1, "--model") == "pro-model",
+            check("the Pro choice starts on the Pro model", arg(d5, 1, "--model") == "pro-model",
                   arg(d5, 1, "--model") ?? "nil")
             check("the Pro start gets the Pro protocol",
                   read(d5 + "/args-1.txt").contains("You are on the Pro model (pro-model)")
@@ -337,7 +335,7 @@ extension SelfTest {
                   && c.modelTier == .main, "\(launches(d5))")
             check("continuation after the return is not a user message",
                   c.items.compactMap { if case .user(_, let t, _, _) = $0 { return t } else { return nil } } == ["complex auto"])
-            check("a High-thinking Auto task shows the live model", c.shownModel(deep) == "main-model", c.shownModel(deep))
+            check("a Pro task shows the live model", c.shownModel(deep) == "main-model", c.shownModel(deep))
             await c.stopAndWait()
 
             // An explicit Pro choice pins an ordinary task to Pro.
@@ -370,10 +368,11 @@ extension SelfTest {
             let d8 = scenario("nopro-complex")
             let nc = ClaudeSession(project: Project(name: "nopro-complex", path: dir))
             nc.fixThinking(.high)
+            nc.modelChoice = .pro
             nc.send("complex auto", effort: .natural, provider: noPro)
             await SelfTest.wait(20) { launches(d8) == 1 && !nc.busy && assistant(nc).contains("Complex work done.") }
             try? await Task.sleep(nanoseconds: 250_000_000)
-            check("no Pro configured falls back to main for High thinking", launches(d8) == 1
+            check("no Pro configured falls back to main for the Pro choice", launches(d8) == 1
                   && arg(d8, 1, "--model") == "main-model" && nc.modelTier == .main
                   && !read(d8 + "/args-1.txt").contains("You are on the Pro model"),
                   arg(d8, 1, "--model") ?? "nil")
@@ -382,6 +381,7 @@ extension SelfTest {
             let d9 = scenario("other-complex")
             let oc = ClaudeSession(project: Project(name: "other-complex", path: dir))
             oc.fixThinking(.high)
+            oc.modelChoice = .pro
             oc.send("complex auto", effort: .natural, provider: other)
             await SelfTest.wait(20) { launches(d9) == 1 && !oc.busy && assistant(oc).contains("Complex work done.") }
             try? await Task.sleep(nanoseconds: 250_000_000)

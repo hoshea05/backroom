@@ -42,17 +42,18 @@ enum ProviderCall {
     }
 }
 
-/// How much thought a request needs. Costs a tiny call; without a clear answer it is "low".
+/// Whether a request needs the most thought there is. Costs a tiny call; without a clear answer it
+/// gets the usual depth.
 enum DepthJudge {
     static func judge(_ text: String, provider: Provider) async -> Thinking {
-        guard text.count >= 6, !text.hasPrefix("/") else { return .low }
+        guard text.count >= 6, !text.hasPrefix("/") else { return .usual }
         let system = """
         You rate one message an owner sends to a coding agent. Reply with one word only.
         high = hard to get right: a bug with an unclear cause, a design with real trade-offs, concurrency, security, data
         migration, or a change across many files. low = everything else: questions, small or ordinary changes, running something.
         """
         let answer = await ProviderCall.complete(provider, for: .depth, system: system, user: String(text.prefix(4000)), maxTokens: 5, timeout: 8)
-        return answer?.lowercased().hasPrefix("high") == true ? .high : .low
+        return answer?.lowercased().hasPrefix("high") == true ? .max : .usual
     }
 }
 

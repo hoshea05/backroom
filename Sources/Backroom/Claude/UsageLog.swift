@@ -3,7 +3,10 @@ import Foundation
 /// Estimated daily spend history (local calendar day -> CNY, from Pricing) used only for
 /// the balance ETA in the info panel. Display only: no limit or cap is enforced.
 enum UsageLog {
-    static var file: String { Paths.configDir + "/backroom-usage.json" }
+    /// Self-tests keep their made-up costs away from the real ones.
+    static var file: String {
+        (ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_DIR"] ?? Paths.configDir) + "/backroom-usage.json"
+    }
 
     private static let dayFormat: DateFormatter = {
         let f = DateFormatter()

@@ -27,7 +27,7 @@ struct GeneralSettings: View {
             Stepper("and changes at most \(store.partLines) lines", value: Binding(get: { store.partLines }, set: { store.partLines = $0 }), in: 50...1000, step: 25)
             Stepper("and starts at most \(store.partAgents) sub-agent\(store.partAgents == 1 ? "" : "s")", value: Binding(get: { store.partAgents }, set: { store.partAgents = $0 }), in: 0...5)
             Stepper("Wait for me after \(store.aloneMinutes) minutes on its own", value: Binding(get: { store.aloneMinutes }, set: { store.aloneMinutes = $0 }), in: 5...240, step: 5)
-            Text("After each stretch Claude checks its own work before it goes on. If it does not stop by itself, Backroom stops it. Waiting for you does not count.").font(.caption).foregroundStyle(.secondary)
+            Text("After each stretch Claude checks its own work before it goes on. Time without a changed file counts only towards the last limit. If it does not stop by itself, Backroom stops it. Waiting for you does not count.").font(.caption).foregroundStyle(.secondary)
             Picker("Text size", selection: $textZoom) {
                 ForEach(TextZoom.steps, id: \.self) { Text("\(Int(($0 * 100).rounded()))%").tag($0) }
             }

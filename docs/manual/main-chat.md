@@ -28,7 +28,7 @@
 
 项目自己有别的帮手（见下面的 Project 页）时，它也会用。Researcher、Reviewer 和 Tester 如果没有改文件，结果由 Triage 转告你，任务自动收进 **Done**，不用你点。
 
-它也会决定每个任务用哪个模型：在设了 Pro 的 DeepSeek 上，只有真正难的活（原因不明的 bug、并发/性能、安全、需要取舍的设计）才会指定 **Pro**；UI、文档、大范围改动、测试、审阅都留在 Main。被指定 Pro 的任务会先停在卡片上问你，见 [Effort 和 Stops](effort.md)。
+它也会决定每个任务用哪个模型：在设了 Pro 的 DeepSeek 上，都用主模型，难的活会想得更深；你明确说要用 Pro，它才会指定 **Pro**，而且任务会先停在卡片上问你，见 [Effort 和 Stops](effort.md)。
 
 ## 它什么时候会主动说话
 

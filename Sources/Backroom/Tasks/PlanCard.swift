@@ -700,7 +700,7 @@ private struct PlanWorkingRow: View {
 
     private var titleLabel: String {
         let status = active ? "working" : "interrupted"
-        return "Part \(index + 1) of \(total), \(status): \(part.title)\(part.effort != .low ? ", thinks more" : "")"
+        return "Part \(index + 1) of \(total), \(status): \(part.title)\(part.effort == .max ? ", thinks more" : "")"
     }
 
     private var bars: some View {
@@ -793,7 +793,7 @@ private struct PlanPartRow: View {
         case .waitingStart: status = "waits for you"
         case .upcoming: status = "next"
         }
-        return "Part \(index + 1) of \(total), \(status): \(part.title)\(part.effort != .low ? ", thinks more" : "")"
+        return "Part \(index + 1) of \(total), \(status): \(part.title)\(part.effort == .max ? ", thinks more" : "")"
     }
 
     @ViewBuilder private var content: some View {
@@ -854,7 +854,7 @@ private struct PartTitle: View {
                 .foregroundStyle(look.text)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel(accessibilityLabel)
-            if part.effort != .low {
+            if part.effort == .max {
                 Text("thinks more")
                     .ui(11, .medium)
                     .foregroundStyle(look.secondary)

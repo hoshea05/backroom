@@ -318,7 +318,7 @@ extension ClaudeSession {
             paused = true
         } else if !wasCompacting, pending.isEmpty, bgTasks.isEmpty, role != .triage && role != .board, incognito == nil,
                   let want = requested, let effort = startedEffort, let provider = startedProvider,
-                  want != modelTier, want == .main || provider.canUsePro,
+                  want != modelTier, want == .main || (modelChoice == .pro && provider.canUsePro),
                   switchModel(to: want, effort: effort, provider: provider) {
             switched = true
         } else if !wasCompacting, pending.isEmpty, let limit = autoCompactLimit(), contextUsed > limit,

@@ -200,7 +200,7 @@ struct TaskHeader: View {
 
     private func modelHelp(_ p: Provider) -> String {
         let cost = p.proCostRange.map { "Pro costs about \($0) the main model per token; " } ?? ""
-        return "Model for this task: Auto sends clearly hard (High or Max thinking) work to \(p.proName) and ordinary work to \(p.mainName). "
+        return "Model for this task: Auto is \(p.mainName), also for hard work. Pro is \(p.proName). "
             + "\(cost)pick Main or Auto to stop using Pro. Main or Pro pins it; a change applies from the next turn."
     }
 }

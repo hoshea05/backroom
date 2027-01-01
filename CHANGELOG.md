@@ -6,6 +6,12 @@ never rewritten.
 
 ## [Unreleased]
 ### Changed
+- **Model → Auto** stays on the main model, also for hard work. It used to move to the Pro model as soon as it had to think
+  more, which on DeepSeek is now the older, dearer and for most coding weaker one. Pro is used where you choose it.
+- It thinks more by default: **Effort → Auto** is High, and Max for work that is clearly hard. It was Low and High.
+- It is interrupted less: a stretch of work may change 400 lines instead of 150, and time without a changed file no longer
+  makes it stop and check itself.
+- Compacting a long conversation keeps your requests, decisions and rules first, and what is still open.
 - **Merge** also removes the task's branch, once the base branch has everything on it. A branch with more on it stays, and
   Backroom says so. Branches of tasks merged earlier are not touched.
 - Auto mode asks before it opens places with keys or passwords (such as `~/.ssh`) or a blocked folder, also in a command that
@@ -14,6 +20,7 @@ never rewritten.
 - The note in a card's details holds longer text with line breaks: Return starts a new line, ⌘Return saves.
 - **Delete** in the sidebar asks before it ends an incognito session that has messages.
 ### Fixed
+- Self-tests no longer add made-up costs to the daily spend behind "how long the balance lasts".
 - An approval shows the whole change, also several edits at once and notebook cells. It used to cut long ones without a word.
 - A note typed in a card's details is kept however they close.
 - A card given to Triage no longer jumps back to **Later** while its message still waits, which invited a second task.

@@ -113,7 +113,7 @@ extension AppStore {
         s.onModeChange = { [weak self] in self?.mode = $0 }
         s.workLimit = { [weak self] in
             guard let self else { return WorkLimit() }
-            return WorkLimit(minutes: self.partMinutes, lines: self.partLines, agents: self.partAgents)
+            return WorkLimit(minutes: self.partMinutes, lines: self.partLines, agents: self.partAgents, quietMinutes: self.aloneMinutes)
         }
         s.sendConfig = { [weak self, weak s] in
             guard let self, let provider = self.usableProvider() else { return nil }
