@@ -122,6 +122,7 @@ extension SelfTest {
             guard let (second, _) = open() else { print("INCOGNITO: FAIL no second session"); exit(1) }
             check("a second one", second != token && store.incognito.count == 2)
             store.selection = sel
+            let mine = files.pictureFolder().path, others = store.session(for: .incognito(token: second))?.incognito?.pictureFolder().path ?? ""
             let ending = store.endIncognito(token)
             check("gone at once", store.incognito == [second] && store.sessions[sel] == nil && store.selection != sel
                   && store.selection?.projectID == AppStore.general.id)
@@ -130,6 +131,7 @@ extension SelfTest {
             check("the turn it was in is charged", s.tokensIn == 4_000_000, "\(s.tokensIn)")
             check("its process and messages are gone", !s.running && s.items.isEmpty)
             check("its files are gone", !fm.fileExists(atPath: files.folder) && !fm.fileExists(atPath: long))
+            check("pictures go with their own session", !fm.fileExists(atPath: mine) && fm.fileExists(atPath: others), others)
             check("files of saved conversations stay", fm.fileExists(atPath: saved))
             try? fm.removeItem(atPath: project)
             await store.endIncognito(second).value

@@ -12,6 +12,8 @@ struct SidebarView: View {
     @Binding var renameText: String
     @FocusState private var focused: Bool
     @State private var discarding: WorkTask?
+    /// The incognito session the Delete key would end.
+    @State private var ending: UUID?
     @State private var showClosed: Set<UUID> = []
     /// Projects whose old conversations are shown; folded away by default.
     @State private var showHistory: Set<UUID> = []
@@ -38,6 +40,13 @@ struct SidebarView: View {
         .onKeyPress(.downArrow) { step(1) }
         .onKeyPress(keys: [.delete, .deleteForward]) { _ in deleteSelected() }
         .modifier(DiscardTaskDialog(task: $discarding))
+        .confirmationDialog("End this incognito session?", isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }),
+                            presenting: ending) { token in
+            Button("End session", role: .destructive) { store.endIncognito(token) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Its messages are not saved and cannot be brought back.")
+        }
     }
 
     // MARK: The project
@@ -76,7 +85,7 @@ struct SidebarView: View {
             SideBubble(active: onTriage && store.sideChatOpen) { store.openSideChat(of: p.id); focused = true }
         }
         .modifier(RowChrome(selected: selected, look: look, leading: 10))
-        .onTapGesture { store.openChat(p.id); focused = true }
+        .modifier(RowButton(selected: selected) { store.openChat(p.id); focused = true })
         .help("Tell Triage what you want done (⌘N). It hands out the work and keeps you posted.")
     }
 
@@ -122,9 +131,10 @@ struct SidebarView: View {
             Button { store.endIncognito(token) } label: { Image(systemName: "xmark").ui(10, .medium) }
                 .buttonStyle(.plain).foregroundStyle(theme.secondary)
                 .help("End this session. Its messages cannot be brought back.")
+                .accessibilityLabel("End session")
         }
         .modifier(RowChrome(selected: store.selection == sel, look: look, leading: 10))
-        .onTapGesture { store.selection = sel; focused = true }
+        .modifier(RowButton(selected: store.selection == sel) { store.selection = sel; focused = true })
         .contextMenu { Button("End", role: .destructive) { store.endIncognito(token) } }
     }
 
@@ -140,7 +150,7 @@ struct SidebarView: View {
             Spacer(minLength: 0)
         }
         .modifier(RowChrome(selected: selected, look: look, leading: 10))
-        .onTapGesture { action(); focused = true }
+        .modifier(RowButton(selected: selected) { action(); focused = true })
     }
 
     // MARK: Tasks
@@ -172,7 +182,7 @@ struct SidebarView: View {
             }
         }
         .modifier(RowChrome(selected: store.selection == sel, look: look, leading: 10))
-        .onTapGesture { store.selection = sel; focused = true }
+        .modifier(RowButton(selected: store.selection == sel) { store.selection = sel; focused = true })
         .help("\(state.label) · \(TooltipText.short(t.title, fallback: t.title))")
         .contextMenu {
             Button("Rename…") { renameText = t.title; renaming = .task(t.id) }
@@ -206,7 +216,8 @@ struct SidebarView: View {
             Spacer(minLength: 0)
         }
         .modifier(RowChrome(selected: false, look: look, leading: 10))
-        .onTapGesture { if open { shown.wrappedValue.remove(p.id) } else { shown.wrappedValue.insert(p.id) } }
+        .modifier(RowButton(selected: false) { if open { shown.wrappedValue.remove(p.id) } else { shown.wrappedValue.insert(p.id) } })
+        .accessibilityValue(open ? "expanded" : "collapsed")
     }
 
     // MARK: Conversations
@@ -263,7 +274,7 @@ struct SidebarView: View {
                 .ui(11).foregroundStyle(theme.secondary)
         }
         .modifier(RowChrome(selected: store.selection == sel, look: look, leading: 10))
-        .onTapGesture { store.selection = sel; focused = true }
+        .modifier(RowButton(selected: store.selection == sel) { store.selection = sel; focused = true })
         .draggable(AppStore.dragID(session: s, in: p.id))
         .contextMenu {
             Menu("Move to") {
@@ -307,7 +318,11 @@ struct SidebarView: View {
             if t.isOpen { discarding = t }
             return .handled
         }
-        if case .incognito(let token) = store.selection { store.endIncognito(token); return .handled }
+        if case .incognito(let token) = store.selection {
+            // Nothing brings it back, and the key is pressed easily. An empty one has nothing to lose.
+            if store.sessions[.incognito(token: token)]?.items.isEmpty ?? true { store.endIncognito(token) } else { ending = token }
+            return .handled
+        }
         guard let sel = store.selection, let s = store.info(for: sel) else { return .ignored }
         store.delete(s, in: sel.projectID)
         return .handled
@@ -341,6 +356,21 @@ private struct RowChrome: ViewModifier {
                 .fill(targeted ? look.theme.accent.opacity(0.22) : selected ? look.sel : (hover ? look.hover : .clear)))
             .contentShape(RoundedRectangle(cornerRadius: 7))
             .onHover { hover = $0 }
+    }
+}
+
+/// A click opens the row, and VoiceOver calls it a button. What can be clicked inside it, such as
+/// the side chat bubble, becomes one of its actions.
+private struct RowButton: ViewModifier {
+    let selected: Bool
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onTapGesture(perform: action)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction(.default, action)
     }
 }
 

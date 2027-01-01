@@ -177,6 +177,7 @@ extension SelfTest {
 
             await store.discardTask(one)
             check("discarded", store.task(one)?.phase == .discarded && !fm.fileExists(atPath: a.worktree), store.notice ?? "")
+            check("its branch stays", GitWorktree.branchExists(a.branch, in: repo.top, path: path))
             check("unsaved work is on the branch", git("show", a.branch + ":new.txt") == "new")
             check("ignored files are not", git("ls-tree", "--name-only", a.branch).contains(".env") == false)
             await store.reopenTask(one)

@@ -4,6 +4,26 @@ Changes collect under **Unreleased** and ship together as a patch release by def
 Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released headings are
 never rewritten.
 
+## [Unreleased]
+### Changed
+- **Merge** also removes the task's branch, once the base branch has everything on it. A branch with more on it stays, and
+  Backroom says so. Branches of tasks merged earlier are not touched.
+- Auto mode asks before it opens places with keys or passwords (such as `~/.ssh`) or a blocked folder, also in a command that
+  names one, and before it changes git's own files (`.git`), whose hooks run later without a question. Other files outside
+  the project are checked first; files you attach are read at once.
+- The note in a card's details holds longer text with line breaks: Return starts a new line, ⌘Return saves.
+- **Delete** in the sidebar asks before it ends an incognito session that has messages.
+### Fixed
+- An approval shows the whole change, also several edits at once and notebook cells. It used to cut long ones without a word.
+- A note typed in a card's details is kept however they close.
+- A card given to Triage no longer jumps back to **Later** while its message still waits, which invited a second task.
+- A task dropped on **Done** is left alone when git cannot read its changes; it could close without being merged.
+- On a narrow board, a card let go over the coordinator no longer lands on a list hidden under it.
+- The coordinator keeps what you typed when its panel closes or moves, and lays out only the newest part of a long chat.
+- A new API key is stored before the old one goes, and is never visible to other programs as a command.
+- Ending one incognito session no longer removes the opened pictures of another.
+- VoiceOver calls the rows of the sidebar buttons.
+
 ## [0.5.3] - 2026-12-31
 ### Added
 - Clicking any board card now opens a detail popover anchored on the card instead of navigating away: task cards and Later/Done items alike show the title, `#N` pill, role tag and coloured state word (or Done/Later), the dates in the card's own wording, a task's latest progress line, part indicator and summary, an editable note with **Save**, and the card's actions — a task card has **Open task page** (the old click), items keep **Move to Done / Move to Later** and **Remove**, and non-Done cards get **Set dates…**, which opens the date editor right from the details. The board stays where it is, Esc or a click outside closes it, and keyboard Return/Space and VoiceOver still open it.

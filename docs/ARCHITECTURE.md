@@ -39,6 +39,9 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   checkpoint message (`AppStore.checkpoint`, `finishReview`) and the work goes on, until `aloneMinutes`.
 - `ProviderCall.swift`: small calls to the fast model, e.g. `DepthJudge`, which rates a message while Claude
   already works on it; `apply_flag_settings` changes the depth in the middle of a turn.
+- `AutoJudge.swift`: Auto mode. Reading and editing in the project is free. Keys (`~/.ssh`, …), blocked folders, `.git` and
+  commands that name such a place always go to the owner; the fast model judges the rest. An approval shows
+  `ClaudeSession.approvalDetail`, which cuts nothing without saying so; `detail` is the short form for the chat.
 - `ContentView.swift`: the window. `ChatView.swift`: input, queue and the "…" menu; `ChatTranscript.swift`: the rows;
   `MessageView.swift`: one message; `ApprovalView.swift`: approvals and questions.
 - `MarkdownParser.swift` (cmark-gfm to a small tree), `MarkdownText.swift` (tree to attributed text),
@@ -125,7 +128,7 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
 - `Board.swift`, `BoardMove.swift`, `BoardActions.swift`, `BoardView.swift`: a project's board (`Selection.board`), a kanban whose columns are
   the sidebar's lanes (Needs you, Working, Next, Later, Done). Any card can be dragged; `BoardMove.of` is the one table of what a
   drop on a column means (nil: not taken) and `moveOnBoard` does it, so a card's column always follows the real state. A thing
-  handed to Triage waits in Next (`AppStore.boardHanded`, not saved) until Triage's turn ends. The pointer lives in `BoardLift`,
+  handed to Triage waits in Next (`AppStore.boardHanded`, not saved) until the turn that read its message ends. The pointer lives in `BoardLift`,
   outside the view's state, so a drag redraws only the lifted card. Tasks are on it by themselves; `board.json` beside the setup holds what is for later, and
   dates. Every card has a stable per-project number (`#N`), kept as `nextNumber` + a UUID map in `board.json` and assigned
   in creation order when an older board is read (`Board.assignNumbers`); the number survives moves and task/item linking, and

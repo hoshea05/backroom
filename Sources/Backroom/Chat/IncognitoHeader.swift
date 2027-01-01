@@ -20,10 +20,10 @@ struct IncognitoHeader: View {
     }
 }
 
-private struct IncognitoKey: EnvironmentKey { static let defaultValue = false }
+private struct IncognitoKey: EnvironmentKey { static let defaultValue: IncognitoFiles? = nil }
 extension EnvironmentValues {
-    /// The view belongs to an incognito session.
-    var incognito: Bool {
+    /// The files of the incognito session the view belongs to.
+    var incognito: IncognitoFiles? {
         get { self[IncognitoKey.self] }
         set { self[IncognitoKey.self] = newValue }
     }

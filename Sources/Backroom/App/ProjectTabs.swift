@@ -550,15 +550,6 @@ private struct TabDrag: Equatable {
 /// Where a dragged project tab lands in the bar, and how the bar scrolls while a tab is held
 /// at an edge.
 enum TabDrop {
-    /// The slot for a pointer at `x` in the scroll view's coordinates: 0 is before the first
-    /// project after General, `projects.count` is at the end.
-    static func slot(at x: CGFloat, frames: [UUID: CGRect], projects: [UUID]) -> Int {
-        for (i, id) in projects.enumerated() {
-            if let f = frames[id], x < f.midX { return i }
-        }
-        return projects.count
-    }
-
     /// The live insertion slot among the other projects for a pointer at `x`: the number of
     /// other tabs whose midpoint the pointer has passed, 0...count-1.
     static func liveSlot(at x: CGFloat, dragging id: UUID, frames: [UUID: CGRect], projects: [UUID]) -> Int {
@@ -579,9 +570,6 @@ enum TabDrop {
     /// The slot `moveProject` takes (in the original list's positions) for a live slot among the
     /// other projects.
     static func moveSlot(from: Int, restSlot slot: Int) -> Int { slot > from ? slot + 1 : slot }
-
-    /// Whether dropping a project at `slot` would change its place in the list.
-    static func moves(from: Int, to slot: Int) -> Bool { slot != from && slot != from + 1 }
 
     /// -1 at the leading edge, +1 at the trailing edge, 0 elsewhere.
     static func edge(x: CGFloat, width: CGFloat, threshold: CGFloat = 44) -> Int {

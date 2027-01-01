@@ -36,14 +36,12 @@ final class IncognitoFiles {
         try? fm.removeItem(atPath: folder)
     }
 
-    /// Pictures opened in another app need a file.
-    static func pictureFolder() -> URL {
-        let dir = root.appendingPathComponent(prefix + "pictures")
+    /// Pictures opened in another app need a file. They go with this session, not with another one.
+    func pictureFolder() -> URL {
+        let dir = URL(fileURLWithPath: folder).appendingPathComponent("pictures")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         return dir
     }
-
-    static func removePictures() { try? FileManager.default.removeItem(at: root.appendingPathComponent(prefix + "pictures")) }
 
     /// At launch and when Backroom quits: no incognito session is open.
     static func removeAll() {
@@ -101,7 +99,6 @@ extension AppStore {
         if selection == sel { newTask(in: Self.general.id) }
         return Task { @MainActor in
             await s?.endIncognito()
-            IncognitoFiles.removePictures()
         }
     }
 }

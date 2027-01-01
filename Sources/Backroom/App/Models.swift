@@ -7,19 +7,25 @@ enum Paths {
     /// Claude Code config folder for DeepSeek mode.
     static var configDir: String { home + "/.claude-ds" }
     /// One absolute path per line; '~' allowed. Folders under these are refused.
-    static var blockedFile: String { configDir + "/blocked-paths.txt" }
+    static var blockedFile: String { testBlockedFile ?? configDir + "/blocked-paths.txt" }
+    /// A self-test uses a list of its own, so the owner's is never touched.
+    nonisolated(unsafe) static var testBlockedFile: String?
     static var projectsFile: String { configDir + "/backroom-projects.json" }
 
     static func expand(_ p: String) -> String {
         p.hasPrefix("~") ? home + p.dropFirst() : p
     }
 
-    static func blockedRoots() -> [String] {
+    static func blockedRoots() -> [String] { blockedFolders().map(real) }
+
+    /// The blocked folders as they are written in the file, without `~`.
+    static func blockedFolders() -> [String] {
         guard let text = try? String(contentsOfFile: blockedFile, encoding: .utf8) else { return [] }
         return text.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && !$0.hasPrefix("#") }
-            .map { real(expand($0)) }
+            .map { expand($0) }
+            .map { $0.count > 1 && $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
     }
 
     /// The path without links in it.

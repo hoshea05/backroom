@@ -134,7 +134,8 @@ final class AppStore: ObservableObject {
     // The boards, read when first needed (see BoardActions.swift).
     @Published var boards: [UUID: Board] = [:]
     /// Things on the list that were dragged to work and wait for Triage's answer.
-    @Published var boardHanded: [UUID: Set<UUID>] = [:]
+    /// The message of each is kept, to tell whether Triage has read it.
+    @Published var boardHanded: [UUID: [UUID: String]] = [:]
     /// A board file that could not be read or a change that could not be saved, shown on the board.
     @Published var boardProblems: [UUID: BoardStore.Problem] = [:]
     /// Dates Triage gave without the owner's words, until it has been told.
@@ -142,6 +143,9 @@ final class AppStore: ObservableObject {
     // The Board page's own coordinator chat (see BoardChat.swift).
     /// Whether a project's board chat has a saved conversation yet (shows Clear).
     @Published var boardChats: [UUID: Bool] = [:]
+    /// What is typed in the board chat and not sent, while its panel is closed or moves. Not
+    /// published: typing must not redraw the window.
+    var boardChatDrafts: [UUID: String] = [:]
     /// The board coordinator's session ids per project (current + old), kept out of History.
     var boardChatIDs: [UUID: Set<String>] = [:]
 
