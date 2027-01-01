@@ -6,8 +6,8 @@ extension SelfTest {
     /// that go away when Claude Code withdraws them or exits.
     static func runSafetyTest(_ dir: String) {
         var failed: [String] = []
-        func check(_ name: String, _ ok: Bool) {
-            print(ok ? "ok  " : "FAIL", name)
+        func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
+            print(ok ? "ok  " : "FAIL", name, ok ? "" : detail())
             if !ok { failed.append(name) }
         }
         let fm = FileManager.default
@@ -27,8 +27,7 @@ extension SelfTest {
         let blocked = dir + "/Blocked Place"
         try? fm.createDirectory(atPath: blocked + "/in", withIntermediateDirectories: true)
         try? fm.createSymbolicLink(atPath: root + "/secret-link", withDestinationPath: blocked)
-        let before = fm.contents(atPath: Paths.blockedFile)
-        try? fm.createDirectory(atPath: Paths.configDir, withIntermediateDirectories: true)
+        Paths.testBlockedFile = dir + "/blocked-paths.txt"
         try? Data((blocked + "/\n").utf8).write(to: URL(fileURLWithPath: Paths.blockedFile))
         func place(_ tool: String, _ input: [String: Any]) -> String { AutoJudge.readPlace(tool, input, project: root) }
         check("keys are guarded", AutoJudge.guarded(Paths.home + "/.ssh/id_ed25519") != nil && AutoJudge.guarded(Paths.home + "/.SSH/x") != nil
@@ -63,7 +62,7 @@ extension SelfTest {
         }
         verdicts.wait()
         check("Auto asks outside the project and for git's own files", allowed == [true, true, true, true, false, false, false, false, false], "\(allowed)")
-        if let before { try? before.write(to: URL(fileURLWithPath: Paths.blockedFile)) } else { try? fm.removeItem(atPath: Paths.blockedFile) }
+        Paths.testBlockedFile = nil
 
         // An approval shows all of it.
         let long = String(repeating: "x\n", count: 5000) + "END"

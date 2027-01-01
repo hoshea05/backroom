@@ -138,12 +138,12 @@ extension SelfTest {
                 check("the one made for the merged work is gone", !GitWorktree.branchExists(saved, in: main, path: path))
                 store.notice = nil
             } else { check("detached worktree", false) }
-            func refused(_ branch: String) -> Bool {
+            func keeps(_ branch: String) -> Bool {
                 do { try GitWorktree.deleteBranch(branch, from: "main", repo: main, path: path); return false } catch { return true }
             }
             git("branch", "feature/mine", "main")
-            check("the owner's branches are never deleted", refused("feature/mine") && GitWorktree.branchExists("feature/mine", in: main, path: path))
-            check("nor one that is open", refused(c.branch) && GitWorktree.branchExists(c.branch, in: main, path: path))
+            check("the owner's branches are never deleted", keeps("feature/mine") && GitWorktree.branchExists("feature/mine", in: main, path: path))
+            check("nor one that is open", keeps(c.branch) && GitWorktree.branchExists(c.branch, in: main, path: path))
 
             // Dropped on Done while git cannot be read: an old "no files" must not close it.
             write("later\n", c.worktree + "/later.txt")

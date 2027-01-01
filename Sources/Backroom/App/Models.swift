@@ -7,7 +7,9 @@ enum Paths {
     /// Claude Code config folder for DeepSeek mode.
     static var configDir: String { home + "/.claude-ds" }
     /// One absolute path per line; '~' allowed. Folders under these are refused.
-    static var blockedFile: String { configDir + "/blocked-paths.txt" }
+    static var blockedFile: String { testBlockedFile ?? configDir + "/blocked-paths.txt" }
+    /// A self-test uses a list of its own, so the owner's is never touched.
+    nonisolated(unsafe) static var testBlockedFile: String?
     static var projectsFile: String { configDir + "/backroom-projects.json" }
 
     static func expand(_ p: String) -> String {
