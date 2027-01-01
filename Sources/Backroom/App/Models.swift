@@ -29,7 +29,7 @@ enum Paths {
     }
 
     /// The path without links in it.
-    static func real(_ path: String) -> String {
+    private static func real(_ path: String) -> String {
         URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
     }
 

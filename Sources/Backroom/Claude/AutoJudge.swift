@@ -59,12 +59,13 @@ enum AutoJudge {
 
     /// Why only the owner may open this, or nil. `searched`: everything under it is looked through.
     static func guarded(_ path: String, searched: Bool = false) -> String? {
-        let file = Paths.real(realPath(path))
+        // Not Paths.real: it writes "/private/tmp" in two ways, depending on whether the file exists.
+        let file = realPath(path)
         func hit(_ places: [String]) -> Bool {
             places.contains { lies(file, in: $0) || (searched && lies($0, in: file)) }
         }
-        if hit(Paths.blockedRoots()) { return "that folder is in your blocked folders" }
-        if hit(secrets.map { Paths.real(realPath($0)) }) { return "keys and passwords are kept there" }
+        if hit(Paths.blockedFolders().map(realPath)) { return "that folder is in your blocked folders" }
+        if hit(secrets.map(realPath)) { return "keys and passwords are kept there" }
         return nil
     }
 
