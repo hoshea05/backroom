@@ -133,6 +133,14 @@ enum ProviderStore {
 /// Keys live in the login Keychain, written and read through /usr/bin/security so the
 /// apiKeyHelper (also /usr/bin/security) can read them without extra prompts.
 enum KeyStore {
+    /// A self-test in a home folder of its own stays out of the Keychain: there is none there, and
+    /// macOS would ask the person at the Mac whether to make one.
+    static let closed: Bool = {
+        let env = ProcessInfo.processInfo.environment
+        guard env["BACKROOM_SELFTEST_DIR"] != nil, let real = getpwuid(getuid())?.pointee.pw_dir else { return false }
+        return env["CFFIXED_USER_HOME"] != nil || env["HOME"] != String(cString: real)
+    }()
+
     /// Asking starts a system program, so the answer is kept for a while (a missing key only
     /// briefly, in case it is added outside Backroom).
     static func hasKey(_ service: String) -> Bool {
@@ -200,6 +208,7 @@ enum KeyStore {
 
     /// Reads a key (used only to ask the provider for the account balance).
     static func read(_ service: String, account: String? = nil) -> String? {
+        guard !closed else { return nil }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/security")
         p.arguments = ["find-generic-password", "-s", service] + (account.map { ["-a", $0] } ?? []) + ["-w"]
@@ -215,6 +224,7 @@ enum KeyStore {
     }
 
     private static func run(_ args: [String], input: String? = nil) -> Int32 {
+        guard !closed else { return -1 }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/security")
         p.arguments = args
