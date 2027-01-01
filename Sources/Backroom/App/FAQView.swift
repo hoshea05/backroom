@@ -91,14 +91,14 @@ struct FAQView: View {
 
         ## Where do I start?
         With **Triage**, the only one you talk to: say what you want done. It splits the work into tasks, decides who
-        does each, checks the result, and tells you by itself how it goes. A question of a task shows above the input. You only click **Merge**.
+        does each, checks the result, and tells you by itself how it goes. You answer a question right on its row in the list, and click **Merge**.
 
-        ## What is a task?
-        A piece of work in its own copy of the code on its own branch. Your project folder stays as it is
+        ## What is a thread?
+        One task, listed beside the chat by what it needs. Click it to watch it work and to talk to it. It is a piece of work in its own copy of the code on its own branch. Your project folder stays as it is
         until you merge. **New Separate Chat** (right-click the project's name) works in the project folder itself instead.
 
         ## What is the Board?
-        The project's list of tasks and of what is still to do. Triage keeps it; you can add to it. It has a
+        The same threads in columns, and what is still to do. Drag a card to start, stop or merge it. Triage keeps it; you can add to it. It has a
         timeline only when you have named dates, to Triage or on the board. Nobody makes them up.
 
         ## How does a task's work get into my project?
@@ -107,8 +107,7 @@ struct FAQView: View {
         pushed. **Discard** closes the task without merging and keeps its branch.
 
         ## What is the side chat?
-        A small thread of its own for each conversation and task, opened from the bubble on its row
-        in the sidebar, with ⌘;, or with `/btw` and your question. It shows beside the info panel,
+        A small thread of its own for each conversation and task, opened with ⌘; or with `/btw` and your question. It shows beside the info panel,
         which stays visible. Claude answers from what the conversation already knows, with no tools,
         also while it works, and nothing asked there becomes part of the conversation. Each thread keeps
         its own saved history and goes away with its conversation or task.
@@ -117,10 +116,10 @@ struct FAQView: View {
         When the model wants to run a command or change a file, an orange bar appears:
         **Allow**, **Deny**, or **Allow all edits this task**.
 
-        ## Managing the sidebar
+        ## Managing conversations
         - Old conversations are folded under **History**.
         - Drag projects to reorder them. Drag a conversation onto a project to move it.
-        - Select a conversation and press **Delete** (or right-click → Delete). Backroom
+        - In General, select a conversation and press **Delete**; anywhere, right-click → Delete. Backroom
           conversations go to the Trash; Claude ones are only hidden.
         - **Titles:** a new conversation gets a short AI title after its first answer (fast
           model, well under a cent). Right-click a conversation → **Summarize Title**, or a

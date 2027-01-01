@@ -20,8 +20,8 @@ enum TitleBarStyle {
 
 /// The 34pt title bar drawn across the top of the main window, in place of the system title
 /// bar's material: a themed gradient with a 1pt bottom line, the real traffic lights at the
-/// left (drawn by the window), and **Backroom** centred across the whole window. Pages that have
-/// a "…" menu (a conversation, the project page, the board) put it at the far right of this row
+/// left (drawn by the window), and **Backroom** centred across the whole window. A
+/// conversation puts its "…" menu at the far right of this row
 /// through `TitleBarMenuHost`, instead of a system toolbar item that the hidden title bar would
 /// draw over the centre.
 struct TitleBar: View {
@@ -48,34 +48,39 @@ struct TitleBar: View {
         }
         .overlay(WindowDragArea().frame(maxWidth: .infinity, maxHeight: .infinity))
         .overlay(alignment: .trailing) {
-            if let entry = menu.entry {
-                TitleBarMenuButton(entry: entry, look: look)
-                    .padding(.trailing, 10)
+            HStack(spacing: 10) {
+                BalanceLine()
+                if let entry = menu.entry { TitleBarMenuButton(entry: entry, look: look) }
             }
+            .padding(.trailing, 10)
         }
     }
 }
 
-/// What the page on screen puts at the right end of the app-drawn title bar. Each page registers
-/// its "…" menu while it is shown and removes it when it goes away; the owner token keeps a
-/// leaving page from clearing the menu the next page has already put there.
+/// What the conversations on screen put at the right end of the app-drawn title bar. Each one
+/// registers its "…" menu while it is shown and removes it when it goes away. An open thread comes
+/// before the project's chat beside it.
 final class TitleBarMenuHost: ObservableObject {
     struct Entry {
         let owner: UUID
+        /// It belongs to the thread in the panel.
+        let front: Bool
         let label: String
         let systemImage: String
         let help: String
         let content: AnyView
     }
 
-    @Published private(set) var entry: Entry?
+    @Published private var entries: [Entry] = []
+    var entry: Entry? { entries.last(where: \.front) ?? entries.last }
 
     func show(_ entry: Entry) {
-        self.entry = entry
+        entries.removeAll { $0.owner == entry.owner }
+        entries.append(entry)
     }
 
     func hide(owner: UUID) {
-        if entry?.owner == owner { entry = nil }
+        entries.removeAll { $0.owner == owner }
     }
 }
 
@@ -122,6 +127,7 @@ private struct TitleBarMenuSource<MenuContent: View>: View {
     let label: String
     let systemImage: String
     let help: String
+    let front: Bool
     let menu: MenuContent
     @State private var owner = UUID()
 
@@ -129,7 +135,7 @@ private struct TitleBarMenuSource<MenuContent: View>: View {
         Color.clear
             .frame(width: 0, height: 0)
             .onAppear {
-                host?.show(TitleBarMenuHost.Entry(owner: owner, label: label, systemImage: systemImage,
+                host?.show(TitleBarMenuHost.Entry(owner: owner, front: front, label: label, systemImage: systemImage,
                                                   help: help, content: AnyView(menu)))
             }
             .onDisappear { host?.hide(owner: owner) }
@@ -141,8 +147,8 @@ private struct TitleBarMenuSource<MenuContent: View>: View {
 extension View {
     /// Puts a "…" menu at the right end of the app-drawn title bar while this view is on screen.
     func titleBarMenu<MenuContent: View>(label: String, systemImage: String = "ellipsis",
-                                         help: String, @ViewBuilder content: () -> MenuContent) -> some View {
-        background(TitleBarMenuSource(label: label, systemImage: systemImage, help: help, menu: content()))
+                                         help: String, front: Bool = false, @ViewBuilder content: () -> MenuContent) -> some View {
+        background(TitleBarMenuSource(label: label, systemImage: systemImage, help: help, front: front, menu: content()))
     }
 }
 

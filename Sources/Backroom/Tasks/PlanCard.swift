@@ -217,7 +217,7 @@ struct PlanCard: View {
                     Button("Go on with this part") { store.resumePart(task.id) }.buttonStyle(.borderedProminent)
                     if !plan.isLast { Button("Next part") { store.startPart(task.id) } }
                 } else if plan.isLast {
-                    Button("Merge…") { store.mergingTask = task.id }.buttonStyle(.borderedProminent)
+                    Button("Merge") { Task { await store.mergeNow(task.id) } }.buttonStyle(.borderedProminent)
                         .disabled(store.taskChanges[task.id]?.files.isEmpty ?? true)
                 } else {
                     Button("Continue") { store.startPart(task.id) }.buttonStyle(.borderedProminent)

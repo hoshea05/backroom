@@ -9,7 +9,6 @@ extension SelfTest {
         try? FileManager.default.createDirectory(atPath: project.path, withIntermediateDirectories: true)
         // Triage gets the message and never answers, so what it was given stays in Next.
         fakeClaude(dir, "silent", "#!/bin/bash\ncat > /dev/null\n")
-        UserDefaults.standard.register(defaults: ["boardChatOpen": false])
         let store = AppStore()
         store.projects = [project]
         store.providers = [fakeProvider]

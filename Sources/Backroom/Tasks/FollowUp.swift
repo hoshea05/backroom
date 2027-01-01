@@ -131,7 +131,8 @@ extension AppStore {
     /// Triage has said something the owner did not ask for.
     func spokeUp(_ id: UUID, _ text: String) {
         guard !Dispatch.visible(text).isEmpty else { return }
-        if let sel = selection, sel.projectID == id, isTriage(sel) { return }
+        // Its chat is on screen on every page of the project.
+        if page == id, !threadFull { return }
         triageUnread.insert(id)
     }
 }

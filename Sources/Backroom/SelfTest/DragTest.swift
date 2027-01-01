@@ -56,8 +56,9 @@ extension SelfTest {
             }
             /// How far below the top of the window the page under the tabs starts.
             @MainActor func pageTop() -> CGFloat {
+                // The first tall scroll view: the chat's, or the list beside it.
                 @MainActor func split(_ v: NSView) -> NSView? {
-                    if v is NSSplitView { return v }
+                    if v is NSScrollView, v.bounds.width > 300, v.bounds.height > 200 { return v }
                     for sub in v.subviews { if let found = split(sub) { return found } }
                     return nil
                 }

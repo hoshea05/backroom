@@ -7,7 +7,7 @@ Backroom 让 Claude Code 用更便宜的模型（默认 DeepSeek）替你干活�
 ## 目录
 
 1. [安装和第一次使用](install.md)
-2. [项目和侧边栏](projects.md)
+2. [项目和窗口](projects.md)
 3. [Triage：只跟它说话](main-chat.md)
 4. [看板：项目做到哪了](board.md)
 5. [任务：从交代到合并](tasks.md)
