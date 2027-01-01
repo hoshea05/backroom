@@ -83,10 +83,10 @@ extension SelfTest {
                                              current: nil, language: "en", provider: noPro)
         let triageOther = Coordinator.prompt(project: "/tmp/p", isRepo: true, team: nil, roles: [], draft: "/tmp/draft.json",
                                              current: nil, language: "en", provider: other)
-        check("Triage assigns Pro only to genuinely hard problems and names the cost",
-              triagePro.contains("Leave \"model\" out") && triagePro.contains("ONLY for a genuinely hard problem")
+        check("Triage assigns Pro only when the owner asks for it and names the cost",
+              triagePro.contains("Leave \"model\" out") && triagePro.contains("only when the owner asks for the Pro model")
               && triagePro.contains("\"model\": \"pro\"") && triagePro.contains("pro-model")
-              && triagePro.contains("2× the main model per token"), triagePro)
+              && triagePro.contains("2× as much"), triagePro)
         check("Triage leaves tasks on main without a usable Pro model",
               triageNoPro.contains("no usable Pro model") && triageNoPro.contains("every task runs on the main model (main-model)")
               && !triageNoPro.contains("\"model\": \"pro\""), triageNoPro)

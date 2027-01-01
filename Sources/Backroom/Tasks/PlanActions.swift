@@ -46,7 +46,7 @@ extension AppStore {
 
     /// With a stop after every part, only a small change is fine without a plan.
     func workLimit(_ id: UUID) -> WorkLimit {
-        var limit = WorkLimit(minutes: partMinutes, lines: partLines, agents: partAgents, quietMinutes: aloneMinutes)
+        var limit = WorkLimit(minutes: partMinutes, lines: partLines, quietMinutes: aloneMinutes, agents: partAgents)
         guard let t = task(id), liveTaskSession(t)?.effort == .steps else { return limit }
         if t.plan == nil || t.plan?.state == .proposed {
             limit.lines = min(40, partLines)

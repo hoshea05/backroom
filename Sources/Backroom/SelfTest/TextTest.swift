@@ -89,8 +89,8 @@ extension SelfTest {
         let burst = Outlook(quiet + [spent(10, hoursAgo: 0.1)], now: now)
         check("a burst counts by its own speed", abs((burst?.current ?? 0) - 20) < 0.001 && burst?.text(balance: 30)?.short == "≈ 1.5 h at this speed"
               && burst?.text(balance: 30)?.low == true && burst?.text(balance: 10)?.short == "≈ 30 min at this speed", "\(String(describing: burst))")
-        let long = Outlook((1...5).map { spent(3, hoursAgo: Double($0) * 10, minutes: 180) }, now: now)
-        check("a long turn is spread over its hours", abs((long?.average ?? 0) - 1) < 0.35 && long?.current == nil, "\(String(describing: long))")
+        let spread = Outlook((1...5).map { spent(3, hoursAgo: Double($0) * 10, minutes: 180) }, now: now)
+        check("a long turn is spread over its hours", abs((spread?.average ?? 0) - 1) < 0.35 && spread?.current == nil, "\(String(describing: spread))")
         check("other providers and single turns say nothing", Outlook([spent(5, hoursAgo: 3)], now: now) == nil
               && Outlook((1...9).map { spent(1, hoursAgo: Double($0) * 5, deepSeek: false) }, now: now) == nil
               && calm?.text(balance: 0) == nil)
