@@ -92,9 +92,8 @@ The Windows app is still at 0.5.0, so what is marked macOS, and the numbers belo
   the project and anything unclear are asked), **Plan**, and **Bypass** (turned on in Settings).
 - **Streaming replies** that fold tool calls into one line, with approval and question cards.
 - **Attachments:** paste, drop or pick images, files and folders.
-- **Balance (macOS):** always in the title bar, with about how many hours of work it is enough for.
-- **Info panel:** balance, tokens, cache hits, cost, context with **Compact**,
-  running commands with a stop button, and changed files.
+- **Balance (macOS):** always in the title bar, with about how many hours of work it is enough for. A click shows how full the
+  conversation is, with **Compact**, and the threads that cost the most this week. The Windows app has these numbers in an info panel.
 - **Costs and Bill:** every turn with its tokens and cost. Import DeepSeek's monthly export to compare them hour by hour, the
   finest the bill has.
 - **Weekly report:** a draft of a project's week on one page, put together from its tasks and git, without a model.
