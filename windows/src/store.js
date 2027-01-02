@@ -17,6 +17,7 @@ const { IncognitoFiles, removeAll } = require('./incognito');
 const { TaskStore, isOpen } = require('./taskstore');
 const { TeamStore } = require('./team');
 const { languageName } = require('./coordinator');
+const { sayIn, systemSay } = require('./say');
 const { isRepository, isWorktree } = require('./worktree');
 const { asModelChoice } = require('./modelchoice');
 const { TurnLog } = require('./turnlog');
@@ -95,6 +96,7 @@ class AppStore extends EventEmitter {
       flags: this.flags,
     };
     this.language = languageName(deps.locale);
+    this.systemSay = deps.locale ? sayIn(deps.locale) : systemSay();
     this.selKey = selKey;
     this.projectIdOfKey = projectIdOfKey;
 
@@ -421,12 +423,14 @@ class AppStore extends EventEmitter {
     return ['board', 'home'].includes((this.selection || {}).kind) || this.isThread(this.selection);
   }
 
+  // General has only its list of conversations there, so it is always open.
   get panelShown() {
-    return !this.prefs.get('panelFolded') || this.panelHasPage;
+    return this.page === GENERAL_ID || !this.prefs.get('panelFolded') || this.panelHasPage;
   }
 
   // Folds the panel away, or brings it back with what it showed.
   togglePanel() {
+    if (this.page === GENERAL_ID) return;
     if (this.panelShown) {
       this.panelBehind = this.panelHasPage ? this.selection : null;
       this.prefs.set('panelFolded', true);
@@ -592,7 +596,7 @@ class AppStore extends EventEmitter {
       fs.mkdirSync(path.dirname(draft), { recursive: true });
       // Without git there are no tasks, and the chat does the work itself.
       if (isRepository(project.path)) s.allowedFile = draft;
-      s.context = () => this.chatContext(project.id);
+      s.context = (message) => this.chatContext(project.id, message);
     }
     s.agentSetup = () => this.agentSetup(project.id, s.role);
     s.onIdle = () => {

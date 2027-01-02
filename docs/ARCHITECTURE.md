@@ -58,7 +58,9 @@ windows/
     session.js       ClaudeSession: one `claude` process over stream-json, approvals, waiting messages, side chat
     sessionview.js   paces session pushes to the window; sends only the changed tail of the items
     coordinator.js   what Triage is told: its prompt, and how news about a task is worded
-    board.js         the board: items, dates the owner has said, timeline, columns, card numbers (also loaded by the window)
+    board.js         the board: items, dates the owner has said, timeline, the lists Now, Soon and Later, what a
+                     move means, card numbers (also loaded by the window)
+    say.js           what Backroom adds to a message, in the language the owner writes in
     incognito.js     conversations that leave nothing behind
     tools.js         tool rows, headlines, grouping (also loaded by the window, so no Node modules in it)
     blocks.js        the blocks the chat and the agents answer with: work, plan, setup (also loaded by the window)
@@ -70,7 +72,8 @@ windows/
     taskstore.js     tasks on disk and their states
     taskpictures.js  the owner's pictures on their way to a task, and a task's on their way to Triage
     usage.js, usagemeter.js   how amounts are written, what one turn cost
-    outlook.js       how long the balance lasts, in hours of work, from the last 14 days of the record
+    outlook.js       how long the balance lasts, in hours of work, from the last 14 days of the record; only time at work counts
+    workclock.js     how long a conversation is at work: not while it waits for the owner
     turnlog.js       every charge as one line in `~/.claude-ds/backroom-turns/<month>.jsonl` (Beijing's months): time, kind,
                      project and session id, tokens per model, cost; no text. The same file format as on the Mac
     bill.js, zip.js  reads DeepSeek's export (one row per hour, model and key; no single requests), keeps it as

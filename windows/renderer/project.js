@@ -259,11 +259,7 @@ Object.assign(DO, {
   },
   acceptDraft: () => act('acceptDraft', activeProject().id),
   dropDraft: () => act('dropDraft', activeProject().id),
-  rewriteDraft: () =>
-    act('openChat', {
-      projectId: activeProject().id,
-      message: `Backroom could not read the setup you wrote. Write the whole file again. The error: ${S.team.draft.error || ''}`,
-    }),
+  rewriteDraft: () => act('rewriteDraft', activeProject().id),
   removeRole: ({ name }) => act('removeRole', { projectId: activeProject().id, name }),
 });
 

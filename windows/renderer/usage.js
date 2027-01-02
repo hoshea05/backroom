@@ -50,7 +50,7 @@ function usageHtml() {
   const s = p.visible && p.kind !== 'claude' ? p.shown : null;
   let html = `<div class="usage-part"><div class="usage-line"><span class="bold">${esc(provider.name || '')}</span>${provider.offPeakHalfPrice ? rateHtml() : ''}<span class="spacer"></span>
       <button type="button" class="link-btn" data-do="openCosts" title="Every turn with its cost, and the comparison with the bill">See all →</button></div>
-    ${balance ? `<div class="usage-line"><span class="usage-balance mono-num">${esc(balance.text)}</span>${outlook && outlook.short ? `<span class="${outlook.low ? 'needs' : 'secondary'}" title="${esc(outlook.detail || '')}">${esc(outlook.short)}</span>` : ''}</div>` : ''}</div>`;
+    ${balance ? `<div class="usage-line"><span class="usage-balance mono-num">${esc(balance.text)}</span>${outlook && outlook.short ? `<span class="${outlook.low ? 'needs' : 'secondary'}" title="${esc(outlook.detail || '')}">${esc(outlook.short)}</span>` : ''}</div>${outlook && outlook.note ? `<div class="secondary small" title="${esc(outlook.detail || '')}">${esc(outlook.note)}</div>` : ''}` : ''}</div>`;
   if (s) html += `<div class="divider"></div>${conversationHtml(p, s)}`;
   if (usageWeek && usageWeek.top.length) {
     html += `<div class="divider"></div><div class="usage-part"><div class="usage-line"><span class="bold">Threads that cost the most</span><span class="spacer"></span><span class="secondary mono-num">7 days, ${pure.money(usageWeek.total)}</span></div>${usageWeek.top.map(costRow).join('')}</div>`;

@@ -7,6 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const { ENGLISH } = require('./say');
 const { shortId, workdir } = require('./taskstore');
 
 // In one message; more make every later step of a conversation dearer.
@@ -61,8 +62,10 @@ function seesPictures(provider) {
 }
 
 // For the end of a request.
-function mention(files) {
-  return files.length ? `\n\nThe owner's pictures from the chat, newest message first, come with this; they are also here:\n${files.map((f) => '- ' + f).join('\n')}` : '';
+function mention(files, say = ENGLISH) {
+  if (!files.length) return '';
+  const about = say("The owner's pictures from the chat, newest message first, come with this; they are also here:", '用户在对话里发的图片随这条消息一起，最新的在前；文件也在这里：');
+  return `\n\n${about}\n${files.map((f) => '- ' + f).join('\n')}`;
 }
 
 // In quotes or backticks a path may have spaces; without them it ends at the first one.

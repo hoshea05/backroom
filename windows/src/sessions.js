@@ -17,12 +17,9 @@ function prefixChars(s, n) {
   return c.length > n ? c.slice(0, n).join('') : String(s || '');
 }
 
+// Claude Code's folder name for a project path: everything but a-z, A-Z and 0-9 becomes '-', Chinese too.
 function slug(p) {
-  let out = '';
-  for (const ch of String(p)) {
-    out += /[\p{L}\p{N}]/u.test(ch) ? ch : '-';
-  }
-  return out;
+  return String(p).replace(/[^A-Za-z0-9]/g, '-');
 }
 
 function readHistory(file) {
@@ -69,9 +66,13 @@ const INTERNAL = [
   // What Backroom tells an agent between two stretches (see taskplan.js).
   'Checkpoint from Backroom, not from the owner.',
   'You also changed files that are not in the plan for this part:',
+  '这是 Backroom 的检查点，不是用户说的。',
+  '你还改了这一部分计划之外的文件：',
 ];
 const isInternal = (text) =>
-  INTERNAL.some((tag) => text.startsWith(tag)) || (text.startsWith('The check failed: ') && text.endsWith('say so and change nothing.'));
+  INTERNAL.some((tag) => text.startsWith(tag)) ||
+  (text.startsWith('The check failed: ') && text.endsWith('say so and change nothing.')) ||
+  (text.startsWith('检查没有通过：') && text.endsWith('就说明这一点，什么都不要改。'));
 
 function excerptText(o) {
   const msg = o.message;

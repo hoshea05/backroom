@@ -39,9 +39,9 @@ function tasksIn(projectId, open) {
   return S.tasks.filter((t) => t.projectID === projectId && t.open === open).sort((a, b) => time(b) - time(a));
 }
 
-// The groups of open tasks, each in the order it is shown.
+// The groups of open tasks, each in the order it is shown. What the owner set aside on the board is in Later.
 function taskGroups(projectId) {
-  const open = tasksIn(projectId, true);
+  const open = tasksIn(projectId, true).filter((t) => !S.board || !parkedAt(S.board, t.id, t.state));
   const waiting = open.filter((t) => ![...AT_WORK, 'waiting'].includes(t.state));
   return {
     // What holds an agent up comes before finished work.
@@ -150,21 +150,19 @@ function foldHtml(name, list, projectId, rows) {
   return `<button type="button" class="group-head fold" data-do="toggleList" data-list="${list}"><span>${name} · ${rows.length}</span>${icon(open ? 'chevronDown' : 'chevronRight', 10)}</button>`;
 }
 
-const doneDate = (r) => (r.task ? r.task.closedAt : r.item.doneAt) || 0;
-
 function threadsHtml(p) {
   const groups = taskGroups(p.id);
   const rows = boardRowsNow();
   const handed = rows.filter((r) => !r.task && r.column === 'next');
   const next = [...groups.next.map((task) => ({ task })), ...handed];
   const later = rows.filter((r) => r.column === 'later');
-  const done = rows.filter((r) => r.column === 'done').sort((a, b) => doneDate(b) - doneDate(a));
+  const done = rows.filter((r) => r.column === 'done' && !isOld(r)).sort(newestDone);
   let html = '';
   for (const [name, list] of [['Needs you', groups.needsYou.map((task) => ({ task }))], ['Working', groups.working.map((task) => ({ task }))], ['Next', next]]) {
     if (list.length) html += groupHead(name, list.length) + list.map(rowOf).join('');
   }
   if (!html) {
-    html = `<div class="threads-empty">${later.length || done.length ? 'Nothing is going on right now.' : 'No threads yet. Tell Triage what you want done; each piece of work gets a thread here.'}</div>`;
+    html = `<div class="threads-empty">${rows.length ? 'Nothing is going on right now.' : 'No threads yet. Tell Triage what you want done; each piece of work gets a thread here.'}</div>`;
   }
   if (later.length) {
     html += foldHtml('Later', 'showLater', p.id, later);
@@ -214,11 +212,23 @@ function chatsHtml(p) {
   html += incognito.map(incognitoRowHtml).join('');
   if (fresh) html += `<div class="chat-row selected"><span class="chat-title">New session</span><span class="spacer"></span>${sideBubble(S.selection)}</div>`;
   html += open.map((s) => sessionRowHtml(s, p.id)).join('');
-  if (history.length) {
-    html += foldHtml('History', 'showHistory', p.id, history);
-    if (ui.showHistory.has(p.id)) html += history.map((s) => sessionRowHtml(s, p.id)).join('');
+  const finished = general ? [] : boardRowsNow().filter((r) => isOld(r)).sort(newestDone);
+  if (history.length || finished.length) {
+    html += foldHtml('History', 'showHistory', p.id, [...finished, ...history]);
+    if (ui.showHistory.has(p.id)) html += historyHtml(p, history, finished);
   }
   return html;
+}
+
+let looking = { projectId: null, text: '' }; // what is looked for in History
+
+function historyHtml(p, history, finished) {
+  const chats = (list) => list.map((s) => sessionRowHtml(s, p.id)).join('');
+  if (!finished.length) return chats(history);
+  const text = looking.projectId === p.id ? looking.text : '';
+  const words = text.trim().toLowerCase();
+  const rows = finished.filter((r) => matches(r, text)).map(rowOf).join('') + chats(history.filter((s) => s.title.toLowerCase().includes(words)));
+  return `<input type="text" id="history-search" class="text-input" placeholder="Search what is done" aria-label="Search what is done" value="${esc(text)}" />${rows || '<div class="threads-empty">Nothing found</div>'}`;
 }
 
 const NEW_SESSION = () => `<button type="button" class="new-session-btn" data-do="newSession" title="A new conversation not tied to a project (runs in your home folder)">${icon('edit', 14)}<span>New Session</span></button>
@@ -238,13 +248,15 @@ function panelTabsHtml() {
   const tab = (name, id, label, help, mark = '') => `<button type="button" class="panel-tab${at === id ? ' active' : ''}" data-do="${name}" title="${esc(help)}">${label}${mark}</button>`;
   return (
     tab('showThreads', 'list', 'Threads', 'What is going on, by what it needs') +
-    tab('openBoard', 'board', 'Board', 'The same threads in columns. Drag them.') +
+    tab('openBoard', 'board', 'Board', 'What is wanted now, soon and later. Drag cards to move them.') +
     tab('openHome', 'page', 'Project', draft ? 'A suggested setup waits for you' : 'How it is set up, and what every agent is told', draft ? dot('needsYou', true, 'A suggested setup waits for you') : '')
   );
 }
 
+let searchComposing = false;
+
 function renderThreads() {
-  if (!S || ui.dragId) return; // a new row would end the drag
+  if (!S || ui.dragId || searchComposing) return; // a new row would end the drag, or what is being typed
   const p = activeProject();
   const general = p.id === GENERAL_ID;
   const content = panelContent();
@@ -253,7 +265,12 @@ function renderThreads() {
   const box = $('threads');
   box.classList.toggle('hidden', content !== 'list');
   box.classList.toggle('general', general);
-  if (content === 'list') setHtml(box, (general ? NEW_SESSION() : threadsHtml(p)) + chatsHtml(p));
+  if (content !== 'list') return;
+  const field = document.activeElement;
+  const at = field && field.id === 'history-search' ? [field.selectionStart, field.selectionEnd] : null;
+  if (!setHtml(box, (general ? NEW_SESSION() : threadsHtml(p)) + chatsHtml(p)) || !at || !$('history-search')) return;
+  $('history-search').focus({ preventScroll: true });
+  $('history-search').setSelectionRange(...at);
 }
 
 function tickAges() {
@@ -316,7 +333,7 @@ Object.assign(DO, {
     ui.openChanges = id;
     openTask(id);
   },
-  startLater: ({ id }) => act('moveOnBoard', { projectId: activeProject().id, id, column: 'working' }),
+  startLater: ({ id }) => act('moveOnBoard', { projectId: activeProject().id, id, place: 'now' }),
   answerThread: ({ id, req, option }) => {
     const t = taskOf(id);
     const r = t && t.pending.find((x) => x.id === req);
@@ -351,7 +368,7 @@ Object.assign(MENU, {
     const row = boardRowsNow().find((r) => r.id === id);
     if (!row || row.column === 'next') return null;
     const projectId = activeProject().id;
-    const move = (label, column) => ({ label, onClick: () => act('moveOnBoard', { projectId, id, column }) });
+    const move = (label, place) => ({ label, onClick: () => act('moveOnBoard', { projectId, id, place }) });
     return [row.column === 'later' ? move('Mark done', 'done') : move('Not done', 'later'), { label: 'Remove', danger: true, onClick: () => act('removeFromBoard', { projectId, id }) }];
   },
   incognito: ({ id }) => [{ label: 'End', danger: true, onClick: () => endIncognito(id) }],
@@ -391,6 +408,15 @@ function stepChat(delta) {
 }
 
 function wireThreads() {
+  const look = (e) => {
+    if (e.target.id !== 'history-search') return;
+    searchComposing = e.type !== 'compositionend' && !!e.isComposing;
+    looking = { projectId: activeProject().id, text: e.target.value };
+    renderThreads();
+  };
+  $('threads').addEventListener('input', look);
+  $('threads').addEventListener('compositionend', look);
+  $('threads').addEventListener('focusout', () => (searchComposing = false));
   $('threads').addEventListener('keydown', (e) => {
     if (!inGeneral() || e.target.closest('input, textarea, select') || e.ctrlKey || e.altKey) return;
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') stepChat(e.key === 'ArrowUp' ? -1 : 1);

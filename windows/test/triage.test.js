@@ -92,10 +92,10 @@ test('Triage gives out the work, speaks up by itself and keeps the board', async
   });
   const c = open(t, {
     replies: [
-      { match: 'has ended', say: '都做完了，满意就点 Merge。' },
-      { match: 'made progress', say: '登录页的表单已经能用，接下来做出错提示。' },
-      { match: 'waits for an answer', say: '导出那件事在等你选分隔符，建议用逗号。' },
-      { match: 'no sign of life', say: '登录页那边没有动静了。' },
+      { match: '已结束', say: '都做完了，满意就点 Merge。' },
+      { match: '有了进展', say: '登录页的表单已经能用，接下来做出错提示。' },
+      { match: '在等用户回答', say: '导出那件事在等你选分隔符，建议用逗号。' },
+      { match: '没有动静', say: '登录页那边没有动静了。' },
       { match: '做登录页', say: handOut },
       { match: 'LOOKUP', say: 'Use the system sign-in, see a.txt:1.' },
       { match: 'BUILD', say: 'The form works.', then: { until: more, say: 'The form works. Now the messages.', then: { until: go, write: { 'login.txt': 'x' } } } },
@@ -116,30 +116,30 @@ test('Triage gives out the work, speaks up by itself and keeps the board', async
   store.openChat(PROJECT, '做登录页，下周五前要做完。先查一下用哪种登录方式，再加个 CSV 导出。深色模式以后再说。');
   await waitFor(() => store.board(PROJECT).items.length === 3, 'the board');
   assert.equal(store.tasks.length, 3);
-  assert.equal(inChat('The board is still empty'), 1);
-  assert.ok(inChat('Today is ' + Day.today()) >= 1);
+  assert.equal(inChat('看板还是空的'), 1);
+  assert.ok(inChat('今天是 ' + Day.today()) >= 1);
   const item = (title) => store.board(PROJECT).items.find((i) => i.title === title);
   assert.deepEqual([item('登录页').task, item('登录页').due], [c.byTitle('登录页').id, '2027-01-01']);
   assert.deepEqual([item('深色模式').due, item('深色模式').said], [undefined, undefined], 'the made-up date is left out');
   assert.equal(c.byTitle('查登录方式').role, 'researcher');
 
   await waitFor(() => c.state('查登录方式') === 'done', 'the answer to need no click');
-  assert.equal(inChat('Its last words:\nUse the system sign-in'), 1);
+  assert.equal(inChat('它最后说的：\nUse the system sign-in'), 1);
   // Only words that are new since the last look are progress.
   await waitFor(() => /The form works/.test((store.followed.get(c.byTitle('登录页').id) || {}).words), 'the first words');
   fs.writeFileSync(more, '');
-  await waitFor(() => inChat('made progress') === 1, 'progress');
+  await waitFor(() => inChat('有了进展') === 1, 'progress');
   const chat = store.sessionFor(store.chatSelection(PROJECT));
   await waitFor(() => chat.items.some((i) => i.type === 'assistant' && i.text.includes('接下来做出错提示')), "Triage's words");
-  assert.equal(inChat('Left out last time'), 1);
+  assert.equal(inChat('上次没有记下'), 1);
   assert.equal(store.boardRefused.size, 0);
-  await waitFor(() => inChat('waits for an answer') === 1 && inChat('Which direction?\n- Alpha: first way') === 1, 'the question');
+  await waitFor(() => inChat('在等用户回答') === 1 && inChat('Which direction?\n- Alpha: first way') === 1, 'the question');
   // The chat stays in view beside the board, but not behind another project.
   store.select({ kind: 'board', projectId: PROJECT });
   assert.equal(store.chatBeside().projectId, PROJECT);
   store.newTask(GENERAL_ID);
   store.followPace.quiet = 1000;
-  await waitFor(() => inChat('no sign of life') === 1, 'silence');
+  await waitFor(() => inChat('没有动静') === 1, 'silence');
   await waitFor(() => store.triageUnread.has(PROJECT) && !chat.isThinking, 'something new');
   assert.equal(store.projectState(PROJECT).state, 'needsYou');
   const column = Object.fromEntries(
@@ -147,7 +147,7 @@ test('Triage gives out the work, speaks up by itself and keeps the board', async
   );
   assert.deepEqual(column, { 登录页: 'working', '导出 CSV': 'needsYou', 深色模式: 'later', 查登录方式: 'done', 帮助页: 'later' });
   await new Promise((r) => setTimeout(r, 400));
-  assert.deepEqual([inChat('no sign of life'), inChat('waits for an answer')], [1, 1], 'nothing is told twice');
+  assert.deepEqual([inChat('没有动静'), inChat('在等用户回答')], [1, 1], 'nothing is told twice');
 
   store.openChat(PROJECT);
   assert.equal(store.triageUnread.size, 0, 'looking at it is enough');
@@ -155,8 +155,8 @@ test('Triage gives out the work, speaks up by itself and keeps the board', async
   asking.answerQuestion(asking.pending[0], { 'Which direction?': 'Alpha' });
   assert.deepEqual(asking.answersGiven, ['Alpha']);
   fs.writeFileSync(go, '');
-  await waitFor(() => inChat('“登录页” has ended') === 1 && inChat('“导出 CSV” has ended') === 1, 'both ends');
-  assert.ok(inChat('No other task is at work') >= 1);
+  await waitFor(() => inChat('“登录页”已结束') === 1 && inChat('“导出 CSV”已结束') === 1, 'both ends');
+  assert.ok(inChat('没有别的任务在做') >= 1);
   await waitFor(() => !chat.busy && !store.reports.has(PROJECT), 'quiet');
 
   // By itself it starts only a few.

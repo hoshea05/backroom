@@ -10,14 +10,18 @@ const menuPane = () => (panes.panel.wanted ? panes.panel : panes.main);
 
 function renderTitleBar() {
   setHtml($('menus'), MENU_NAMES.map((n) => `<button type="button" class="tb-menu" data-do="windowMenu" data-label="${n}">${n}</button>`).join(''));
-  const list = inGeneral() ? 'conversations' : 'threads';
-  const waiting = inGeneral() ? 0 : taskGroups(activeProject().id).needsYou.length;
+  // General is a list of conversations: it is always there.
+  const general = inGeneral();
+  const waiting = general ? 0 : taskGroups(activeProject().id).needsYou.length;
   const needs = waiting ? `. ${waiting === 1 ? '1 needs' : `${waiting} need`} you.` : '';
   const news = !S.panel && waiting ? `${dot('needsYou', true)}<span class="tb-count">${waiting}</span>` : '';
   setHtml(
     $('window-tools'),
-    `${balanceHtml()}<button type="button" class="tb-btn" data-do="more" title="Effort, permissions, files and more" aria-label="More">${icon('more', 16)}</button>
-     <button type="button" class="tb-btn" data-do="togglePanel" title="${esc(`${S.panel ? 'Hide' : 'Show'} the ${list} (Ctrl+Alt+0)${needs}`)}" aria-label="${S.panel ? 'Hide' : 'Show'} the ${list}">${news}${icon('panel', 15)}</button>`
+    `${balanceHtml()}<button type="button" class="tb-btn" data-do="more" title="Effort, permissions, files and more" aria-label="More">${icon('more', 17)}</button>${
+      general
+        ? ''
+        : `<button type="button" class="tb-btn" data-do="togglePanel" title="${esc(`${S.panel ? 'Hide' : 'Show'} the threads (Ctrl+Alt+0)${needs}`)}" aria-label="${S.panel ? 'Hide' : 'Show'} the threads">${news}${icon('panel', 16)}</button>`
+    }`
   );
 }
 

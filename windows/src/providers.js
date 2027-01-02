@@ -69,7 +69,7 @@ function needsKey(provider) {
 
 // What `usage` (tokens per model, as Claude Code reports them) costs right now. Also goes into the
 // record of every turn, from which outlook.js tells how long the balance lasts. `source` says who it
-// belongs to: { kind, start, project, session }, see turnlog.js.
+// belongs to: { kind, start, project, session, worked }, see turnlog.js.
 function charge(provider, usage, source, { turnLog } = {}) {
   const now = Date.now();
   const rate = provider.offPeakHalfPrice ? pricingMultiplier(now) : 1;

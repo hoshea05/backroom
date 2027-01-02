@@ -23,7 +23,7 @@ test('progress: the last words of each task, and the notes of the owner', async 
   await waitFor(() => entries().length, 'an entry');
   assert.deepEqual([entries()[0].title, entries()[0].role, entries()[0].what], ['One', 'coder', 'First result.']);
   await waitFor(() => c.state('One') !== 'working', 'its end');
-  store.tellTask(c.byTitle('One').id, 'AGAIN');
+  store.taskSession(c.byTitle('One').id).sendWhenLoaded('AGAIN', store.activeProvider);
   await waitFor(() => entries()[0].what === 'Second result.', 'the newer words');
   assert.equal(entries().length, 1, 'one entry for each task');
   store.renameTask(c.byTitle('One').id, 'Uno');

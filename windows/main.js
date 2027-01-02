@@ -161,6 +161,7 @@ function buildHandlers() {
     openProject: (id) => store.openProject(id),
     startNew: (id) => store.startNew(id),
     openChat: ({ projectId, message }) => store.openChat(projectId, message || null),
+    rewriteDraft: (projectId) => store.rewriteDraft(projectId),
     addProjectPath: ({ path: dirPath }) => store.addProjectPath(dirPath),
     addProject: async () => {
       const r = await dialog.showOpenDialog(win, {
@@ -193,9 +194,8 @@ function buildHandlers() {
     setTaskModel: ({ id, choice }) => store.setTaskModel(id, choice),
     answerProHold: ({ id, usePro }) => store.answerProHold(id, usePro),
     stopTask: (id) => store.stopTask(id),
-    tellTask: ({ id, text }) => store.tellTask(id, text),
     mergeNow: (id) => store.mergeNow(id),
-    moveOnBoard: ({ projectId, id, column }) => store.moveOnBoard(projectId, id, column),
+    moveOnBoard: ({ projectId, id, place, words }) => store.moveOnBoard(projectId, id, place, words),
     finishFromBoard: (id) => store.finishFromBoard(id),
     setBoardNote: ({ projectId, id, text }) => store.setBoardNote(projectId, id, text),
     saveProgressNotes: ({ projectId, notes }) => store.saveProgressNotes(projectId, notes),
@@ -416,7 +416,7 @@ function createTray() {
 
 const background = () => (nativeTheme.shouldUseDarkColors ? '#0B0E15' : '#FFFFFF');
 // The window's own title bar (renderer/titlebar.js) with the buttons of Windows over its right end.
-const TITLE_BAR = 34;
+const TITLE_BAR = 40;
 const titleBar = () => ({ color: '#00000000', symbolColor: nativeTheme.shouldUseDarkColors ? '#9BA6BC' : '#4A4A4F', height: TITLE_BAR });
 const WEB = { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false };
 

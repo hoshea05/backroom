@@ -56,7 +56,7 @@ function renderItemHtml(item) {
       const folded = long && !open;
       html += `<div class="user-text-wrap${folded ? ' folded' : ''}"><div class="user-text">${esc(folded ? item.text.slice(0, 1500) : item.text)}</div>${folded ? '<div class="user-fade"></div>' : ''}</div>`;
       if (long) {
-        html += `<button type="button" class="user-toggle" data-input-toggle="${esc(item.id)}" title="${open ? 'Fold this message' : 'Show the whole message'}">${icon(open ? 'chevronDown' : 'chevronRight', 11)}<span>${open ? 'Show less' : 'Show more'}</span></button>`;
+        html += `<button type="button" class="user-toggle" data-input-toggle="${esc(item.id)}" title="${open ? 'Fold this message' : 'Show the whole message'}">${icon(open ? 'chevronUp' : 'chevronDown', 11)}<span>${open ? 'Show less' : 'Show more'}</span></button>`;
       }
     }
     html += `</div>`;

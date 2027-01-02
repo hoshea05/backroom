@@ -34,8 +34,9 @@
   --card-bg: #ffffff;
   --card-line: rgba(0, 0, 0, 0.1);
   --card-done: #ffffff;
-  --needs-fill: var(--col-fill);
-  --needs-line: var(--col-line);
+  --needs-fill: #fff8ec;
+  --needs-line: rgba(232, 133, 42, 0.75);
+  --needs-text: #9a4a06;
   --box-fill: #ffffff;
   --box-line: #e5e5e2;
   --bar: #2f6fd0;
@@ -75,8 +76,9 @@
     --card-bg: #131722;
     --card-line: #222a3b;
     --card-done: #10141e;
-    --needs-fill: rgba(255, 158, 94, 0.14);
-    --needs-line: rgba(255, 158, 94, 0.34);
+    --needs-fill: rgba(255, 158, 94, 0.12);
+    --needs-line: rgba(255, 158, 94, 0.45);
+    --needs-text: #ff9e5e;
     --box-fill: #131722;
     --box-line: #222a3b;
     --bar: #7fb2ff;
@@ -112,7 +114,7 @@
 
 #titlebar {
   position: relative;
-  flex: 0 0 34px;
+  flex: 0 0 40px;
   display: flex;
   align-items: center;
   /* The buttons of Windows lie over its right end. */
@@ -129,7 +131,7 @@
   align-items: center;
   justify-content: center;
   color: var(--title-text);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   pointer-events: none;
 }
@@ -149,7 +151,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 22px;
+  height: 26px;
   padding: 0 7px;
   border: none;
   border-radius: 6px;
@@ -167,6 +169,13 @@
 .balance-line {
   color: var(--secondary);
   font-variant-numeric: tabular-nums;
+}
+.tb-btn {
+  justify-content: center;
+  min-width: 30px;
+}
+.balance-line {
+  font-size: 13px;
 }
 .tb-count {
   font-size: 12px;
@@ -791,6 +800,17 @@ button.usage-row:hover {
   color: var(--secondary);
   line-height: 1.4;
 }
+#start-words {
+  max-height: 200px;
+  resize: vertical;
+}
+.floating.start .page-buttons {
+  align-items: center;
+}
+#history-search {
+  width: calc(100% - 20px);
+  margin: 4px 10px;
+}
 #card-note {
   height: 180px;
   resize: vertical;
@@ -1108,18 +1128,18 @@ button.usage-row:hover {
   border-radius: 9px;
   background: var(--box-fill);
   color: var(--secondary);
+  text-align: center;
 }
 #board-cols {
   flex: 1;
   min-height: 0;
   display: flex;
   gap: 12px;
-  overflow-x: auto;
-  padding-bottom: 4px;
 }
 .board-col {
-  flex: 1 0 calc(160px * var(--z));
-  width: 0;
+  flex: 1 1 0;
+  min-width: 0;
+  container-type: inline-size;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -1128,15 +1148,20 @@ button.usage-row:hover {
   border-radius: 14px;
   background: var(--col-fill);
 }
-.board-col.needsYou {
-  border-color: var(--needs-line);
-  background: var(--needs-fill);
+#board-done {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--col-line);
+  border-radius: 10px;
+  background: var(--col-fill);
 }
-.board-col.over {
+#board [data-place].over {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
-.board-col.shut {
+#board [data-place].shut {
   opacity: 0.45;
 }
 .col-head {
@@ -1146,7 +1171,14 @@ button.usage-row:hover {
   padding: 0 2px 9px;
   font-weight: 600;
 }
-.col-count {
+.col-about {
+  color: var(--secondary);
+  font-size: calc(11px * var(--z));
+  font-weight: 400;
+  white-space: nowrap;
+}
+.col-head .drop-hint {
+  margin-left: auto;
   padding: 1px 7px;
   border-radius: 9px;
   background: var(--pill);
@@ -1155,8 +1187,43 @@ button.usage-row:hover {
   font-weight: 500;
   white-space: nowrap;
 }
+#board .over .drop-hint {
+  color: var(--accent);
+}
+#board .over .col-about {
+  display: none;
+}
+@container (max-width: 150px) {
+  .col-about {
+    display: none;
+  }
+}
+.done-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.done-head .drop-hint {
+  color: var(--secondary);
+  font-size: calc(12px * var(--z));
+}
+.link-btn.quiet {
+  color: var(--secondary);
+  white-space: nowrap;
+}
+.link-btn.quiet:hover {
+  color: var(--text);
+}
+.done-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 8px;
+  max-height: 180px;
+  overflow-y: auto;
+}
 .col-list {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   display: flex;
@@ -1164,8 +1231,9 @@ button.usage-row:hover {
   gap: 8px;
 }
 .col-empty {
-  padding: 8px 2px;
-  color: var(--faint);
+  padding: 20px 2px;
+  color: var(--secondary);
+  text-align: center;
   font-size: calc(12px * var(--z));
 }
 .board-card {
@@ -1175,6 +1243,13 @@ button.usage-row:hover {
   border-radius: 8px;
   background: var(--card-bg);
   outline: none;
+}
+.board-card.needs-owner {
+  border-color: var(--needs-line);
+  background: var(--needs-fill);
+}
+.needs-owner .card-status {
+  color: var(--needs-text);
 }
 .board-card:hover,
 .board-card:focus-visible {
@@ -1195,7 +1270,23 @@ button.usage-row:hover {
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
   pointer-events: none;
 }
+.board-card.lifted.needs-owner {
+  background: linear-gradient(var(--needs-fill), var(--needs-fill)), var(--card-bg);
+}
+.card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.card-number {
+  color: var(--secondary);
+  font-size: calc(11px * var(--z));
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
 .card-title {
+  flex: 1;
+  min-width: 0;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
@@ -1225,9 +1316,15 @@ button.usage-row:hover {
   display: flex;
   align-items: center;
   gap: 7px;
-  margin-top: 8px;
-  padding: 0 4px;
+  margin-top: 10px;
+  padding: 0 8px;
+  border: 1px solid var(--card-line);
+  border-radius: 8px;
+  background: var(--card-bg);
   color: var(--secondary);
+}
+.board-add:focus-within {
+  border-color: var(--accent);
 }
 .board-add input {
   flex: 1;

@@ -11,11 +11,18 @@
   // A message that starts like this tells Triage about tasks. It comes from Backroom and is not shown.
   const REPORT_PREFIX = '<backroom-report>';
   // What Triage is told when a block cannot be read. Not shown, for the same reason.
-  const AGAIN = `<backroom-again>
+  const again = (say) =>
+    say(
+      `<backroom-again>
 This is from Backroom, not from the owner. A backroom-work block in your last answer is not valid JSON, so nothing in that answer has
 been started or passed on. Write all of it once more in one block, and nothing else: one JSON object, quotes inside a text as \\", line breaks as
 \\n, no other backslashes, nothing after the last }.
-</backroom-again>`;
+</backroom-again>`,
+      `<backroom-again>
+这是 Backroom 说的，不是用户说的。你上一条回答里的 backroom-work 块不是有效的 JSON，所以那条回答里的事都没有开始，也没有转达。
+把它们全部重新写进一个块，不要写别的：一个 JSON 对象，文字里的引号写成 \\"，换行写成 \\n，没有其他反斜杠，最后一个 } 之后什么都不写。
+</backroom-again>`
+    );
   // Triage's answer to a report when there is nothing worth telling. Not shown either.
   const NOTHING_NEW = 'NOTHING-NEW';
 
@@ -151,7 +158,7 @@ been started or passed on. Write all of it once more in one block, and nothing e
       board: list(o.board)
         .filter((b) => b && (trimmed(b.item) || trimmed(b.title)))
         .map((b) => ({
-          ...Object.fromEntries(['item', 'title', 'start', 'due', 'said'].map((k) => [k, trimmed(b[k]) || null])),
+          ...Object.fromEntries(['item', 'title', 'start', 'due', 'said', 'move'].map((k) => [k, trimmed(b[k]) || null])),
           note: typeof b.note === 'string' ? b.note.trim() : null,
           done: typeof b.done === 'boolean' ? b.done : null,
           remove: b.remove === true,
@@ -184,7 +191,7 @@ been started or passed on. Write all of it once more in one block, and nothing e
   // The short ids of the tasks a report to Triage is about, each once.
   function reportTasks(message) {
     if (!String(message || '').startsWith(REPORT_PREFIX)) return [];
-    return [...new Set([...message.matchAll(/^Task \[([^\]\n]+)\]/gm)].map((m) => m[1]))];
+    return [...new Set([...message.matchAll(/^(?:Task|任务) \[([^\]\n]+)\]/gm)].map((m) => m[1]))];
   }
 
   // MARK: What the owner sees
@@ -210,7 +217,7 @@ been started or passed on. Write all of it once more in one block, and nothing e
     return without(plain, WORK_FENCE, WORK_END, (body) => readWork(body) !== null);
   }
 
-  const api = { PLAN_FENCE, WORK_FENCE, NOTHING_NEW, REPORT_PREFIX, AGAIN, titleFrom, planRules, parsePlan, parseWork, isBroken, reportTasks, visibleText };
+  const api = { PLAN_FENCE, WORK_FENCE, NOTHING_NEW, REPORT_PREFIX, again, titleFrom, planRules, parsePlan, parseWork, isBroken, reportTasks, visibleText };
   if (typeof window !== 'undefined') window.BackroomBlocks = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

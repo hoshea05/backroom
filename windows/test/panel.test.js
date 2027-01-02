@@ -63,10 +63,8 @@ test('panel: an action goes to the conversation it names, or nowhere', async (t)
   assert.deepEqual([depth(store.chatSelection(PROJECT)), depth(store.selection)], ['max', 'low']);
   assert.equal(store.sendActive('x', [], 't:' + PROJECT + ':gone'), false, 'what is not in view gets nothing');
   const words = c.sent().length;
-  store.tellTask(c.byTitle('One').id, ' ');
+  assert.equal(store.sendActive(' ', [], thread), false);
   assert.equal(c.sent().length, words);
-  store.tellTask(c.byTitle('One').id, ' MORE please ');
-  await waitFor(() => c.sent().some((m) => m.text.endsWith('MORE please')), 'the words from the board');
 });
 
 test('General opens where the owner was, and projects keep their order', async (t) => {
@@ -74,6 +72,9 @@ test('General opens where the owner was, and projects keep their order', async (
   const { store } = c;
   store.openProject(GENERAL_ID);
   assert.deepEqual([store.page, store.selection.kind, store.chatBeside()], [GENERAL_ID, 'newTask', null]);
+  // Its list of conversations is always there.
+  store.togglePanel();
+  assert.equal(store.serializeState().panel, true);
   store.sendActive('hello', []);
   await waitFor(() => store.selection.kind === 'session', 'its id');
   const talk = selKey(store.selection);

@@ -5,6 +5,22 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Changed
+- The **Board** has three lists: **Now**, **Soon** and **Later**. Drag a card into Now to start it, and out to stop it. Any card can go in
+  any list; what needs you is orange and on top of Now. A date sorts a card to the front of its list and never starts it.
+- Before a card that goes into **Now** starts work, the board asks and you can add something. Its note is filled in already. The right-click menu does the same.
+- **Done** is one folded line under the lists. After three days a finished card moves to **History**, which has a search now.
+- **Triage** moves cards when you ask it to. A line from Backroom says what really moved, and why something did not.
+- What Backroom adds to a message for an agent or Triage is in the language you write in. It was always English, in the middle of your own text.
+- The title row is higher, and the list of conversations in **General** is always open. Folding a project's threads used to hide it too.
+
+### Fixed
+- Triage said that it had closed a card, and nothing happened: it named the card in a way Backroom did not know.
+- The arrow beside **Show less** points up.
+- Earlier conversations of a project were missing when its folder has a Chinese name.
+- How long the balance lasts counts only the time an agent is really at work. An hour with five minutes of work used to count as a whole hour,
+  and a pause after a dear stretch made the speed drop, so it promised too much. Waiting for your answer does not count either. A click on
+  the balance says what the number means.
 
 ## [0.5.5] - 2027-01-02
 The Windows app is level with Mac 0.5.5. The window was laid out again for it.
