@@ -38,7 +38,7 @@ extension AppStore {
     func checkpoint(_ s: ClaudeSession) {
         guard !s.isThinking, s.effort == .natural, s.takeLimit() else { return }
         if mayGoOn(s), let provider = s.sendConfig?()?.provider {
-            s.send(TaskPlan.checkpoint(nil), effort: s.effort, provider: provider, stretch: .next)
+            s.send(TaskPlan.checkpoint(nil, Say(s.items)), effort: s.effort, provider: provider, stretch: .next)
         } else if s.queue.isEmpty {
             s.items.append(.note(text: "It worked \(aloneMinutes) minutes on its own and waits for you."))
         }
@@ -177,17 +177,17 @@ extension AppStore {
 
         // Too long for one go: Claude looks at its own work before it goes on.
         if onTrack, changed, r.stopped != nil, outcome != .stopped, outcome != .failed {
-            if reply(TaskPlan.checkpoint(r.check), .next) { return }
+            if reply(TaskPlan.checkpoint(r.check, Say(t.request)), .next) { return }
         }
         // One try to repair it, with more thought, if there is time left.
         if looked, r.stopped == nil, r.check?.ok == false, plan.failures == 1, let check = r.check,
            workLimit(id).used(seconds: s.stretchSeconds, lines: s.stretchLines) < 0.8 {
-            if reply(TaskPlan.fixMessage(check), .same, depth: .max) { return }
+            if reply(TaskPlan.fixMessage(check, Say(t.request)), .same, depth: .max) { return }
         }
         let fine = r.stopped == nil && r.check?.ok != false
         if onTrack, fine, !r.outside.isEmpty, !plan.explained {
             plan.explained = true
-            if reply(TaskPlan.outsideMessage(r.outside), .same) { return }
+            if reply(TaskPlan.outsideMessage(r.outside, Say(t.request)), .same) { return }
         }
         if looked, fine, s.effort == .natural, !plan.isLast, !onTrack, s.queue.isEmpty {
             plan.result?.stopped = "it worked \(aloneMinutes) minutes on its own"
@@ -214,16 +214,17 @@ extension AppStore {
         partJob(id, { try GitWorktree.snapshot(t.worktree, path: ClaudeSession.loginPath) }) { [weak self] tree in
             guard let self, self.task(id)?.plan == plan, !s.isThinking else { return }
             self.updateTask(id) { $0.plan?.begin(index, before: tree) }
-            let text = plan.message(for: index, agents: self.partAgents, undone: plan.undone)
+            let text = plan.message(for: index, agents: self.partAgents, undone: plan.undone, Say(t.request))
             if !s.send(text, effort: s.effort, provider: provider, stretch: stretch, depth: plan.parts[index].effort) { self.updateTask(id) { $0.plan = plan } }
         }
     }
 
     /// The part ended early: go on with it, with a new limit.
     func resumePart(_ id: UUID) {
-        guard let plan = task(id)?.plan, plan.state == .review, partJobs[id] == nil, let s = taskSession(id),
+        guard let t = task(id), let plan = t.plan, plan.state == .review, partJobs[id] == nil, let s = taskSession(id),
               !s.isThinking, !s.loading else { return }
-        s.send("Go on with part \(plan.current + 1) where you stopped. Finish this part only, then stop.",
+        s.send(Say(t.request)("Go on with part \(plan.current + 1) where you stopped. Finish this part only, then stop.",
+                               "从停下的地方接着做第 \(plan.current + 1) 部分。只做完这一部分，然后停下。"),
                effort: s.effort, provider: activeProvider, depth: plan.part?.effort)
     }
 

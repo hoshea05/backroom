@@ -33,6 +33,8 @@ struct Board: Codable, Equatable {
         var said: String?
         var done: Bool?
         var remove = false
+        /// The list it goes to: now, soon, later or done.
+        var move: String?
     }
 
     var items: [Item] = []
@@ -40,6 +42,9 @@ struct Board: Codable, Equatable {
     var nextNumber = 1
     /// Card numbers by task or item UUID (lowercased). A task's linked item shares the task's number.
     var numbers: [String: Int] = [:]
+    /// Where the owner put a card that is not being worked on ("soon" or "later"), by task or item UUID
+    /// like `numbers`. Without one an item is in Later and a task where its state puts it.
+    var places: [String: String] = [:]
 
     var hasDates: Bool { items.contains { $0.due != nil } }
 
@@ -49,12 +54,21 @@ struct Board: Codable, Equatable {
         let name = Board.trim(name)
         guard !name.isEmpty else { return nil }
         if let n = Board.number(name), let i = items.firstIndex(where: { number(item: $0) == n }) { return i }
-        return items.firstIndex { $0.shortID == name.lowercased() || $0.id.uuidString.lowercased() == name.lowercased() }
+        let id = Board.shortID(name)
+        return items.firstIndex { $0.shortID == id || $0.id.uuidString.lowercased() == id }
             ?? items.lastIndex { $0.title.caseInsensitiveCompare(name) == .orderedSame }
     }
 
     /// Triage writes ids the way it was shown them: [a1b2c3]. Cards by number: #12.
     static func trim(_ name: String) -> String { name.trimmingCharacters(in: CharacterSet(charactersIn: "[] \n")) }
+
+    /// A short id in any way a model writes it: "a1b2c3", "#a1b2c3" or "#12 [a1b2c3]".
+    static func shortID(_ name: String) -> String {
+        var s = name[...]
+        if let open = s.lastIndex(of: "["), open != s.startIndex { s = s[s.index(after: open)...] }
+        if s.hasPrefix("#") { s = s.dropFirst() }
+        return trim(String(s)).lowercased()
+    }
 
     /// The number a card name carries, as "#12" or "12"; nil when it is not a number.
     static func number(_ name: String) -> Int? {
@@ -78,7 +92,7 @@ struct Board: Codable, Equatable {
         let dated = wantsDates && Day.date(due ?? "") != nil && Board.isSaid(c.said, in: heard)
         if i == nil {
             // An id nobody knows is no new item.
-            guard let title = task?.title ?? c.title, !title.isEmpty else { return true }
+            guard c.item == nil || task != nil, let title = task?.title ?? c.title, !title.isEmpty else { return true }
             // A task's entry is made for a date the owner said, or for a note. A date the owner
             // has not said is dropped, but the note that came with it still takes.
             if task != nil, !dated, c.note == nil { return !wantsDates }
@@ -97,6 +111,18 @@ struct Board: Codable, Equatable {
         if items[i].byHand == true, Board.plain(items[i].said ?? "") == Board.plain(c.said ?? "") { return true }
         items[i].setDates(start: c.start, due: due, said: c.said, byHand: false)
         return true
+    }
+
+    /// Why a change cannot be made, in words for the owner and Triage; nil when it can.
+    func obstacle(_ c: Change, isTask: Bool) -> String? {
+        let name = c.item ?? c.title ?? ""
+        if let i = (c.item ?? c.title).flatMap(find), items[i].task == nil { return nil }
+        if isTask {
+            return c.done != nil || c.remove
+                ? "“\(name)” was not closed: it is a task, and only the owner merges or discards it." : nil
+        }
+        // A title alone makes a new card; what is named has to be on the board.
+        return c.item != nil ? "Nothing was changed: there is no card “\(name)” on the board." : nil
     }
 
     // MARK: Only dates the owner has talked about
@@ -132,9 +158,20 @@ extension Board {
         items = try c.decodeIfPresent([Item].self, forKey: .items) ?? []
         nextNumber = try c.decodeIfPresent(Int.self, forKey: .nextNumber) ?? 1
         numbers = try c.decodeIfPresent([String: Int].self, forKey: .numbers) ?? [:]
+        places = try c.decodeIfPresent([String: String].self, forKey: .places) ?? [:]
     }
 
     static func key(_ id: UUID) -> String { id.uuidString.lowercased() }
+
+    func place(_ id: UUID) -> BoardRow.Place? { places[Board.key(id)].flatMap(BoardRow.Place.init) }
+
+    /// Where the owner put an open task that is not at work. One at work is in Now whatever was said before.
+    func parked(_ task: UUID, _ state: TaskState) -> BoardRow.Place? {
+        switch state {
+        case .working, .settingUp, .merged, .discarded, .done: return nil
+        default: return place(task)
+        }
+    }
 
     /// The number on a card. A task's number is kept on the task, also when its item is made later.
     func number(task: UUID, item: Item?) -> Int? {
@@ -288,12 +325,40 @@ struct BoardRow: Identifiable, Equatable {
     enum Column: String, CaseIterable {
         case needsYou = "Needs you", working = "Working", next = "Next", later = "Later", done = "Done"
     }
+    /// The board's lists: what is being done, what comes after it, what can wait. Done is the strip below them.
+    enum Place: String, CaseIterable {
+        case now, soon, later, done
+        var label: String { rawValue.capitalized }
+        static let lists: [Place] = [.now, .soon, .later]
+    }
     var item: Board.Item?
     var task: WorkTask?
     var state: TaskState?
     var column: Column
     /// The card's own number (#12), kept with the project's board.
     var number: Int?
+    /// Soon or Later when the owner put it there.
+    var parked: Place?
+
+    var place: Place {
+        switch column {
+        case .done: return .done
+        case .needsYou, .working: return .now
+        // A queued task waits for its turn; a thing given to Triage is being looked at.
+        case .next: return task == nil ? .now : .soon
+        case .later: return parked ?? .later
+        }
+    }
+
+    /// Done things leave the lists by themselves after a few days; History keeps them.
+    static let daysKept = 3
+    var isOld: Bool { column == .done && date < Date(timeIntervalSinceNow: -Double(Self.daysKept) * 86400) }
+
+    /// For the search in History: words of the title or the note, or "#12".
+    func matches(_ text: String) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespaces)
+        return text.isEmpty || badge == text || title.localizedCaseInsensitiveContains(text) || note.localizedCaseInsensitiveContains(text)
+    }
 
     var id: UUID { task?.id ?? item?.id ?? UUID() }
     var title: String { task?.title ?? item?.title ?? "" }
@@ -319,17 +384,40 @@ struct BoardRow: Identifiable, Equatable {
         return item?.note ?? ""
     }
 
+    /// A list's cards as it shows them. Now: what waits for the owner first, a question before finished
+    /// work. The others: dates first. Done: the newest first, without the old ones.
+    static func inOrder(_ rows: [BoardRow], _ place: Place) -> [BoardRow] {
+        let list = rows.filter { $0.place == place && !$0.isOld }
+        func rank(_ r: BoardRow) -> Int {
+            switch r.column {
+            case .needsYou: return r.state == .ready ? 1 : 0
+            case .working: return 2
+            default: return 3
+            }
+        }
+        switch place {
+        case .done: return list.sorted { $0.date > $1.date }
+        case .now: return (0...3).flatMap { n in list.filter { rank($0) == n } }
+        case .soon, .later:
+            let dated = list.filter { $0.item?.due != nil }.sorted { ($0.item?.due ?? "", $0.title) < ($1.item?.due ?? "", $1.title) }
+            return dated + list.filter { $0.item?.due == nil }
+        }
+    }
+
     static func rows(_ board: Board, tasks: [WorkTask], handed: Set<UUID> = [], state: (WorkTask) -> TaskState) -> [BoardRow] {
         var out = tasks.map { t in
             let s = state(t)
             let item = board.item(for: t.id)
-            return BoardRow(item: item, task: t, state: s, column: column(s), number: board.number(task: t.id, item: item))
+            let parked = board.parked(t.id, s)
+            return BoardRow(item: item, task: t, state: s, column: parked == nil ? column(s) : .later,
+                            number: board.number(task: t.id, item: item), parked: parked)
         }
         let known = Set(tasks.map(\.id))
         for i in board.items where i.task.map { !known.contains($0) } ?? true {
             // Its task was taken off the list: what is left of it is history.
             if i.task != nil { continue }
-            out.append(BoardRow(item: i, column: i.doneAt != nil ? .done : handed.contains(i.id) ? .next : .later, number: board.number(item: i)))
+            out.append(BoardRow(item: i, column: i.doneAt != nil ? .done : handed.contains(i.id) ? .next : .later,
+                                number: board.number(item: i), parked: board.place(i.id)))
         }
         return out
     }

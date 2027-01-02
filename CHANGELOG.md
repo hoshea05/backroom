@@ -5,7 +5,27 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+
+## [0.5.6] - 2027-01-02
+### Changed
+- The **Board** has three lists: **Now**, **Soon** and **Later**. Drag a card into Now to start it, and out to stop it. Any card can go in
+  any list; what needs you is orange and on top of Now. A date sorts a card to the front of its list and never starts it.
+- Before a card that goes into **Now** starts work, the board asks and you can add something. Its note is filled in already. The right-click menu does the same.
+- **Done** is one folded line under the lists. After three days a finished card moves to **History**, which has a search now.
+- **Triage** moves cards when you ask it to. A line from Backroom says what really moved, and why something did not.
+- What Backroom adds to a message for an agent or Triage is in the language you write in. It was always English, in the middle of your own text.
+- The title row is higher, with the window buttons, the title and the balance in the middle of it.
+- The list of conversations in **General** is always open. Folding a project's threads used to hide it too.
+- In full screen the window buttons are part of the title row. They were on a bar of their own that floated over it.
+
 ### Fixed
+- A card could not be dropped in any column since 0.5.4.
+- Triage said that it had closed a card, and nothing happened: it named the card in a way Backroom did not know.
+- Switching between **Threads** and **Board**, or folding the panel, scrolled the chat up a little.
+- The arrow beside **Show less** points up.
+- A folded long message with short lines stood in the middle of its bubble.
+- Earlier conversations of a project were missing when its folder has a Chinese name.
+- The copy button could lie on the last line of an answer after the chat had changed its width.
 - How long the balance lasts counts only the time an agent is really at work. An hour with five minutes of work used to count as a whole hour,
   and a pause after a dear stretch made the speed drop, so it promised too much. Waiting for your answer does not count either. A click on
   the balance says what the number means.

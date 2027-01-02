@@ -19,9 +19,11 @@ enum OwnerText {
     private static let marks = ["<backroom-", "<task-notification", "<command-", "<local-command", "<system-reminder", "<bash-",
                                 "<user-prompt-submit-hook", "<ide_", "<user-memory", "[Request interrupted by user",
                                 // What Backroom tells an agent between two stretches (see TaskPlan).
-                                "Checkpoint from Backroom, not from the owner.", "You also changed files that are not in the plan for this part:"]
+                                "Checkpoint from Backroom, not from the owner.", "You also changed files that are not in the plan for this part:",
+                                "这是 Backroom 的检查点，不是用户说的。", "你还改了这一部分计划之外的文件："]
     static func isInternal(_ text: String) -> Bool {
         marks.contains { text.hasPrefix($0) } || (text.hasPrefix("The check failed: ") && text.hasSuffix("say so and change nothing."))
+            || (text.hasPrefix("检查没有通过：") && text.hasSuffix("就说明这一点，什么都不要改。"))
     }
 }
 
@@ -33,9 +35,14 @@ enum SessionIndex {
     private static var titleCache: [String: (mtime: Date, size: Int, title: String?)] = [:]
     private static let cacheLock = NSLock()
 
-    /// Claude Code's folder name for a project path: every non-alphanumeric char becomes '-'.
+    /// Claude Code's folder name for a project path: everything but a-z, A-Z and 0-9 becomes '-', Chinese too.
     static func slug(_ path: String) -> String {
-        String(path.map { $0.isLetter || $0.isNumber ? $0 : "-" })
+        String(decoding: path.utf16.map { c -> UInt8 in
+            switch c {
+            case 48...57, 65...90, 97...122: return UInt8(c)
+            default: return 45
+            }
+        }, as: UTF8.self)
     }
 
     static func folder(for projectPath: String) -> String {

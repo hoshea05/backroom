@@ -207,7 +207,7 @@ final class ClaudeSession: ObservableObject {
     /// What the owner has answered to questions, besides their messages.
     var answersGiven: [String] = []
     /// What Claude has to know with every message but the owner does not see, e.g. the open tasks.
-    var context: (() -> String?)?
+    var context: ((_ message: String) -> String?)?
     /// A file outside the project that Auto lets this conversation write.
     var allowedFile: String?
     /// Set for an incognito session: Claude Code runs without saving it, so its process is all there is
@@ -729,7 +729,7 @@ final class ClaudeSession: ObservableObject {
         ensure(effort: effort, provider: provider)
         guard running else { return false }
         var (content, pics, files) = Self.content(trimmed, images)
-        if !trimmed.hasPrefix("/"), let context = context?() {
+        if !trimmed.hasPrefix("/"), let context = context?(trimmed) {
             let blocks = content as? [[String: Any]] ?? [["type": "text", "text": content]]
             content = [["type": "text", "text": Self.hintPrefix + "\n" + context + "\n</backroom-hint>"] as [String: Any]] + blocks
         }
@@ -871,7 +871,7 @@ final class ClaudeSession: ObservableObject {
         let files = images.compactMap(\.fileURL).map(\.path)
         var prompt = text
         if !files.isEmpty {
-            prompt += (prompt.isEmpty ? "" : "\n\n") + "Attached files (read them with the Read tool):\n"
+            prompt += (prompt.isEmpty ? "" : "\n\n") + (text.isEmpty ? Say.system : Say(text))("Attached files (read them with the Read tool):", "附件（用 Read 工具读）：") + "\n"
                 + files.map { "- " + $0 }.joined(separator: "\n")
         }
         var content: Any = prompt

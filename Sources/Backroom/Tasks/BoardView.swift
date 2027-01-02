@@ -1,18 +1,17 @@
 import SwiftUI
 import AppKit
 
-/// A project's board: a kanban of every task and everything that is still to do. Its columns
-/// are the groups of the list of threads. The timeline is always there (a slim hint until there are dates);
-/// dates come from the owner alone.
+/// A project's board: every task and everything that is still to do, by when it is
+/// wanted: Now, Soon and Later, with what is done folded below. How a task is doing is on its card. The
+/// timeline is there once there are dates; those come from the owner alone.
 struct BoardView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.textZoom) private var zoom
     let project: Project
     @State private var adding = ""
     @FocusState private var addingFocused: Bool
-    @State private var showAll = false
+    @State private var doneOpen = false
     @State private var dating: UUID?
     @State private var detail: UUID?
     @State private var timelineCollapsed = false
@@ -24,11 +23,11 @@ struct BoardView: View {
     @State private var drag: CardDrag?
     /// True while the mouse holds a card; it also resets when the system takes the drag away.
     @GestureState private var held = false
-    @State private var dropTarget: BoardRow.Column?
-    @State private var edgeTask: Task<Void, Never>?
-    // Drops that need a word from the owner first.
+    @State private var dropTarget: BoardRow.Place?
+    // A move that starts work waits here for the owner's OK.
+    @State private var starting: BoardRow?
+    // Closing it would leave work behind, so the owner is asked.
     @State private var discarding: WorkTask?
-    @State private var telling: WorkTask?
 
     private var theme: AppTheme { .of(colorScheme) }
 
@@ -36,20 +35,16 @@ struct BoardView: View {
         GeometryReader { geo in boardContent(store.boardRows(project.id), size: geo.size) }
         .background(ThemedBackground(theme: theme))
         .modifier(DiscardTaskDialog(task: $discarding))
-        .sheet(item: $telling) { TellTaskSheet(task: $0) }
         .onDisappear { cancelDrag() }
         .onChange(of: held) { _, now in
             // After a normal end `endDrag` has run by then.
             if !now { DispatchQueue.main.async { if !held { cancelDrag() } } }
         }
-        .onChange(of: project.id) { _, _ in cancelDrag() }
+        .onChange(of: project.id) { _, _ in cancelDrag(); starting = nil }
     }
 
     private func boardContent(_ rows: [BoardRow], size: CGSize) -> some View {
         let side = BoardLayout.sidePadding
-        let gap = BoardLayout.gap
-        let metrics = BoardLayout.metrics(width: size.width, zoom: CGFloat(zoom))
-        let columnWidth = metrics.columnWidth
         let dated = rows.filter { $0.item?.due != nil }.count
         let timelineCap = size.height * 0.35
         return VStack(alignment: .leading, spacing: 10) {
@@ -59,12 +54,13 @@ struct BoardView: View {
             }
             timeline(rows, dated: dated, cap: timelineCap)
             if rows.isEmpty { emptyBoard }
-            columns(rows, width: columnWidth, gap: gap)
-                .frame(maxHeight: .infinity)
+            columns(rows)
+            doneStrip(rows)
         }
         .padding(.horizontal, side).padding(.vertical, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .coordinateSpace(name: BoardSpace.board)
+        .onPreferenceChange(PlaceFramesKey.self) { [lift] frames in MainActor.assumeIsolated { lift.places = frames } }
         .onPreferenceChange(CardFramesKey.self) { [lift] frames in MainActor.assumeIsolated { lift.cards = frames } }
         .overlay(alignment: .topLeading) {
             if let drag {
@@ -88,13 +84,6 @@ struct BoardView: View {
             } else {
                 ScrollView { TimelineSection(rows: rows, theme: theme, collapsed: $timelineCollapsed) { row in dateEditor(row) } }
                     .frame(height: cap)
-            }
-        } else {
-            // The timeline is always there; with no dates it is a slim hint, so the section
-            // is not mistaken for missing.
-            HStack(spacing: 7) {
-                Text("Timeline").ui(15, .semibold).foregroundStyle(theme.text)
-                Text("— set dates on cards").ui(12).foregroundStyle(theme.secondary)
             }
         }
     }
@@ -159,66 +148,106 @@ struct BoardView: View {
 
     // MARK: Columns
 
-    private func columns(_ rows: [BoardRow], width: CGFloat, gap: CGFloat) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: true) {
-                HStack(alignment: .top, spacing: gap) {
-                    ForEach(BoardRow.Column.allCases, id: \.self) { column in
-                        let count = rows.filter { $0.column == column }.count
-                        let cards = list(column, rows)
-                        let move = drag.flatMap { BoardMove.of($0.row, to: column) }
-                        KanbanColumn(title: column.rawValue, count: count, theme: theme,
-                                     needs: column == .needsYou && count > 0,
-                                     hint: dropTarget == column ? move?.hint : nil) {
-                            ForEach(cards) { card($0, proxy: proxy) }
-                            if cards.isEmpty {
-                                Text(move == nil ? "Nothing here" : "Drop here").ui(12).foregroundStyle(theme.secondary)
-                                    .frame(maxWidth: .infinity).padding(.vertical, 20)
-                            }
-                        } footer: {
-                            footer(column, count)
+    private func columns(_ rows: [BoardRow]) -> some View {
+        HStack(alignment: .top, spacing: BoardLayout.gap) {
+            ForEach(BoardRow.Place.lists, id: \.self) { place in
+                let cards = list(place, rows)
+                let move = drag.flatMap { BoardMove.of($0.row, to: place) }
+                KanbanColumn(title: place.label, about: about(place), count: cards.count, theme: theme,
+                             hint: dropTarget == place ? move?.hint : nil) {
+                    ForEach(cards) { card($0) }
+                    if cards.isEmpty {
+                        Text(move == nil ? "Nothing here" : "Drop here").ui(12).foregroundStyle(theme.secondary)
+                            .frame(maxWidth: .infinity).padding(.vertical, 20)
+                    }
+                } footer: {
+                    if place == .later { addField }
+                }
+                // While a card is held, the lists that do not take it step back.
+                .opacity(drag == nil || move != nil || drag?.row.place == place ? 1 : 0.45)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .background(frame(of: place))
+                .popover(isPresented: Binding(get: { place == .now && starting != nil }, set: { if !$0, place == .now { starting = nil } }),
+                         attachmentAnchor: .point(UnitPoint(x: 0.5, y: 0.1)), arrowEdge: .bottom) {
+                    if let row = starting, let move = BoardMove.of(row, to: .now) {
+                        StartPopover(row: row, move: move, theme: theme, cancel: { starting = nil }) { words in
+                            guard starting != nil else { return }
+                            starting = nil
+                            store.moveOnBoard(row, to: .now, in: project.id, words: words)
                         }
-                        // While a card is held, the columns that do not take it step back.
-                        .opacity(drag == nil || move != nil || drag?.row.column == column ? 1 : 0.45)
-                        .frame(width: width)
-                        .frame(maxHeight: .infinity, alignment: .top)
-                        .background(GeometryReader { g in
-                            Color.clear.preference(key: ColumnFramesKey.self,
-                                                   value: [column: g.frame(in: .named(BoardSpace.board))])
-                        })
-                        .id(column)
                     }
                 }
-                .frame(maxHeight: .infinity, alignment: .top)
-                .padding(.bottom, 8)
             }
-            .background(GeometryReader { g in
-                Color.clear.preference(key: ViewportFrameKey.self, value: g.frame(in: .named(BoardSpace.board)))
-            })
-            .onPreferenceChange(ColumnFramesKey.self) { [lift] frames in MainActor.assumeIsolated { lift.columns = frames } }
-            .onPreferenceChange(ViewportFrameKey.self) { [lift] frame in MainActor.assumeIsolated { lift.viewport = frame } }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    /// A column's rows in the order it shows them.
-    private func list(_ column: BoardRow.Column, _ rows: [BoardRow]) -> [BoardRow] {
-        let list = rows.filter { $0.column == column }
-        switch column {
-        // The one that starts first on top.
-        case .next: return Array(list.reversed())
-        case .done:
-            let sorted = list.sorted { $0.date > $1.date }
-            return showAll ? sorted : Array(sorted.prefix(10))
-        default: return list
+    private func about(_ place: BoardRow.Place) -> String {
+        switch place {
+        case .now: return "being done"
+        case .soon: return "up next"
+        case .later: return "no hurry"
+        case .done: return ""
         }
     }
 
-    @ViewBuilder private func footer(_ column: BoardRow.Column, _ count: Int) -> some View {
-        if column == .later { addField }
-        if column == .done, !showAll, count > 10 {
-            Button("Show all (\(count))") { showAll = true }.buttonStyle(.link).padding(.top, 4)
+    /// Tells the drag where a list is.
+    private func frame(of place: BoardRow.Place) -> some View {
+        GeometryReader { g in
+            Color.clear.preference(key: PlaceFramesKey.self, value: [place: g.frame(in: .named(BoardSpace.board))])
         }
+    }
+
+    /// A list's cards in the order it shows them.
+    private func list(_ place: BoardRow.Place, _ rows: [BoardRow]) -> [BoardRow] { BoardRow.inOrder(rows, place) }
+
+    // MARK: Done
+
+    /// What was finished in the last days, folded into one line that also takes a drop.
+    private func doneStrip(_ rows: [BoardRow]) -> some View {
+        let done = BoardRow.inOrder(rows, .done)
+        let move = drag.flatMap { BoardMove.of($0.row, to: .done) }
+        let over = dropTarget == .done
+        let shape = RoundedRectangle(cornerRadius: 10)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Button { doneOpen.toggle() } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.right").ui(9, .semibold).foregroundStyle(theme.secondary)
+                            .rotationEffect(.degrees(doneOpen ? 90 : 0))
+                        Text("Done · \(done.count)").ui(13, .semibold).foregroundStyle(theme.text)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(doneOpen ? "Expanded" : "Collapsed")
+                .help("Finished in the last \(BoardRow.daysKept) days")
+                if let move { Text(over ? move.hint : "Drop here to finish it").ui(12).foregroundStyle(over ? theme.accent : theme.secondary) }
+                Spacer(minLength: 8)
+                Button("Older ones are in History") {
+                    store.unfolded.insert("History")
+                    store.showThreads(project.id)
+                }
+                .buttonStyle(.plain).ui(12).foregroundStyle(theme.secondary).lineLimit(1)
+            }
+            if doneOpen {
+                if done.isEmpty { Text("Nothing in the last \(BoardRow.daysKept) days").ui(12).foregroundStyle(theme.secondary) }
+                ScrollView {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 3), alignment: .leading, spacing: 8) {
+                        ForEach(done) { card($0) }
+                    }
+                    .padding(1)
+                }
+                .frame(maxHeight: 180)
+                .fixedSize(horizontal: false, vertical: done.count <= 6)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(shape.fill(over ? theme.accent.opacity(theme.dark ? 0.13 : 0.06) : theme.dark ? Color(hex: 0x10141E) : Color.black.opacity(0.025)))
+        .overlay(shape.strokeBorder(over ? theme.accent : theme.dark ? Color(hex: 0x1C2231) : Color.black.opacity(0.07)))
+        .opacity(drag == nil || move != nil || drag?.row.place == .done ? 1 : 0.45)
+        .background(frame(of: .done))
     }
 
     private var addField: some View {
@@ -235,7 +264,7 @@ struct BoardView: View {
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(addingFocused ? theme.accent : (theme.dark ? Color(hex: 0x222A3B) : Color.black.opacity(0.08))))
     }
 
-    private func card(_ row: BoardRow, proxy: ScrollViewProxy) -> some View {
+    private func card(_ row: BoardRow) -> some View {
         let source = drag?.id == row.id
         return BoardCard(row: row, theme: theme, openDetail: { dating = nil; detail = row.id })
             .accessibilityActions {
@@ -261,7 +290,7 @@ struct BoardView: View {
                 if drag == nil { (inside ? NSCursor.openHand : NSCursor.arrow).set() }
             }
             // Wins the pointer over the card's click and the scroll views around it.
-            .highPriorityGesture(dragGesture(for: row, proxy: proxy))
+            .highPriorityGesture(dragGesture(for: row))
     }
 
     private func saveNote(_ text: String, on row: BoardRow) {
@@ -270,7 +299,7 @@ struct BoardView: View {
 
     // MARK: Dragging cards
 
-    private func dragGesture(for row: BoardRow, proxy: ScrollViewProxy) -> some Gesture {
+    private func dragGesture(for row: BoardRow) -> some Gesture {
         DragGesture(minimumDistance: 3, coordinateSpace: .named(BoardSpace.board))
             .updating($held) { _, held, _ in held = true }
             .onChanged { value in
@@ -286,7 +315,6 @@ struct BoardView: View {
                 guard drag?.id == row.id else { return }
                 lift.pointer = value.location
                 refreshTarget()
-                refreshEdge(proxy: proxy)
             }
             .onEnded { value in
                 guard drag?.id == row.id else { return }
@@ -298,53 +326,24 @@ struct BoardView: View {
             }
     }
 
-    private func drop(_ row: BoardRow, on column: BoardRow.Column) {
-        let move = store.moveOnBoard(row, to: column, in: project.id)
-        guard let id = row.task?.id else { return }
-        switch move {
-        case .close: Task { if await store.finishFromBoard(id) { discarding = store.task(id) } }
-        case .tellMore: telling = store.task(id)
-        default: break
+    private func drop(_ row: BoardRow, on place: BoardRow.Place) {
+        if place == .now, BoardMove.of(row, to: place)?.starts == true {
+            detail = nil
+            dating = nil
+            starting = row
+            return
         }
+        guard store.moveOnBoard(row, to: place, in: project.id) == .close, let id = row.task?.id else { return }
+        Task { if await store.finishFromBoard(id) { discarding = store.task(id) } }
     }
 
-    /// The column the held card would go to right now, if it takes it.
+    /// The list the held card would go to right now, if it takes it.
     private func refreshTarget() {
-        let target = drag.flatMap { BoardDrop.target(at: lift.pointer, frames: lift.columns, visible: lift.viewport, row: $0.row) }
+        let target = drag.flatMap { BoardDrop.target(at: lift.pointer, frames: lift.places, row: $0.row) }
         if target != dropTarget { dropTarget = target }
     }
 
-    /// While a card is held at a side of the board, scrolls a column at a time toward it.
-    private func refreshEdge(proxy: ScrollViewProxy) {
-        guard lift.viewport.width > 0 else { return }
-        let dir = BoardDrop.edge(x: lift.pointer.x - lift.viewport.minX, width: lift.viewport.width)
-        guard dir != lift.edge else { return }
-        lift.edge = dir
-        edgeTask?.cancel()
-        edgeTask = nil
-        guard dir != 0 else { return }
-        edgeTask = Task { @MainActor in
-            while !Task.isCancelled, lift.edge == dir, drag != nil {
-                stepScroll(dir, proxy: proxy)
-                try? await Task.sleep(nanoseconds: 280_000_000)
-                guard !Task.isCancelled else { return }
-                refreshTarget()
-            }
-        }
-    }
-
-    private func stepScroll(_ dir: Int, proxy: ScrollViewProxy) {
-        let all = BoardRow.Column.allCases, view = lift.viewport
-        let target = dir > 0 ? all.first { (lift.columns[$0]?.maxX ?? 0) > view.maxX + 1 }
-            : all.last { (lift.columns[$0]?.minX ?? .infinity) < view.minX - 1 }
-        guard let target else { return }
-        withAnimation(Motion.quick) { proxy.scrollTo(target, anchor: dir > 0 ? .trailing : .leading) }
-    }
-
     private func cancelDrag() {
-        edgeTask?.cancel()
-        edgeTask = nil
-        lift.edge = 0
         guard drag != nil else { return }
         drag = nil
         dropTarget = nil
@@ -357,9 +356,9 @@ struct BoardView: View {
 
     /// The same moves as dragging, for the menu and VoiceOver.
     @ViewBuilder private func moves(_ row: BoardRow) -> some View {
-        ForEach(BoardRow.Column.allCases, id: \.self) { column in
-            if let move = BoardMove.of(row, to: column) {
-                Button("Move to \(column.rawValue) (\(move.hint))") { drop(row, on: column) }
+        ForEach(BoardRow.Place.allCases, id: \.self) { place in
+            if let move = BoardMove.of(row, to: place) {
+                Button(move == .put ? "Move to \(place.label)" : "Move to \(place.label) (\(move.hint))") { drop(row, on: place) }
             }
         }
     }
@@ -422,9 +421,9 @@ private struct BoardActionButton: View {
 /// a drop; `hint` says what the drop would do.
 private struct KanbanColumn<Content: View, Footer: View>: View {
     let title: String
+    let about: String
     let count: Int
     let theme: AppTheme
-    var needs = false
     let hint: String?
     @ViewBuilder let content: Content
     @ViewBuilder let footer: Footer
@@ -433,9 +432,13 @@ private struct KanbanColumn<Content: View, Footer: View>: View {
         let shape = RoundedRectangle(cornerRadius: 14)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Text(title).ui(13, .semibold).foregroundStyle(theme.text).lineLimit(1)
+                Text(title).ui(13, .semibold).foregroundStyle(theme.text).lineLimit(1).fixedSize()
+                ViewThatFits(in: .horizontal) {
+                    Text(about).ui(11).foregroundStyle(theme.secondary).lineLimit(1).fixedSize()
+                    Color.clear.frame(width: 1, height: 1)
+                }
                 Spacer(minLength: 0)
-                Text(hint ?? "\(count)").ui(11, .medium).lineLimit(1)
+                Text(hint ?? "\(count)").ui(11, .medium).lineLimit(1).minimumScaleFactor(0.75)
                     .foregroundStyle(hint == nil ? theme.secondary : theme.accent)
                     .padding(.horizontal, 7).padding(.vertical, 2)
                     .background(Capsule().fill(countFill))
@@ -458,19 +461,16 @@ private struct KanbanColumn<Content: View, Footer: View>: View {
     // Outside `body`: with these inside it, Swift 6.2 gives up on type-checking the expression.
     private var countFill: Color {
         if hint != nil { return theme.accent.opacity(0.14) }
-        if theme.dark, needs { return Color(hex: 0xFF9E5E).opacity(0.14) }
         return theme.dark ? Color(hex: 0x1A2030) : Color.black.opacity(0.05)
     }
 
     private var fill: Color {
         if hint != nil { return theme.accent.opacity(theme.dark ? 0.13 : 0.06) }
-        if theme.dark, needs { return Color(hex: 0xFF9E5E).opacity(0.14) }
         return theme.dark ? Color(hex: 0x10141E) : Color.black.opacity(0.025)
     }
 
     private var border: Color {
         if hint != nil { return theme.accent }
-        if theme.dark, needs { return Color(hex: 0xFF9E5E).opacity(0.34) }
         return theme.dark ? Color(hex: 0x1C2231) : Color.black.opacity(0.07)
     }
 }
@@ -486,17 +486,23 @@ private struct BoardCard: View {
 
     private var done: Bool { row.column == .done }
 
-    /// What the column's name leaves out.
+    /// It waits for the owner, who has not set it aside.
+    private var asks: Bool { row.column == .needsYou }
+
+    /// What the list's name leaves out.
     private var status: (text: String, color: Color)? {
         guard let state = row.state else { return row.column == .next ? ("With Triage", theme.secondary) : nil }
         switch state {
-        case .waiting, .working, .needsYou, .done, .merged: break
-        default: return (state.label, state == .discarded ? theme.secondary : TaskDot.color(state, theme: theme))
+        case .done, .merged: return nil
+        case .discarded: return (state.label, theme.secondary)
+        case .waiting: return (row.task?.paused == true ? "On hold" : "Starts by itself", theme.secondary)
+        case .needsYou: return ("Question for you", needsColor)
+        case .working:
+            // Orange is only for what waits for the owner.
+            guard let plan = row.task?.plan, plan.parts.count > 1 else { return ("Working", theme.secondary) }
+            return ("Working, part \(min(plan.current + 1, plan.parts.count)) of \(plan.parts.count)", theme.secondary)
+        default: return (state.label, asks ? needsColor : theme.secondary)
         }
-        if state == .working, let plan = row.task?.plan, plan.parts.count > 1 {
-            return ("Part \(min(plan.current + 1, plan.parts.count)) of \(plan.parts.count)", theme.secondary)
-        }
-        return nil
     }
 
     var body: some View {
@@ -514,7 +520,7 @@ private struct BoardCard: View {
         }
         .padding(.horizontal, 11).padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(shape.fill(theme.dark ? (done ? Color(hex: 0x10141E) : Color(hex: 0x131722)) : Color.white))
+        .background(shape.fill(fill))
         .overlay(shape.strokeBorder(border))
         .contentShape(shape)
         .onTapGesture(perform: openDetail)
@@ -530,7 +536,16 @@ private struct BoardCard: View {
         .accessibilityAction { openDetail() }
     }
 
+    private var needsColor: Color { theme.dark ? Color(hex: 0xFF9E5E) : Color(hex: 0x9A4A06) }
+
+    private var fill: Color {
+        if asks { return theme.dark ? Color(hex: 0xFF9E5E).opacity(0.12) : Color(hex: 0xFFF8EC) }
+        if theme.dark { return done ? Color(hex: 0x10141E) : Color(hex: 0x131722) }
+        return .white
+    }
+
     private var border: Color {
+        if asks, !focused, !hover { return theme.dark ? Color(hex: 0xFF9E5E).opacity(0.45) : Color(hex: 0xE8852A).opacity(0.75) }
         if focused || hover { return theme.accent.opacity(focused ? 1 : (theme.dark ? 0.45 : 0.6)) }
         return theme.dark ? Color(hex: 0x222A3B) : Color.black.opacity(0.10)
     }
@@ -555,7 +570,7 @@ private struct BoardCard: View {
         if let n = row.number { parts.append("#\(n)") }
         parts.append(row.title)
         if let role = row.task?.role { parts.append(role.label) }
-        parts.append(row.state?.label ?? row.column.rawValue)
+        parts.append(row.state?.label ?? row.place.label)
         if let due = row.item?.due { parts.append(DayText.due(row.item?.start, due) + (row.isLate ? ", late" : "")) }
         if !row.note.isEmpty { parts.append("Note: \(TooltipText.short(row.note))") } else if !row.detail.isEmpty { parts.append(row.detail) }
         return parts.joined(separator: ", ")
@@ -573,10 +588,8 @@ private struct TightLabel: LabelStyle {
     @Published var pointer: CGPoint = .zero
     /// Where on the card it was picked up.
     var grab: CGPoint = .zero
-    var edge = 0
     var cards: [UUID: CGRect] = [:]
-    var columns: [BoardRow.Column: CGRect] = [:]
-    var viewport: CGRect = .zero
+    var places: [BoardRow.Place: CGRect] = [:]
 }
 
 /// The held card under the pointer.
@@ -590,39 +603,6 @@ private struct LiftedCard<Card: View>: View {
             .offset(x: lift.pointer.x - lift.grab.x, y: lift.pointer.y - lift.grab.y)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-    }
-}
-
-/// A finished task was dragged back to Working: the agent has to know what to do.
-private struct TellTaskSheet: View {
-    @EnvironmentObject var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-    let task: WorkTask
-    @State private var text = ""
-    @FocusState private var typing: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("What should “\(task.title)” do next?").ui(16, .semibold).fixedSize(horizontal: false, vertical: true)
-            TextField("For example: also cover the empty list", text: $text, axis: .vertical)
-                .textFieldStyle(.roundedBorder).ui(13).lineLimit(2...6)
-                .focused($typing)
-                .onSubmit(send)
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Send", action: send).keyboardShortcut(.defaultAction)
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }
-        .padding(20).frame(width: 420)
-        .onAppear { typing = true }
-    }
-
-    private func send() {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        store.tellTask(task.id, text)
-        dismiss()
     }
 }
 
@@ -653,6 +633,8 @@ struct BoardCardDetail: Equatable {
     let state: TaskState?
     /// A thing on the list is Done; false for Later and for every task.
     let done: Bool
+    /// The list it is in, for a thing that is no task.
+    let place: String
     /// "Due Dec 31" or the start–due range, the same wording as the card, when a due date is set.
     let dates: String?
     let late: Bool
@@ -677,6 +659,7 @@ struct BoardCardDetail: Equatable {
         role = task?.role
         state = row.state
         done = task == nil && row.column == .done
+        place = row.place.label
         if let due = row.item?.due {
             dates = DayText.due(row.item?.start, due)
             late = row.isLate
@@ -776,7 +759,7 @@ private struct BoardCardDetailPopover: View {
                     Text(state.label).ui(11).lineLimit(1).fixedSize()
                         .foregroundStyle(state == .waiting || state == .discarded ? theme.secondary : TaskDot.color(state, theme: theme))
                 } else {
-                    Text(detail.done ? "Done" : "Later").ui(11).lineLimit(1).fixedSize()
+                    Text(detail.place).ui(11).lineLimit(1).fixedSize()
                         .foregroundStyle(detail.done ? TaskDot.color(.done, theme: theme) : theme.secondary)
                 }
                 if let dates = detail.dates {
@@ -863,6 +846,53 @@ private struct BoardCardDetailPopover: View {
     }
 }
 
+/// Asks before a card that goes into Now starts work. What is in the field goes along; it begins with the card's note.
+private struct StartPopover: View {
+    let row: BoardRow
+    let move: BoardMove
+    let theme: AppTheme
+    let cancel: () -> Void
+    let start: (String) -> Void
+    @State private var words = ""
+    @FocusState private var focused: Bool
+
+    private var about: String {
+        switch move {
+        case .handOver: return "Triage reads this and decides who does it."
+        case .goOn: return "It goes on where it stopped."
+        case .tryAgain: return "It is set up again and then starts."
+        default: return "An agent starts on it now."
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(row.title).ui(14, .semibold).foregroundStyle(theme.text).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            Text(about).ui(12).foregroundStyle(theme.secondary)
+            TextField("", text: $words, prompt: Text("Anything to add? (optional)").foregroundStyle(theme.placeholder), axis: .vertical)
+                .textFieldStyle(.plain).ui(13).lineLimit(3...9)
+                .focused($focused)
+                .onSubmit { start(words) }
+                .padding(9)
+                .background(RoundedRectangle(cornerRadius: 8).fill(theme.dark ? Color(hex: 0x0E121B) : Color.black.opacity(0.03)))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(theme.dark ? Color(hex: 0x222A3B) : Color.black.opacity(0.09)))
+                .accessibilityLabel("Anything to add")
+            HStack(spacing: 8) {
+                Text("⌥Return: new line").ui(10.5).foregroundStyle(theme.secondary)
+                Spacer(minLength: 0)
+                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+                Button(move.hint) { start(words) }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(14).frame(width: 340)
+        .onAppear {
+            // A note the agent has already been given is not sent twice.
+            if row.task?.request.contains(row.note) != true { words = row.note }
+            focused = true
+        }
+    }
+}
+
 /// A meta row that wraps.
 private struct MetaFlow: Layout {
     var spacing: CGFloat = 6
@@ -915,9 +945,9 @@ private struct MetaFlow: Layout {
     }
 }
 
-private struct ColumnFramesKey: PreferenceKey {
-    static let defaultValue: [BoardRow.Column: CGRect] = [:]
-    static func reduce(value: inout [BoardRow.Column: CGRect], nextValue: () -> [BoardRow.Column: CGRect]) {
+private struct PlaceFramesKey: PreferenceKey {
+    static let defaultValue: [BoardRow.Place: CGRect] = [:]
+    static func reduce(value: inout [BoardRow.Place: CGRect], nextValue: () -> [BoardRow.Place: CGRect]) {
         value.merge(nextValue()) { _, new in new }
     }
 }
@@ -929,36 +959,17 @@ private struct CardFramesKey: PreferenceKey {
     }
 }
 
-private struct ViewportFrameKey: PreferenceKey {
-    static let defaultValue: CGRect = .zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
-}
-
 private enum BoardSpace { static let board = "boardBoard" }
 
-/// The board's column-width policy: five equal columns when there is room, and a readable minimum
-/// width with sideways scrolling when the panel is narrow.
+/// The board's measures. Its three lists always share the width, so there is nothing to scroll sideways.
 enum BoardLayout {
     static let sidePadding: CGFloat = 16
     static let gap: CGFloat = 12
-    static let columns = 5
-    /// The narrowest a column gets before the board scrolls sideways: comfortable enough for a
-    /// card's title and pill, so five columns still fit a wide window but scroll instead of
-    /// squeezing into unreadable strips below it.
-    static let minColumn: CGFloat = 160
-    struct Metrics: Equatable {
-        var columnWidth: CGFloat
-        var scrolling: Bool
-    }
 
-    static func metrics(width: CGFloat, zoom: CGFloat) -> Metrics {
-        let viewport = max(0, width - sidePadding * 2)
-        let fit = (viewport - gap * CGFloat(columns - 1)) / CGFloat(columns)
-        let column = max(minColumn * zoom, fit)
-        let needed = column * CGFloat(columns) + gap * CGFloat(columns - 1)
-        return Metrics(columnWidth: column, scrolling: needed > viewport + 0.5)
+    static func columnWidth(_ width: CGFloat) -> CGFloat {
+        let lists = CGFloat(BoardRow.Place.lists.count)
+        return max(0, (width - sidePadding * 2 - gap * (lists - 1)) / lists)
     }
-
 }
 
 /// A card being dragged, and how big it is.
@@ -968,27 +979,16 @@ private struct CardDrag: Equatable {
     var id: UUID { row.id }
 }
 
-/// Where a dragged card may land and how the board scrolls while it is dragged.
+/// Where a dragged card may land.
 enum BoardDrop {
-    /// `visible`: the part of the board on screen. A column scrolled out of it, under the chat, takes nothing.
-    static func column(at point: CGPoint, frames: [BoardRow.Column: CGRect], visible: CGRect) -> BoardRow.Column? {
-        guard visible.contains(point) else { return nil }
-        return BoardRow.Column.allCases.first { frames[$0]?.contains(point) ?? false }
+    static func place(at point: CGPoint, frames: [BoardRow.Place: CGRect]) -> BoardRow.Place? {
+        BoardRow.Place.allCases.first { frames[$0]?.contains(point) ?? false }
     }
 
-    /// The column under the pointer, if it takes the card.
-    static func target(at point: CGPoint, frames: [BoardRow.Column: CGRect], visible: CGRect, row: BoardRow) -> BoardRow.Column? {
-        column(at: point, frames: frames, visible: visible).flatMap { BoardMove.of(row, to: $0) == nil ? nil : $0 }
+    /// The list under the pointer, if it takes the card.
+    static func target(at point: CGPoint, frames: [BoardRow.Place: CGRect], row: BoardRow) -> BoardRow.Place? {
+        place(at: point, frames: frames).flatMap { BoardMove.of(row, to: $0) == nil ? nil : $0 }
     }
-
-    /// -1 at the leading edge, +1 at the trailing edge, 0 elsewhere.
-    static func edge(x: CGFloat, width: CGFloat, threshold: CGFloat = 44) -> Int {
-        guard width > threshold * 2 else { return 0 }
-        if x >= width - threshold { return 1 }
-        if x <= threshold { return -1 }
-        return 0
-    }
-
 }
 
 enum DayText {
@@ -1150,7 +1150,7 @@ private struct TimelineSection<Editor: View>: View {
             ForEach(Array(stride(from: 0, to: days, by: step)), id: \.self) { n in
                 let day = Day.adding(n, to: r.first), x = place(day, r, g.size.width)
                 if x < g.size.width - 30 {
-                    Text(DayText.short(day)).ui(10).foregroundStyle(theme.secondary).fixedSize().offset(x: x)
+                    Text(DayText.short(day)).ui(10).foregroundStyle(theme.secondary).fixedSize().offset(x: x + 4)
                 }
             }
         }

@@ -16,10 +16,10 @@ struct ChatTranscript: View {
             return "I am Triage. Tell me what you want done in \(project.name). I split it up, decide who does it, and tell you by myself how it goes, when I need you, and when it is finished."
         }
         if session.incognito != nil {
-            return "New incognito session. Runs on \(providerName) in your home folder. The conversation is not saved, and Claude's memory is off."
+            return "New incognito session. Runs on \(providerName) in \(Paths.beta ? "a folder of the Beta" : "your home folder"). The conversation is not saved, and Claude's memory is off."
         }
         if project.id == AppStore.general.id {
-            return "New session (General). Runs on \(providerName) in your home folder; move it to a project anytime."
+            return "New session (General). Runs on \(providerName) in \(Paths.beta ? "a folder of the Beta" : "your home folder"); move it to a project anytime."
         }
         return "New session in \(project.name). Runs on \(providerName); nothing goes to Claude."
     }

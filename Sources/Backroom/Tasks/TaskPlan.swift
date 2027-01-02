@@ -68,13 +68,19 @@ struct TaskPlan: Codable, Equatable {
     var isLast: Bool { current >= parts.count - 1 }
 
     /// What the owner has to look at before it goes on; nil = it works, or everything is done.
-    var waitsFor: String? {
+    var waitsFor: String? { waiting(.english) }
+
+    /// The same for the owner, and for Triage in their language.
+    func waiting(_ say: Say) -> String? {
+        let n = current + 1, all = parts.count
         switch state {
         case .working: return nil
-        case .proposed: return current == 0 ? "Its plan waits for you." : "Part \(current + 1) of \(parts.count) waits for you."
+        case .proposed:
+            return current == 0 ? say("Its plan waits for you.", "它的计划在等用户看。")
+                : say("Part \(n) of \(all) waits for you.", "第 \(n) 部分（共 \(all) 部分）在等用户开始。")
         case .review:
-            if let why = result?.stopped { return "Part \(current + 1) of \(parts.count) stopped: \(why)" }
-            return isLast ? nil : "Part \(current + 1) of \(parts.count) is finished, the next one waits for you."
+            if let why = result?.stopped { return say("Part \(n) of \(all) stopped: \(why)", "第 \(n) 部分（共 \(all) 部分）停下了：\(why)") }
+            return isLast ? nil : say("Part \(n) of \(all) is finished, the next one waits for you.", "第 \(n) 部分（共 \(all) 部分）做完了，下一部分在等用户开始。")
         }
     }
 
@@ -139,34 +145,44 @@ struct TaskPlan: Codable, Equatable {
         """ }
 
     /// The message that starts a part.
-    func message(for index: Int, agents: Int, undone: Bool) -> String {
+    func message(for index: Int, agents: Int, undone: Bool, _ say: Say = .english) -> String {
         let p = parts[index]
-        var out = ["Part \(index + 1) of \(parts.count): \(p.title)"]
-        if undone { out.append("The owner undid your last attempt at this part. The files are as they were before it.") }
-        if !p.files.isEmpty { out.append("Files: " + p.files.joined(separator: ", ")) }
-        if !p.done.isEmpty { out.append("Finished when: " + p.done) }
+        var out = [say("Part \(index + 1) of \(parts.count): \(p.title)", "第 \(index + 1) 部分，共 \(parts.count) 部分：\(p.title)")]
+        if undone { out.append(say("The owner undid your last attempt at this part. The files are as they were before it.", "用户撤销了你上一次做的这一部分，文件已经回到那之前的样子。")) }
+        if !p.files.isEmpty { out.append(say("Files: ", "文件：") + p.files.joined(separator: ", ")) }
+        if !p.done.isEmpty { out.append(say("Finished when: ", "怎样算做完：") + p.done) }
         if agents > 0 {
-            out.append("If this part is risky or over about 60 lines, let a reviewer sub-agent look at its diff with effort \"high\" before you end.")
+            out.append(say("If this part is risky or over about 60 lines, let a reviewer sub-agent look at its diff with effort \"high\" before you end.",
+                           "如果这一部分有风险，或者改动超过 60 行左右，结束之前让 reviewer 子智能体看一遍 diff，effort 用 \"high\"。"))
         }
-        out.append("Do this part only, then stop.")
+        out.append(say("Do this part only, then stop.", "只做这一部分，做完就停。"))
         return out.joined(separator: "\n")
     }
 
     /// Asks the agent to look at its own work after a long stretch. `check` = what Backroom ran itself.
-    static func checkpoint(_ check: Check?) -> String {
-        "Checkpoint from Backroom, not from the owner. Read your diff and compare it with what the owner asked for. "
+    static func checkpoint(_ check: Check?, _ say: Say = .english) -> String {
+        if say.chinese {
+            return "这是 Backroom 的检查点，不是用户说的。读一遍你的 diff，和用户要求的对一对。"
+                + (check.map { "Backroom 运行了 \($0.command)：\($0.ok ? "通过" : "没有通过\n\n" + $0.output.suffix(2000) + "\n\n")。" }
+                   ?? "项目有检查命令就运行它，看真实的输出。")
+                + "\n- 方向对，还没做完：用一行说做到哪了，然后继续。\n- 做完了：说做完了，然后停下。\n"
+                + "- 偏了，或者拿不准方向：不要再改，用 AskUserQuestion 问用户。"
+        }
+        return "Checkpoint from Backroom, not from the owner. Read your diff and compare it with what the owner asked for. "
             + (check.map { "Backroom ran \($0.command): \($0.ok ? "passed" : "failed\n\n" + $0.output.suffix(2000) + "\n\n")." }
                ?? "Run the project's check if there is one, and look at its real output.")
             + "\n- On track but not finished: say in one line where you are, then go on.\n- Finished: say so and stop.\n"
             + "- Off track, or not sure about the direction: change nothing more, and ask the owner with AskUserQuestion."
     }
 
-    static func outsideMessage(_ files: [String]) -> String {
-        "You also changed files that are not in the plan for this part: \(files.joined(separator: ", ")). If the work needed that, say why in one line. If not, put them back. Then stop."
+    static func outsideMessage(_ files: [String], _ say: Say = .english) -> String {
+        say("You also changed files that are not in the plan for this part: \(files.joined(separator: ", ")). If the work needed that, say why in one line. If not, put them back. Then stop.",
+            "你还改了这一部分计划之外的文件：\(files.joined(separator: "、"))。如果确实需要，用一行说明原因；不需要就改回去。然后停下。")
     }
 
-    static func fixMessage(_ check: Check) -> String {
-        "The check failed: \(check.command)\n\n\(check.output.suffix(3000))\n\nFind the cause and fix it within this part, then stop. If it failed before your change too, say so and change nothing."
+    static func fixMessage(_ check: Check, _ say: Say = .english) -> String {
+        say("The check failed: \(check.command)\n\n\(check.output.suffix(3000))\n\nFind the cause and fix it within this part, then stop. If it failed before your change too, say so and change nothing.",
+            "检查没有通过：\(check.command)\n\n\(check.output.suffix(3000))\n\n找出原因，在这一部分里修好，然后停下。如果在你改动之前它就通不过，就说明这一点，什么都不要改。")
     }
 
     // MARK: Reading a proposal

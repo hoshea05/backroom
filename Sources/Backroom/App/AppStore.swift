@@ -30,7 +30,7 @@ enum Selection: Hashable {
 final class AppStore: ObservableObject {
     static weak var current: AppStore?
     /// Conversations not tied to a project. They run in the home folder and can be moved later.
-    static let general = Project(id: Project.generalID, name: "General", path: Paths.home)
+    static let general = Project(id: Project.generalID, name: "General", path: Paths.general)
 
     @Published var projects: [Project] = ProjectStore.load()
     @Published var providers: [Provider] = ProviderStore.load()
@@ -306,10 +306,12 @@ final class AppStore: ObservableObject {
         default: return isThread(selection)
         }
     }
-    var panelShown: Bool { !panelFolded || panelHasPage }
+    /// General has only its list of conversations there, so it is always open.
+    var panelShown: Bool { page == Self.general.id || !panelFolded || panelHasPage }
 
     /// Folds the panel away, or brings it back with what it showed.
     func togglePanel() {
+        guard page != Self.general.id else { return }
         if panelShown {
             panelBehind = panelHasPage ? selection : nil
             panelFolded = true

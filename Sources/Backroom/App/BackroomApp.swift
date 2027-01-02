@@ -32,6 +32,7 @@ struct BackroomApp: App {
                     .keyboardShortcut(";", modifiers: .command)
                 Button(store.panelShown ? "Hide Threads" : "Show Threads") { store.togglePanel() }
                     .keyboardShortcut("0", modifiers: [.command, .option])
+                    .disabled(store.page == AppStore.general.id)
             }
             CommandGroup(replacing: .newItem) {
                 Button("New") { store.startNew(in: store.page) }
@@ -77,7 +78,7 @@ struct BackroomApp: App {
                 .environmentObject(store)
         }
         .defaultSize(width: 760, height: 820)
-        MenuBarExtra("Backroom", systemImage: "square.stack.3d.up.fill") {
+        MenuBarExtra(Paths.beta ? "Backroom Beta" : "Backroom", systemImage: Paths.beta ? "square.stack.3d.up" : "square.stack.3d.up.fill") {
             MenuBarMenu()
         }
         .menuBarExtraStyle(.menu)
@@ -90,7 +91,7 @@ struct MenuBarMenu: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Button("Show Backroom") {
+        Button(Paths.beta ? "Show Backroom Beta" : "Show Backroom") {
             if let win = NSApp.windows.first(where: {
                 $0.styleMask.contains(.titled) && $0.canBecomeMain
                     && !["Backroom FAQ", Manual.windowTitle, CostsView.windowTitle, WeekReportView.windowTitle].contains($0.title)

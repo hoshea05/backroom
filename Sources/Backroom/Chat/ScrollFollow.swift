@@ -25,13 +25,13 @@ final class ScrollFollow: ObservableObject {
     var scrollToEnd: (() -> Void)?
 
     /// The chat is about to change its size: stay at its end, if the reader is there.
-    func pin() {
+    func pin(for time: Double = 0.3) {
         guard following else { return }
         pinning = true
         pins += 1
         let mine = pins
         DispatchQueue.main.async { [weak self] in self?.atEnd() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + time) { [weak self] in
             guard let self, self.pins == mine else { return }
             self.atEnd()
             self.pinning = false
@@ -137,13 +137,16 @@ struct ScrollWatcher: NSViewRepresentable {
         }
 
         private var size = NSSize.zero
+        private var width: CGFloat = 0
 
         @objc private func moved() {
             guard let scroll, let doc = scroll.documentView, let follow else { return }
             let clip = scroll.contentView
-            if clip.bounds.size != size {
+            // Text that gets narrower gets longer, and can do so before the window around it changes.
+            if clip.bounds.size != size || doc.frame.width != width {
                 size = clip.bounds.size
-                follow.pin()
+                width = doc.frame.width
+                follow.pin(for: 0.6)
             }
             follow.scrollToEnd = { [weak self] in self?.moved() }
             let below = doc.isFlipped ? doc.frame.maxY - clip.bounds.maxY : clip.bounds.minY - doc.frame.minY

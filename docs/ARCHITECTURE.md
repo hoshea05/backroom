@@ -131,21 +131,27 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   report carries the changes themselves (`TaskChanges.excerpt`) and the pictures the agent named in its last message. `Dispatch.mended`
   repairs usual slips in the JSON; a block that still cannot be read is asked for again (`Dispatch.again`, `maxAgain`). What failed goes
   along with the next message (`handTrouble`), as do the newest notes, the files open tasks have changed and `GitWorktree.baseNews`.
+- `Claude/Say.swift`: every sentence Backroom puts into a message exists in English and Chinese; `Say` picks the one the owner writes in
+  (`AppStore.say(in:)`, or the request of the task). The rules in the system prompt (`Coordinator.prompt`, `WorkTask.prompt`) stay English. Where code
+  knows a message by its first words (`OwnerText`, `TaskReport.tasks`, `isFromBoard`), it knows both.
 - `FollowUp.swift`: Triage speaks up by itself. `watchTasks` looks at the tasks every 20 seconds, without a model, and sends a
   `<backroom-report>` when one made progress, waits for an answer or is silent (`FollowPace`); `DispatchActions` does it when one
   ends or was cut off. Triage answers `NOTHING-NEW`, which is not shown, when there is nothing to tell. `ClaudeSession.about` remembers
   which tasks such an answer is about; the chat shows their titles above it.
-- `Board.swift`, `BoardMove.swift`, `BoardActions.swift`, `BoardView.swift`: a project's board (`Selection.board`), a kanban whose columns are
-  the groups of the list of threads (Needs you, Working, Next, Later, Done). Any card can be dragged; `BoardMove.of` is the one table of what a
-  drop on a column means (nil: not taken) and `moveOnBoard` does it, so a card's column always follows the real state. A thing
-  handed to Triage waits in Next (`AppStore.boardHanded`, not saved) until the turn that read its message ends. The pointer lives in `BoardLift`,
+- `Board.swift`, `BoardMove.swift`, `BoardActions.swift`, `BoardView.swift`: a project's board (`Selection.board`): three lists by when
+  something is wanted (`BoardRow.Place`: Now, Soon, Later) and a folded strip for Done. The list of threads groups the same rows by state
+  (`BoardRow.Column`). Any card can be dragged; `BoardMove.of` is the one table of what a drop means (nil: not taken) and `moveOnBoard`
+  does it. Work going on and what it asks is always in Now; otherwise a card is where the owner put it (`Board.places` in `board.json`), and
+  a task that begins loses that place. A thing handed to Triage waits in Now (`AppStore.boardHanded`, not saved) until the turn that read its
+  message ends. Done things leave the board after `BoardRow.daysKept` days; History has them, with a search. The pointer lives in `BoardLift`,
   outside the view's state, so a drag redraws only the lifted card. Tasks are on it by themselves; `board.json` beside the setup holds what is for later, and
   dates. Every card has a stable per-project number (`#N`), kept as `nextNumber` + a UUID map in `board.json` and assigned
   in creation order when an older board is read (`Board.assignNumbers`); the number survives moves and task/item linking, and
   Triage resolves `#N` names in chat and its board block. A card shows its due date only when it has one (red when late),
   and opens its thread from its details. The board had a chat of its own up to 0.5.3; `BoardChat.swift` only keeps those old
   conversations out of History. An unreadable board file is kept aside when it can be moved, and a failed save is said on the board
-  (`AppStore.boardProblems`). Triage also changes it through `board` in its block. A date needs the owner's own words (`said`),
+  (`AppStore.boardProblems`). Triage also changes it through `board` in its block, `move` included.
+  What really changed, and what could not, is said by Backroom (`takeBoard`, `tellUntouched`), never taken from Triage's words. A date needs the owner's own words (`said`),
   which `Board.isSaid` looks up in their messages.
 - Triage can give a task to a role of the project or to one of `TeamRole.builtIn`. One that only answers and changed no file is closed
   by itself (`WorkTask.answered`).

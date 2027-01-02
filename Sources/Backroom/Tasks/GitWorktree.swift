@@ -38,7 +38,7 @@ enum GitWorktree {
     }
 
     /// Where new work starts, and which other branches have something newer. nil without a repository.
-    static func baseNews(_ dir: String, base: String?, path: String) -> String? {
+    static func baseNews(_ dir: String, base: String?, path: String, _ say: Say = .english) -> String? {
         let list = run(["for-each-ref", "--sort=-committerdate", "--format=%(refname)%09%(refname:short)%09%(committerdate:unix)%09%(committerdate:short)%09%(subject)",
                         "refs/heads", "refs/remotes"], in: dir, path: path)
         guard list.ok else { return nil }
@@ -51,10 +51,12 @@ enum GitWorktree {
         for r in refs.prefix(12) where newer.count < 3 && r[0] != start[0] && !r[1].hasPrefix("backroom/") && !r[0].hasSuffix("/HEAD")
             && (Int(r[2]) ?? 0) > (Int(start[2]) ?? 0) {
             let more = run(["rev-list", "--count", "\(start[0])..\(r[0])"], in: dir, path: path).out.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let n = Int(more), n > 0 { newer.append("\(r[1]) (\(r[3]), \(n) commits that are not in \(start[1]))") }
+            if let n = Int(more), n > 0 { newer.append(say("\(r[1]) (\(r[3]), \(n) commits that are not in \(start[1]))",
+                                                                 "\(r[1])（\(r[3])，有 \(n) 个提交不在 \(start[1]) 里）")) }
         }
-        return "New work starts from \(start[1]), last commit \(start[3]): \(start[4].prefix(100))."
-            + (newer.isEmpty ? "" : " Newer branches: " + newer.joined(separator: "; ") + ".")
+        return say("New work starts from \(start[1]), last commit \(start[3]): \(start[4].prefix(100)).",
+                   "新任务从 \(start[1]) 开始，最后一次提交 \(start[3])：\(start[4].prefix(100))。")
+            + (newer.isEmpty ? "" : say(" Newer branches: ", "更新的分支：") + newer.joined(separator: say("; ", "；")) + say(".", "。"))
     }
 
     // MARK: Running git

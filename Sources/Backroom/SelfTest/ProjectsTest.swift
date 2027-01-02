@@ -41,7 +41,7 @@ extension SelfTest {
 
         Task { @MainActor in
             // The window's own title bar (Sources/Backroom/App/TitleBar.swift).
-            check("the title bar is 34pt, matching the mockup", TitleBarStyle.height == 34)
+            check("the title bar is 40pt", TitleBarStyle.height == 40)
             check("the dark palette matches the Ink mockup", TitleBarStyle.palette(dark: true)
                   == TitleBarPalette(top: 0x0F1219, bottom: 0x0F1219, title: 0x9BA6BC))
             check("the light palette matches the mockup", TitleBarStyle.palette(dark: false)

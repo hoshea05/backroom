@@ -11,20 +11,23 @@ struct TitleBarPalette: Equatable {
 }
 
 enum TitleBarStyle {
-    static let height: CGFloat = 34
+    static let height: CGFloat = 40
+    /// The middle of the first window button, and how far apart they are.
+    static let firstButton: CGFloat = 19, buttonStep: CGFloat = 20
     static let light = TitleBarPalette(top: 0xF6F6F5, bottom: 0xEBEBE9, title: 0x3A3A3C)
     static let dark = TitleBarPalette(top: 0x0F1219, bottom: 0x0F1219, title: 0x9BA6BC)
 
     static func palette(dark isDark: Bool) -> TitleBarPalette { isDark ? dark : light }
 }
 
-/// The 34pt title bar drawn across the top of the main window, in place of the system title
+/// The title bar drawn across the top of the main window, in place of the system title
 /// bar's material: a themed gradient with a 1pt bottom line, the real traffic lights at the
-/// left (drawn by the window), and **Backroom** centred across the whole window. A
+/// left (drawn by the window, and by `FullScreenButtons` in full screen), and **Backroom** centred across the whole window. A
 /// conversation puts its "…" menu at the far right of this row
 /// through `TitleBarMenuHost`, instead of a system toolbar item that the hidden title bar would
 /// draw over the centre.
 struct TitleBar: View {
+    @EnvironmentObject var store: AppStore
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var menu: TitleBarMenuHost
 
@@ -34,8 +37,8 @@ struct TitleBar: View {
         let look = self.look
         ZStack {
             LinearGradient(colors: [look.top, look.bottom], startPoint: .top, endPoint: .bottom)
-            Text("Backroom")
-                .font(.system(size: 13, weight: .semibold))
+            Text(Paths.beta ? "Backroom Beta" : "Backroom")
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(look.title)
                 .lineLimit(1)
                 .allowsHitTesting(false)
@@ -47,13 +50,17 @@ struct TitleBar: View {
             Rectangle().fill(look.line).frame(height: 1)
         }
         .overlay(WindowDragArea().frame(maxWidth: .infinity, maxHeight: .infinity))
+        .overlay(alignment: .leading) {
+            FullScreenButtons().frame(width: FullScreenButtons.width, height: TitleBarStyle.height)
+        }
         .overlay(alignment: .trailing) {
             HStack(spacing: 10) {
                 BalanceLine()
                 if let entry = menu.entry { TitleBarMenuButton(entry: entry, look: look) }
-                PanelToggle(look: look)
+                // General is a list of conversations: it is always there.
+                if store.page != AppStore.general.id { PanelToggle(look: look) }
             }
-            .padding(.trailing, 10)
+            .padding(.trailing, 12)
         }
     }
 }
@@ -106,9 +113,9 @@ private struct TitleBarMenuButton: View {
             entry.content
         } label: {
             Image(systemName: entry.systemImage)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(hovering ? look.title : look.icon)
-                .frame(width: 28, height: 22)
+                .frame(width: 30, height: 26)
                 .background(RoundedRectangle(cornerRadius: 6).fill(hovering ? look.hover : .clear))
                 .contentShape(RoundedRectangle(cornerRadius: 6))
         }
@@ -130,17 +137,17 @@ private struct PanelToggle: View {
     var body: some View {
         let shown = store.panelShown
         let waiting = shown ? 0 : store.taskLanes(in: store.page).needsYou.count
-        let what = store.page == AppStore.general.id ? "conversations" : "threads"
+        let what = "threads"
         Button { store.togglePanel() } label: {
             HStack(spacing: 5) {
                 if waiting > 0 {
                     TaskDot(state: .needsYou)
                     Text("\(waiting)").font(.system(size: 12, weight: .semibold)).monospacedDigit()
                 }
-                Image(systemName: "sidebar.right").font(.system(size: 14, weight: .medium))
+                Image(systemName: "sidebar.right").font(.system(size: 15, weight: .medium))
             }
             .foregroundStyle(hovering ? look.title : look.icon)
-            .padding(.horizontal, 5).frame(minWidth: 28, minHeight: 22)
+            .padding(.horizontal, 5).frame(minWidth: 30, minHeight: 26)
             .background(RoundedRectangle(cornerRadius: 6).fill(hovering ? look.hover : .clear))
             .contentShape(RoundedRectangle(cornerRadius: 6))
         }
@@ -196,6 +203,76 @@ private struct TitleBarLook {
     var hover: Color { dark ? .white.opacity(0.045) : .black.opacity(0.06) }
     /// `--tab-line`, the same hairline the tab strip uses.
     var line: Color { dark ? Color(hex: 0x222A3B) : .black.opacity(0.07) }
+}
+
+/// The three window buttons in full screen. macOS keeps its own on a bar that slides over the window
+/// together with the menu bar; `WindowTheme` hides that bar, and these stay in the title row.
+struct FullScreenButtons: NSViewRepresentable {
+    static let width: CGFloat = 74
+
+    func makeNSView(context: Context) -> Row { Row() }
+    func updateNSView(_ v: Row, context: Context) {}
+
+    final class Row: NSView {
+        private var inside = false
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            isHidden = true
+            let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
+            let buttons: [(NSWindow.ButtonType, Selector)] = [
+                (.closeButton, #selector(closeWindow)), (.miniaturizeButton, #selector(closeWindow)),
+                (.zoomButton, #selector(leaveFullScreen)),
+            ]
+            for (type, action) in buttons {
+                guard let b = NSWindow.standardWindowButton(type, for: style) else { continue }
+                b.target = self
+                b.action = action
+                // A window in full screen cannot be minimised.
+                b.isEnabled = type != .miniaturizeButton
+                addSubview(b)
+            }
+        }
+        required init?(coder: NSCoder) { nil }
+        deinit { NotificationCenter.default.removeObserver(self) }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self)
+            guard let window else { return }
+            center.addObserver(self, selector: #selector(show), name: NSWindow.didEnterFullScreenNotification, object: window)
+            center.addObserver(self, selector: #selector(hide), name: NSWindow.willExitFullScreenNotification, object: window)
+            center.addObserver(self, selector: #selector(redraw), name: NSWindow.didBecomeMainNotification, object: window)
+            center.addObserver(self, selector: #selector(redraw), name: NSWindow.didResignMainNotification, object: window)
+            isHidden = !window.styleMask.contains(.fullScreen)
+        }
+
+        /// In the middle of the row, where `WindowTheme` puts the system's in a window.
+        override func layout() {
+            super.layout()
+            for (i, b) in subviews.enumerated() {
+                b.setFrameOrigin(NSPoint(x: TitleBarStyle.firstButton + CGFloat(i) * TitleBarStyle.buttonStep - b.frame.width / 2, y: (bounds.height - b.frame.height) / 2))
+            }
+        }
+
+        @objc private func show() { isHidden = false; needsLayout = true }
+        @objc private func hide() { isHidden = true }
+        @objc private func redraw() { subviews.forEach { $0.needsDisplay = true } }
+        @objc private func closeWindow() { window?.performClose(nil) }
+        @objc private func leaveFullScreen() { window?.toggleFullScreen(nil) }
+
+        // The signs in the buttons show while the pointer is over any of the three: they ask this.
+        @objc(_mouseInGroup:) func mouseInGroup(_ button: NSButton) -> Bool { inside }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: NSRect(x: 9, y: (bounds.height - 20) / 2, width: 60, height: 20), options: [.mouseEnteredAndExited, .activeAlways], owner: self))
+        }
+        override func mouseEntered(with event: NSEvent) { inside = true; redraw() }
+        override func mouseExited(with event: NSEvent) { inside = false; redraw() }
+    }
 }
 
 /// What a double-click on the title bar does, from the system setting

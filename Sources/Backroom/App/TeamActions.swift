@@ -56,7 +56,7 @@ extension AppStore {
         case .session(_, let id):
             return sessions[sel] != nil
                 || sessionLists[Self.general.id]?.contains { $0.id == id } == true
-                || FileManager.default.fileExists(atPath: SessionIndex.folder(for: Paths.home) + "/" + id + ".jsonl")
+                || FileManager.default.fileExists(atPath: SessionIndex.folder(for: Paths.general) + "/" + id + ".jsonl")
         case .claude(_, let file):
             return claudeLists[Self.general.id]?.contains { $0.file == file } == true
         case .newTask:

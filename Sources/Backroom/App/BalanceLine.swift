@@ -20,9 +20,9 @@ struct BalanceLine: View {
                 if let left { Text(left.short).foregroundStyle(left.low ? TaskDot.color(.needsYou, theme: theme) : Color.secondary) }
                 Image(systemName: "chevron.down").ui(9, .semibold).foregroundStyle(hovering || open ? theme.text : .secondary)
             }
-                .ui(12).monospacedDigit().lineLimit(1)
+                .ui(13).monospacedDigit().lineLimit(1)
                 .fixedSize()
-                .padding(.horizontal, 7).frame(height: 22)
+                .padding(.horizontal, 7).frame(height: 26)
                 .background(RoundedRectangle(cornerRadius: 6).fill(hovering || open ? theme.text.opacity(0.06) : .clear))
                 .contentShape(Rectangle())
         }

@@ -135,6 +135,8 @@ extension AppStore {
         func state(_ t: WorkTask) -> TaskState { taskStates[t.id] ?? taskState(t) }
         for t in open {
             let s = state(t)
+            // Set aside by the owner: it does not ask for anything.
+            if board(projectID).parked(t.id, s) != nil { continue }
             switch s.lane {
             case .needsYou: lanes.needsYou.append(t)
             case .working: lanes.working.append(t)
@@ -144,7 +146,7 @@ extension AppStore {
         // What holds an agent up comes before finished work.
         lanes.needsYou = lanes.needsYou.filter { state($0) != .ready } + lanes.needsYou.filter { state($0) == .ready }
         // Queued tasks in the order they will start.
-        for t in open.reversed() where state(t) == .waiting { lanes.next.append(t) }
+        for t in open.reversed() where state(t) == .waiting && board(projectID).parked(t.id, .waiting) == nil { lanes.next.append(t) }
         return lanes
     }
 
@@ -294,7 +296,13 @@ extension AppStore {
     /// Conversations change many times a second; the list of threads only hears about a new state.
     func refreshTaskState(_ id: UUID) {
         let now = task(id).map(taskState)
-        if taskStates[id] != now { taskStates[id] = now; taskMoved(id) }
+        let before = taskStates[id]
+        guard before != now else { return }
+        taskStates[id] = now
+        // Work began again, from wherever: the card is in Now and stays there when it ends. One being stopped was at work before.
+        let atWork: [TaskState?] = [.working, .settingUp]
+        if atWork.contains(now), !atWork.contains(before), let t = task(id), board(t.projectID).place(id) != nil { setPlace(id, nil, in: t.projectID) }
+        taskMoved(id)
     }
 
     func markTaskRead(_ id: UUID) {
@@ -326,7 +334,7 @@ extension AppStore {
         if !pictures.isEmpty {
             let saved = TaskPictures.save(pictures, task: t)
             t.pictures = saved
-            t.request += TaskPictures.mention(saved)
+            t.request += TaskPictures.mention(saved, Say(t.request))
         }
         if fromChat {
             t.fromChat = true
@@ -476,12 +484,14 @@ extension AppStore {
     }
 
     /// Continue after a quit or a crash in the middle of a turn.
-    func continueTask(_ id: UUID) {
+    func continueTask(_ id: UUID, words: String = "") {
         guard let s = taskSession(id), !s.busy, !s.loading else { return }
         // Nothing reached Claude Code yet: the request itself is still open.
-        let text = s.sessionID == nil ? (task(id)?.request ?? "")
-            : "You were interrupted in the middle of your work. Check the state of your worktree, then continue where you stopped."
-        s.send(text, effort: s.effort, provider: activeProvider)
+        let request = task(id)?.request ?? ""
+        let text = s.sessionID == nil ? request
+            : Say(request)("You were interrupted in the middle of your work. Check the state of your worktree, then continue where you stopped.",
+                           "你做到一半被打断了。先看一下 worktree 现在的状态，再从停下的地方接着做。")
+        s.send(words.isEmpty ? text : text + "\n\n" + Say(words)("The owner adds: ", "用户补充：") + words, effort: s.effort, provider: activeProvider)
     }
 
     func renameTask(_ id: UUID, to title: String) {
@@ -587,7 +597,7 @@ extension AppStore {
     /// Hands the remarks on the changes to the agent. False when they could not be sent.
     func sendComments(_ id: UUID) -> Bool {
         guard let list = taskComments[id], !list.isEmpty, let s = taskSession(id), !s.loading,
-              s.send(LineComment.message(list), effort: s.effort, provider: activeProvider) else { return false }
+              s.send(LineComment.message(list, Say(list.map(\.text))), effort: s.effort, provider: activeProvider) else { return false }
         taskComments[id] = nil
         return true
     }
@@ -659,8 +669,11 @@ extension AppStore {
     /// Lets the agent combine both sides on the task's own branch; the owner merges again afterwards.
     func resolveConflicts(_ id: UUID, files: [String]) {
         guard let t = task(id), let s = taskSession(id) else { return }
-        s.sendWhenLoaded("Merging this task into \(t.baseBranch) conflicts in:\n" + files.map { "- " + $0 }.joined(separator: "\n")
-               + "\n\nMerge \(t.baseBranch) into your branch, resolve the conflicts so that both sides keep working, check the result and commit.", provider: activeProvider)
+        let say = Say(t.request)
+        s.sendWhenLoaded(say("Merging this task into \(t.baseBranch) conflicts in:", "把这个任务合并进 \(t.baseBranch) 时，这些文件有冲突：") + "\n"
+               + files.map { "- " + $0 }.joined(separator: "\n") + "\n\n"
+               + say("Merge \(t.baseBranch) into your branch, resolve the conflicts so that both sides keep working, check the result and commit.",
+                     "把 \(t.baseBranch) 合并到你的分支，解决冲突，让两边的改动都能用，检查结果，然后提交。"), provider: activeProvider)
     }
 
     /// Brings back the worktree of a discarded task, or of one whose folder was deleted.

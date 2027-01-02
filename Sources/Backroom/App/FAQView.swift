@@ -93,7 +93,7 @@ struct FAQView: View {
         until you merge. **New Separate Chat** (right-click the project's name) works in the project folder itself instead.
 
         ## What is the Board?
-        The same threads in columns, and what is still to do. Drag a card to start, stop or merge it. Triage keeps it; you can add to it. It has a
+        The same threads by when you want them: Now, Soon and Later, and what is still to do. Drag a card into Now to start it, and out to stop it. Triage keeps it; you can add to it. It has a
         timeline only when you have named dates, to Triage or on the board. Nobody makes them up.
 
         ## How does a task's work get into my project?

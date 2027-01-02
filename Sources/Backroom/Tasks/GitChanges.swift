@@ -30,7 +30,7 @@ struct TaskChanges: Equatable {
     var deleted: Int { files.reduce(0) { $0 + $1.deleted } }
 
     /// The changes as text, for Triage: every file with its lines, cut where it gets long.
-    func excerpt(perFile: Int = 4000, total: Int = 14000) -> String {
+    func excerpt(perFile: Int = 4000, total: Int = 14000, _ say: Say = .english) -> String {
         var out = "", left: [String] = []
         for f in files {
             let head = "=== \(f.path) (\(f.status.rawValue), +\(f.added) -\(f.deleted))\n"
@@ -48,9 +48,9 @@ struct TaskChanges: Equatable {
                 guard body.count + line.count < room else { cut = true; break }
                 body += line + "\n"
             }
-            out += head + body + (cut ? "(cut here; read the rest yourself)\n" : "")
+            out += head + body + (cut ? say("(cut here; read the rest yourself)", "（到这里截断，其余的自己读）") + "\n" : "")
         }
-        return out + (left.isEmpty ? "" : "Not shown, read them yourself: " + left.joined(separator: ", "))
+        return out + (left.isEmpty ? "" : say("Not shown, read them yourself: ", "没有列出、需要自己读的：") + left.joined(separator: ", "))
     }
 
     /// `numstat` is the output of `git diff --numstat -z`, `patch` of `git diff`; both list the
@@ -116,9 +116,9 @@ struct LineComment: Identifiable, Equatable {
     let code: String
     var text: String
 
-    static func message(_ comments: [LineComment]) -> String {
-        "Review comments on your changes. Address each one:\n\n" + comments.map {
-            "- \($0.path):\($0.line)\($0.removed ? " (removed line)" : "") `\($0.code.trimmingCharacters(in: .whitespaces).prefix(120))`\n  "
+    static func message(_ comments: [LineComment], _ say: Say = .english) -> String {
+        say("Review comments on your changes. Address each one:", "对你改动的批注，每一条都要处理：") + "\n\n" + comments.map {
+            "- \($0.path):\($0.line)\($0.removed ? say(" (removed line)", "（已删除的行）") : "") `\($0.code.trimmingCharacters(in: .whitespaces).prefix(120))`\n  "
                 + $0.text.replacingOccurrences(of: "\n", with: "\n  ")
         }.joined(separator: "\n")
     }

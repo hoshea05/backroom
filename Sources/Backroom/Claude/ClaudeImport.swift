@@ -4,7 +4,7 @@ import Foundation
 /// instructions, subagents, skills, memory, and past conversations. Nothing in ~/.claude is
 /// changed; conversations are copied only when you choose to continue one.
 enum ClaudeImport {
-    static var claudeDir: String { Paths.home + "/.claude" }
+    static var claudeDir: String { Paths.dataHome + "/.claude" }
     static var claudeProjects: String { claudeDir + "/projects" }
 
     /// Skills that only make sense when Claude is the model (they delegate to DeepSeek).

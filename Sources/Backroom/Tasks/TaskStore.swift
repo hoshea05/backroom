@@ -162,7 +162,7 @@ enum TaskStore {
     private static let testDir = ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_DIR"]
     static var file: String { (testDir ?? Paths.configDir) + "/backroom-tasks.json" }
     /// Outside the projects, so editors and build tools do not pick the copies up.
-    static var worktreeRoot: String { (testDir ?? Paths.home + "/.backroom") + "/worktrees" }
+    static var worktreeRoot: String { (testDir ?? Paths.workDir) + "/worktrees" }
 
     static func load(_ file: String = TaskStore.file) -> [WorkTask] {
         var list = SafeFile.read([WorkTask].self, from: file) ?? []

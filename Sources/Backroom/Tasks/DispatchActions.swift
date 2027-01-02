@@ -51,19 +51,32 @@ extension AppStore {
         ownerSeen[id].map { Date().timeIntervalSince($0) > Double(aloneMinutes * 60) } ?? true
     }
 
+    /// What Backroom adds to messages in this project is in the owner's language.
+    /// `message` is one that is just being sent.
+    func say(in id: UUID, with message: String = "") -> Say {
+        let items = session(for: chatSelection(id))?.items ?? []
+        let wrote = items.contains { if case .user(_, let text, _, _) = $0 { return !text.isEmpty }; return false }
+        if !message.isEmpty, !OwnerText.isInternal(message), !wrote || Say.isChinese(message) { return Say(message) }
+        let titles = tasks(in: id, open: true).map(\.title) + board(id).items.map(\.title)
+        return wrote || titles.isEmpty ? Say(items) : Say(titles)
+    }
+
     /// What the chat has to know with every message.
-    func chatContext(_ id: UUID) -> String {
+    func chatContext(_ id: UUID, with message: String = "") -> String {
+        let say = self.say(in: id, with: message)
         func line(_ t: WorkTask) -> String {
             let badge = board(id).numbers[Board.key(t.id)].map { "#\($0) " } ?? ""
             var out = "- \(badge)[\(t.shortID)] \(t.title): \(taskState(t).label)"
             if let c = taskChanges[t.id], !c.files.isEmpty {
                 let names = c.files.prefix(8).map { ($0.path as NSString).lastPathComponent }.joined(separator: ", ")
-                out += ", \(c.files.count) files changed, not merged yet (\(names)\(c.files.count > 8 ? ", …" : ""))"
+                out += say(", \(c.files.count) files changed, not merged yet (\(names)\(c.files.count > 8 ? ", …" : ""))",
+                           "，改了 \(c.files.count) 个文件，还没合并（\(names)\(c.files.count > 8 ? ", …" : "")）")
             }
-            if t.queued == true, t.paused == true { out += ", held by the owner" }
+            if t.queued == true, t.paused == true { out += say(", held by the owner", "，用户让它先停着") }
             let first = blockers(t).map { "\u{201C}\($0.title)\u{201D}" }
-            if t.queued == true, !first.isEmpty { out += ", waits until \(first.joined(separator: " and ")) is merged" }
-            if t.proHold == true { out += ", waits for the owner's OK to use Pro" }
+            if t.queued == true, !first.isEmpty { out += say(", waits until \(first.joined(separator: " and ")) is merged", "，等 \(first.joined(separator: "、")) 合并后才开始") }
+            if let place = board(id).parked(t.id, taskState(t)) { out += say(", set aside in \(place.label)", "，放在 \(place.label) 里等着") }
+            if t.proHold == true { out += say(", waits for the owner's OK to use Pro", "，等用户同意用 Pro") }
             return out
         }
         let open = tasks(in: id, open: true), closed = tasks(in: id, open: false).prefix(5)
@@ -75,14 +88,14 @@ extension AppStore {
             guard room >= 0 else { break }
             rules.insert(String(line), at: 0)
         }
-        var head: [String] = rules.isEmpty ? [] : ["Rules and facts of this project that always hold:"] + rules
+        var head: [String] = rules.isEmpty ? [] : [say("Rules and facts of this project that always hold:", "这个项目一直有效的规则和事实：")] + rules
         if let news = baseNews[id] { head.append(news) }
-        if !trouble.isEmpty { head += ["This went wrong with what you handed out last:"] + trouble.map { "- " + $0 } }
-        head.append("Open tasks now:" + (open.isEmpty ? " none" : ""))
+        if !trouble.isEmpty { head += [say("This went wrong with what you handed out last:", "你上次派出去的事里，这些没有成：")] + trouble.map { "- " + $0 } }
+        head.append(say("Open tasks now:", "现在开着的任务：") + (open.isEmpty ? say(" none", "没有") : ""))
         head += open.map(line)
-        if !closed.isEmpty { head += ["Closed last:"] + closed.map(line) }
-        head += boardContext(id)
-        if teamDrafts[id] != nil { head.append("The setup you proposed waits for the owner.") }
+        if !closed.isEmpty { head += [say("Closed last:", "最近关掉的：")] + closed.map(line) }
+        head += boardContext(id, say)
+        if teamDrafts[id] != nil { head.append(say("The setup you proposed waits for the owner.", "你提议的项目设置在等用户确认。")) }
         return head.joined(separator: "\n")
     }
 
@@ -91,8 +104,8 @@ extension AppStore {
     /// The chat has ended a turn: start what it handed out.
     func takeWork(_ id: UUID, from s: ClaudeSession) {
         let alone = reportTurns.remove(id) != nil
-        // What it did not make a task of goes back to Later. Not a card whose message it has yet to read.
-        let read = readCards(id, by: s)
+        // What it did not make a task of goes back to its list. Not a card whose message it has yet to read.
+        let read = readCards(id, by: s), before = board(id)
         var creating = false
         defer { if !creating { takeBack(read, in: id) } }
         if alone { spokeUp(id, s.turnText) }
@@ -105,7 +118,7 @@ extension AppStore {
         // All of it comes again, also what could be read: else that would be handed out twice.
         if broken { askAgain(id, alone: alone, from: s); return }
         if askedAgain.removeValue(forKey: id) != nil, handed == nil { trouble(Self.lost, in: id, s) }
-        guard var work = handed else { return }
+        guard var work = handed else { tellUntouched(read, before: before, in: id, s); return }
         for note in work.forget { dropNote(note, in: id) }
         for note in work.notes { addNote(note, to: id) }
         let said = alone ? OwnerSaid() : ownerSaid(s)
@@ -127,12 +140,13 @@ extension AppStore {
             defer { takeBack(read, in: id) }
             if !work.tasks.isEmpty { await createTasks(work.tasks, in: id, said: said, from: s) }
             // Afterwards: it may set the date of a task that is new.
-            if !work.board.isEmpty { takeBoard(work.board, in: id, from: s) }
+            if !work.board.isEmpty { takeBoard(work.board, in: id, alone: alone, from: s) }
+            tellUntouched(read, before: before, in: id, s)
         }
     }
 
     /// The owner sees it in the chat, and Triage hears it with the next message.
-    private func trouble(_ text: String, in id: UUID, _ s: ClaudeSession) {
+    func trouble(_ text: String, in id: UUID, _ s: ClaudeSession) {
         s.items.append(.note(text: text))
         handTrouble[id, default: []].append(text)
     }
@@ -152,7 +166,7 @@ extension AppStore {
         // Later: this runs at the very end of its turn.
         Task { @MainActor in
             if alone, !s.isThinking { reportTurns.insert(id) }
-            s.sendWhenLoaded(Dispatch.again, provider: provider, stretch: .same)
+            s.sendWhenLoaded(Dispatch.again(say(in: id)), provider: provider, stretch: .same)
         }
     }
 
@@ -162,15 +176,18 @@ extension AppStore {
         /// Pictures of the newest message, and of the ones before it.
         var now: [Attachment] = []
         var before: [Attachment] = []
+        var say = Say.english
     }
 
     private func ownerSaid(_ s: ClaudeSession) -> OwnerSaid {
-        var out = OwnerSaid()
+        var out = OwnerSaid(say: Say(s.items))
         let last = s.items.compactMap { item -> (String, [Data])? in
             if case .user(_, let text, let pictures, _) = item { return (text, pictures) }
             return nil
         }.suffix(3)
         for (i, m) in last.enumerated() {
+            var m = m
+            if Self.isFromBoard(m.0) { m.0 = out.say(Self.fromBoard, Self.fromBoardChinese) + Self.withoutBoard(m.0) }
             if !m.0.isEmpty { out.words.append(m.0.count > 1500 ? m.0.prefix(1500) + " …" : m.0) }
             let pictures = m.1.map { Attachment(name: "Picture", data: $0, mediaType: TaskPictures.type($0)) }
             if i == last.count - 1 { out.now = pictures } else { out.before += pictures }
@@ -181,22 +198,16 @@ extension AppStore {
     /// The owner wants a task to stop: one at work is stopped, one that waits does not start by itself.
     func hold(_ name: String, in id: UUID, from s: ClaudeSession) {
         guard let t = openTask(name, in: id) else { return trouble("Not stopped: there is no open task “\(name)”.", in: id, s) }
-        if t.queued == true { updateTask(t.id) { $0.paused = true } }
-        else if let setup = taskSetups[t.id] {
-            // Its copy of the code is still being made: that ends, and is made again when it may go on.
-            setup.stop()
-            updateTask(t.id) { $0.queued = true; $0.paused = true }
-        }
-        else if taskState(t) == .working || taskState(t) == .needsYou { stopTask(t.id) }
-        else { return trouble("“\(t.title)” is not at work, so there was nothing to stop.", in: id, s) }
+        guard pauseTask(t) else { return trouble("“\(t.title)” is not at work, so there was nothing to stop.", in: id, s) }
         s.items.append(.note(text: "Stopped: “\(t.title)”. What it did so far stays."))
     }
 
     /// Looks up where new work starts and whether another branch is newer.
     func loadBaseNews(_ id: UUID) {
         guard let p = project(id), id != Self.general.id else { return }
+        let say = self.say(in: id)
         Task { @MainActor [weak self] in
-            let news = await Task.detached { GitWorktree.baseNews(p.path, base: p.baseBranch, path: ClaudeSession.loginPath) }.value
+            let news = await Task.detached { GitWorktree.baseNews(p.path, base: p.baseBranch, path: ClaudeSession.loginPath, say) }.value
             self?.baseNews[id] = news
         }
     }
@@ -222,13 +233,17 @@ extension AppStore {
             // Only what comes before it can hold it up, so two tasks cannot wait for each other.
             let after = item.after.compactMap { openTask($0, in: id)?.id }
             var request = item.request
+            let say = Say(item.request)
             if let about = item.about.flatMap({ openTask($0, in: id) }), about.phase == .active {
-                request += "\n\nThe work to look at is “\(about.title)”, not merged yet. It is in another folder, where you change nothing: \(about.worktree)\n"
-                    + "See it with: git -C '\(about.worktree)' diff \(about.baseCommit)\nFiles that are new and not committed: git -C '\(about.worktree)' status --short\n"
-                    + "It was asked: \(about.request)"
+                let seen = "git -C '\(about.worktree)' diff \(about.baseCommit)", new = "git -C '\(about.worktree)' status --short"
+                request += "\n\n" + say("The work to look at is “\(about.title)”, not merged yet. It is in another folder, where you change nothing: \(about.worktree)",
+                                       "要看的是“\(about.title)”，还没有合并。它在另一个文件夹里，那里什么都不要改：\(about.worktree)")
+                request += "\n" + say("See it with: \(seen)\nFiles that are new and not committed: \(new)\nIt was asked: \(about.request)",
+                                     "这样看改动：\(seen)\n新建、还没提交的文件：\(new)\n它的任务是：\(about.request)")
             }
             if !said.words.isEmpty {
-                request += "\n\nThe owner's last messages in the chat, word for word. They may also be about other things; your part is what is asked above.\n"
+                request += "\n\n" + say("The owner's last messages in the chat, word for word. They may also be about other things; your part is what is asked above.",
+                                         "用户最近在对话里说的原话。里面可能也有别的事，你要做的是上面写的部分。") + "\n"
                     + said.words.map { "> " + $0.replacingOccurrences(of: "\n", with: "\n> ") }.joined(separator: "\n\n")
             }
             if let error = createTask(in: project, repo: repo, request: request, base: base, effort: s.effort, thinking: s.fixedThinking,
@@ -248,7 +263,8 @@ extension AppStore {
         let name = name.trimmingCharacters(in: CharacterSet(charactersIn: "[] #"))
         let open = tasks(in: id, open: true)
         if let n = Board.number(name), let t = open.first(where: { board(id).numbers[Board.key($0.id)] == n }) { return t }
-        return open.first { $0.shortID == name.lowercased() || $0.id.uuidString.lowercased() == name.lowercased() }
+        let short = Board.shortID(name)
+        return open.first { $0.shortID == short || $0.id.uuidString.lowercased() == short }
             ?? open.first { $0.title.caseInsensitiveCompare(name) == .orderedSame }
     }
 
@@ -258,7 +274,7 @@ extension AppStore {
         if let t, t.phase == .setup {
             let saved = TaskPictures.save(pictures, task: t)
             updateTask(t.id) {
-                $0.request += "\n\nAdded later: " + m.text + TaskPictures.mention(saved)
+                $0.request += "\n\n" + Say(m.text)("Added later: ", "后来补充：") + m.text + TaskPictures.mention(saved, Say(m.text))
                 if !saved.isEmpty { $0.pictures = ($0.pictures ?? []) + saved }
                 $0.paused = nil
             }
@@ -274,7 +290,9 @@ extension AppStore {
             return
         }
         updateTask(t.id) { $0.sentBack = alone ? ($0.sentBack ?? 0) + 1 : 0 }
-        let text = (alone ? "From the project's chat, after a look at your work: " : "From the owner, through the project's chat: ") + m.text
+        let say = Say(m.text)
+        let text = (alone ? say("From the project's chat, after a look at your work: ", "项目对话看过你做的之后说：")
+                    : say("From the owner, through the project's chat: ", "用户通过项目对话说：")) + m.text
         work.sendWhenLoaded(text, images: t.modelChoice == .pro || !TaskPictures.seen(by: provider) ? [] : pictures, provider: provider, stretch: alone ? .next : .owner)
     }
 
@@ -338,32 +356,40 @@ extension AppStore {
         if selection == .task(project: t.projectID, id: id) { return }
         let changes = taskChanges[id]
         let answers = TeamRole.answering.contains(t.agentRole.rawValue)
-        var text = ["Task [\(t.shortID)] “\(t.title)” has ended: \(state.label).", "It was asked: \(t.request)"]
-        if t.role != nil { text.append("Who did it: \(t.agentRole.rawValue)") }
-        if state == .interrupted { text.append("It was stopped in the middle of its work. The owner can let it go on with Continue on its card.") }
+        let say = self.say(in: t.projectID)
+        var text = [say("Task [\(t.shortID)] “\(t.title)” has ended: \(state.label).", "任务 [\(t.shortID)] “\(t.title)”已结束：\(state.label)。"),
+                    say("It was asked: ", "它的任务是：") + t.request]
+        if t.role != nil { text.append(say("Who did it: ", "谁做的：") + t.agentRole.rawValue) }
+        if state == .interrupted { text.append(say("It was stopped in the middle of its work. The owner can let it go on with Continue on its card.",
+                                                    "它做到一半停下了。用户可以点卡片上的 Continue 让它接着做。")) }
         if state == .ready, s?.turnOutcome == .failed {
             let why = s?.items.reversed().lazy.compactMap { item -> String? in if case .note(_, let note) = item { return note }; return nil }.first
-            text.append("Its last turn failed, so the work is probably not finished. \(why ?? "")")
+            text.append(say("Its last turn failed, so the work is probably not finished. ", "它最后一轮出错了，所以很可能没做完。") + (why ?? ""))
         }
-        if let waits = t.plan?.waitsFor { text.append("It is not finished. \(waits) The owner decides that on the task's own page; do not send it on.") }
-        if let error = t.setupError { text.append("Its copy of the code could not be prepared: \(error)") }
+        if let waits = t.plan?.waiting(say) {
+            text.append(say("It is not finished. \(waits) The owner decides that on the task's own page; do not send it on.",
+                            "它还没做完。\(waits)这由用户在任务自己的页面上决定，不要让它接着做。"))
+        }
+        if let error = t.setupError { text.append(say("Its copy of the code could not be prepared: ", "它那份代码副本没准备好：") + error) }
         if let changes, !changes.files.isEmpty {
-            text.append("\(changes.files.count) files changed, +\(changes.added) -\(changes.deleted). See them with: git -C '\(t.worktree)' diff \(t.baseCommit)"
-                        + " (new files that are not committed: git -C '\(t.worktree)' status --short)")
-            text.append("The changes:\n" + changes.excerpt())
+            let count = changes.files.count, lines = "+\(changes.added) -\(changes.deleted)"
+            let seen = "git -C '\(t.worktree)' diff \(t.baseCommit)", new = "git -C '\(t.worktree)' status --short"
+            text.append(say("\(count) files changed, \(lines). See them with: \(seen) (new files that are not committed: \(new))",
+                            "改了 \(count) 个文件，\(lines)。这样看改动：\(seen)（新建、还没提交的文件：\(new)）"))
+            text.append(say("The changes:", "改动：") + "\n" + changes.excerpt(say))
         } else if state == .ready {
-            text.append("It changed no files.")
+            text.append(say("It changed no files.", "它没有改任何文件。"))
         }
         if let r = t.plan?.result {
-            if let c = r.check { text.append("Backroom ran \(c.command): \(c.ok ? "passed" : "failed")") }
+            if let c = r.check { text.append(say("Backroom ran \(c.command): \(c.ok ? "passed" : "failed")", "Backroom 运行了 \(c.command)：\(c.ok ? "通过" : "没有通过")")) }
         }
-        if let words { text.append("Its last words:\n\(words.suffix(answers ? 6000 : 1500))") }
+        if let words { text.append(say("Its last words:", "它最后说的：") + "\n\(words.suffix(answers ? 6000 : 1500))") }
         let changed = changes?.files.isEmpty == false
         let pictures = TaskPictures.named(in: words ?? "", by: t)
-        if !pictures.isEmpty { text.append("The pictures with this message are in this order: " + pictures.joined(separator: ", ")) }
+        if !pictures.isEmpty { text.append(say("The pictures with this message are in this order: ", "随这条消息的图片依次是：") + pictures.joined(separator: ", ")) }
         let others = allTasks.filter { $0.projectID == t.projectID && $0.id != id && $0.fromChat == true && $0.isOpen }
         if !others.contains(where: { [.working, .settingUp, .needsYou, .proHold].contains(taskState($0)) || $0.queued == true }) {
-            text.append("No other task is at work or waiting to start.")
+            text.append(say("No other task is at work or waiting to start.", "没有别的任务在做，也没有在等着开始的。"))
         }
         add(TaskReport(id: id, text: text.joined(separator: "\n"), pictures: pictures), in: t.projectID)
         // Its answer is all there is, and Triage passes that on.
@@ -388,7 +414,7 @@ extension AppStore {
         guard !news.isEmpty else { return }
         let pictures = s.modelChoice == .pro || !TaskPictures.seen(by: provider) ? [] : TaskPictures.load(Array(news.flatMap(\.pictures).prefix(TaskPictures.most)))
         reportTurns.insert(id)
-        if !s.send(TaskReport.message(news), images: pictures, effort: s.effort, provider: provider, stretch: .next, depth: .usual) {
+        if !s.send(TaskReport.message(news, say(in: id)), images: pictures, effort: s.effort, provider: provider, stretch: .next, depth: .usual) {
             reportTurns.remove(id)
         }
     }

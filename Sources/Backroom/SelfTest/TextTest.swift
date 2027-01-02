@@ -8,6 +8,15 @@ extension SelfTest {
 
         // Whose words.
         check("HTML is the owner's", !OwnerText.isInternal("<div>why is this red?</div>") && !OwnerText.isInternal("< 5 files"))
+        check("a folder with a Chinese name is found as Claude Code names it", SessionIndex.slug("/a/小咖啡馆.b2") == "-a------b2")
+        let zh = Say(chinese: true), failedCheck = TaskPlan.Check(command: "make", ok: false, output: "no")
+        check("nor are they in Chinese", [TaskPlan.checkpoint(nil, zh), TaskPlan.checkpoint(failedCheck, zh), TaskPlan.outsideMessage(["a"], zh), TaskPlan.fixMessage(failedCheck, zh),
+                                          TaskReport.message([], zh), Dispatch.again(zh)].allSatisfy(OwnerText.isInternal))
+        check("the owner's language is seen", Say("把 MotionSection.visible 的 TestFlight 限制去掉").chinese && Say(["ok", "先看看日志", "swift build"]).chinese
+              && !Say("Add a page for 北京 to the list of cities, please").chinese && !Say("ログイン画面を直して").chinese && !Say(["fix it"]).chinese)
+        check("a report names its task in both languages", TaskReport.tasks(in: "Task [a1b2c3] “x” has ended\n任务 [d4e5f6] “y”已结束\n任务 [d4e5f6] again") == ["a1b2c3", "d4e5f6"])
+        check("a card's message is known in both languages", AppStore.withoutBoard(AppStore.fromBoard + "x") == "x" && AppStore.withoutBoard(AppStore.fromBoardChinese + "x") == "x"
+              && !AppStore.isFromBoard("现在做"))
         check("notices are not", OwnerText.isInternal("<task-notification>x") && OwnerText.isInternal(TaskReport.message([])))
         check("nor what Backroom tells an agent between two stretches",
               [TaskPlan.checkpoint(nil), TaskPlan.outsideMessage(["a"]), TaskPlan.fixMessage(TaskPlan.Check(command: "make", ok: false, output: "no"))].allSatisfy(OwnerText.isInternal)

@@ -652,7 +652,9 @@ private struct DraftCard: View {
                     Button("Change it with Triage") { store.openChat(project.id) }
                 } else {
                     Button("Have it written again") {
-                        store.openChat(project.id, message: "Backroom could not read the setup you wrote. Write the whole file again. The error: \(draft.error ?? "")")
+                        store.openChat(project.id, message: store.say(in: project.id)(
+                            "Backroom could not read the setup you wrote. Write the whole file again. The error: ",
+                            "你写的项目设置 Backroom 读不出来。请把整个文件重写一遍。错误：") + (draft.error ?? ""))
                     }
                     .buttonStyle(.borderedProminent)
                 }
