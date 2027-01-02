@@ -24,6 +24,8 @@ struct BoardView: View {
     /// True while the mouse holds a card; it also resets when the system takes the drag away.
     @GestureState private var held = false
     @State private var dropTarget: BoardRow.Place?
+    // A move that starts work waits here for the owner's OK.
+    @State private var starting: BoardRow?
     // Closing it would leave work behind, so the owner is asked.
     @State private var discarding: WorkTask?
 
@@ -38,7 +40,7 @@ struct BoardView: View {
             // After a normal end `endDrag` has run by then.
             if !now { DispatchQueue.main.async { if !held { cancelDrag() } } }
         }
-        .onChange(of: project.id) { _, _ in cancelDrag() }
+        .onChange(of: project.id) { _, _ in cancelDrag(); starting = nil }
     }
 
     private func boardContent(_ rows: [BoardRow], size: CGSize) -> some View {
@@ -165,6 +167,16 @@ struct BoardView: View {
                 .opacity(drag == nil || move != nil || drag?.row.place == place ? 1 : 0.45)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .background(frame(of: place))
+                .popover(isPresented: Binding(get: { place == .now && starting != nil }, set: { if !$0, place == .now { starting = nil } }),
+                         attachmentAnchor: .point(UnitPoint(x: 0.5, y: 0.1)), arrowEdge: .bottom) {
+                    if let row = starting, let move = BoardMove.of(row, to: .now) {
+                        StartPopover(row: row, move: move, theme: theme, cancel: { starting = nil }) { words in
+                            guard starting != nil else { return }
+                            starting = nil
+                            store.moveOnBoard(row, to: .now, in: project.id, words: words)
+                        }
+                    }
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -315,6 +327,12 @@ struct BoardView: View {
     }
 
     private func drop(_ row: BoardRow, on place: BoardRow.Place) {
+        if place == .now, BoardMove.of(row, to: place)?.starts == true {
+            detail = nil
+            dating = nil
+            starting = row
+            return
+        }
         guard store.moveOnBoard(row, to: place, in: project.id) == .close, let id = row.task?.id else { return }
         Task { if await store.finishFromBoard(id) { discarding = store.task(id) } }
     }
@@ -825,6 +843,53 @@ private struct BoardCardDetailPopover: View {
     private var setDatesButton: some View {
         Button("Set dates…") { keepNote(); setDates() }
             .help("Choose the start and due dates for this card")
+    }
+}
+
+/// Asks before a card that goes into Now starts work. What is in the field goes along; it begins with the card's note.
+private struct StartPopover: View {
+    let row: BoardRow
+    let move: BoardMove
+    let theme: AppTheme
+    let cancel: () -> Void
+    let start: (String) -> Void
+    @State private var words = ""
+    @FocusState private var focused: Bool
+
+    private var about: String {
+        switch move {
+        case .handOver: return "Triage reads this and decides who does it."
+        case .goOn: return "It goes on where it stopped."
+        case .tryAgain: return "It is set up again and then starts."
+        default: return "An agent starts on it now."
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(row.title).ui(14, .semibold).foregroundStyle(theme.text).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            Text(about).ui(12).foregroundStyle(theme.secondary)
+            TextField("", text: $words, prompt: Text("Anything to add? (optional)").foregroundStyle(theme.placeholder), axis: .vertical)
+                .textFieldStyle(.plain).ui(13).lineLimit(3...9)
+                .focused($focused)
+                .onSubmit { start(words) }
+                .padding(9)
+                .background(RoundedRectangle(cornerRadius: 8).fill(theme.dark ? Color(hex: 0x0E121B) : Color.black.opacity(0.03)))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(theme.dark ? Color(hex: 0x222A3B) : Color.black.opacity(0.09)))
+                .accessibilityLabel("Anything to add")
+            HStack(spacing: 8) {
+                Text("⌥Return: new line").ui(10.5).foregroundStyle(theme.secondary)
+                Spacer(minLength: 0)
+                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+                Button(move.hint) { start(words) }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(14).frame(width: 340)
+        .onAppear {
+            // A note the agent has already been given is not sent twice.
+            if row.task?.request.contains(row.note) != true { words = row.note }
+            focused = true
+        }
     }
 }
 

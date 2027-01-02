@@ -306,10 +306,12 @@ final class AppStore: ObservableObject {
         default: return isThread(selection)
         }
     }
-    var panelShown: Bool { !panelFolded || panelHasPage }
+    /// General has only its list of conversations there, so it is always open.
+    var panelShown: Bool { page == Self.general.id || !panelFolded || panelHasPage }
 
     /// Folds the panel away, or brings it back with what it showed.
     func togglePanel() {
+        guard page != Self.general.id else { return }
         if panelShown {
             panelBehind = panelHasPage ? selection : nil
             panelFolded = true

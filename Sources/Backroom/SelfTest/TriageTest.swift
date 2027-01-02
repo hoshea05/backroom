@@ -296,6 +296,11 @@ extension SelfTest {
             // The panel folds away and comes back with what it showed.
             store.togglePanel()
             check("the list folds away", !store.panelShown && store.panelFolded)
+            let before = store.selection
+            store.selection = .newTask(project: AppStore.general.id, token: UUID())
+            store.togglePanel()
+            check("the conversations of General are always there", store.panelShown && store.panelFolded)
+            store.selection = before
             draw("folded")
             draw("folded-narrow", width: 900)
             if let t = named("登录页") {

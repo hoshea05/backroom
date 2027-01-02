@@ -233,5 +233,7 @@ extension AppStore {
         }
     }
 
-    static func boardMessage(_ item: Board.Item, _ say: Say = .english) -> String { say(fromBoard, fromBoardChinese) + item.title + (item.note.map { "\n\($0)" } ?? "") }
+    static func boardMessage(_ item: Board.Item, words: String? = nil, _ say: Say = .english) -> String {
+        say(fromBoard, fromBoardChinese) + item.title + ((words ?? item.note).map { "\n\($0)" } ?? "")
+    }
 }

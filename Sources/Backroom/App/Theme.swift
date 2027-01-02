@@ -126,6 +126,9 @@ struct WindowTheme: NSViewRepresentable {
         var theme: AppTheme = .light
         private var observers: [NSObjectProtocol] = []
         private var scheduled = false
+        /// The system puts its buttons back whenever it lays out the title bar.
+        private var buttonObservers: [NSObjectProtocol] = []
+        private weak var watchedButton: NSButton?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -159,6 +162,36 @@ struct WindowTheme: NSViewRepresentable {
         private func removeObservers() {
             observers.forEach { NotificationCenter.default.removeObserver($0) }
             observers.removeAll()
+            buttonObservers.forEach { NotificationCenter.default.removeObserver($0) }
+            buttonObservers.removeAll()
+            watchedButton = nil
+        }
+
+        private static let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+
+        private func watchButtons(of window: NSWindow) {
+            guard let close = window.standardWindowButton(.closeButton), close !== watchedButton else { return }
+            buttonObservers.forEach { NotificationCenter.default.removeObserver($0) }
+            watchedButton = close
+            buttonObservers = Self.buttons.compactMap { window.standardWindowButton($0) }.map { b -> NSObjectProtocol in
+                b.postsFrameChangedNotifications = true
+                // At once, so that they do not jump while the window is being resized.
+                return NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: b, queue: nil) { [weak window] _ in
+                    MainActor.assumeIsolated { if let window { Self.centreButtons(of: window) } }
+                }
+            }
+        }
+
+        /// The title row is higher than the system's title bar: the window buttons go to the middle of it.
+        static func centreButtons(of window: NSWindow) {
+            guard !window.styleMask.contains(.fullScreen) else { return }
+            for (i, type) in buttons.enumerated() {
+                guard let b = window.standardWindowButton(type), b.window === window, let bar = b.superview else { continue }
+                let down = (TitleBarStyle.height - b.frame.height) / 2
+                let place = NSPoint(x: TitleBarStyle.firstButton + CGFloat(i) * TitleBarStyle.buttonStep - b.frame.width / 2,
+                                    y: bar.isFlipped ? down : bar.bounds.height - down - b.frame.height)
+                if abs(b.frame.minX - place.x) > 0.5 || abs(b.frame.minY - place.y) > 0.5 { b.setFrameOrigin(place) }
+            }
         }
 
         private func scheduleApply() {
@@ -186,6 +219,8 @@ struct WindowTheme: NSViewRepresentable {
             if !window.styleMask.contains(.fullSizeContentView) { window.styleMask.insert(.fullSizeContentView) }
             Self.hideTitlebarMaterial(in: window)
             Self.hideFullScreenBar(of: window)
+            watchButtons(of: window)
+            Self.centreButtons(of: window)
             if theme.dark {
                 window.backgroundColor = NSColor(srgbRed: 11.0 / 255.0, green: 14.0 / 255.0, blue: 21.0 / 255.0, alpha: 1)
             } else {

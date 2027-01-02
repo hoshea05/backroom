@@ -33,6 +33,9 @@ enum BoardMove: Equatable {
         }
     }
 
+    /// An agent or Triage begins with it: the board asks first, and the owner can add something.
+    var starts: Bool { [.handOver, .start, .goOn, .tryAgain].contains(self) }
+
     /// nil when the list does not take the card.
     static func of(_ row: BoardRow, to place: BoardRow.Place) -> BoardMove? {
         guard row.place != place else { return nil }
@@ -64,8 +67,9 @@ enum BoardMove: Equatable {
 
 extension AppStore {
     /// Does what a drop on `place` means. `.close` still needs the owner: the board goes on with that.
+    /// `words` go along with a move that starts work; for a thing on the list they stand in for its note.
     @discardableResult
-    func moveOnBoard(_ row: BoardRow, to place: BoardRow.Place, in id: UUID) -> BoardMove? {
+    func moveOnBoard(_ row: BoardRow, to place: BoardRow.Place, in id: UUID, words: String? = nil) -> BoardMove? {
         // The card may have moved by itself while it was held.
         guard let row = boardRows(id).first(where: { $0.id == row.id }), let move = BoardMove.of(row, to: place) else { return nil }
         switch move {
@@ -75,14 +79,17 @@ extension AppStore {
             setPlace(row.id, row.task == nil && place == .later ? nil : place, in: id)
         case .done: if let item = row.item { setDone(item, true, in: id) }
         // It keeps its place: that is where it goes back to when Triage makes no task of it.
-        case .handOver: if let item = row.item { handOver(item, in: id) }
+        case .handOver: if let item = row.item { handOver(item, words: words, in: id) }
         case .start, .goOn, .tryAgain, .bringBack:
             guard let t = row.task else { break }
             setPlace(t.id, nil, in: id)
+            let more = (words ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            // It has not begun: what was added belongs to what it is asked.
+            if t.phase == .setup, !more.isEmpty { updateTask(t.id) { $0.request += "\n\n" + Say(more)("Added later: ", "后来补充：") + more } }
             ownerIsHere(id)
             switch move {
             case .start: startNow(t.id)
-            case .goOn: continueTask(t.id)
+            case .goOn: continueTask(t.id, words: more)
             case .tryAgain: setUpTask(t.id)
             default: break
             }
@@ -115,12 +122,12 @@ extension AppStore {
 
     /// Gives something on the list to Triage while the owner stays on the board. The card waits in
     /// Now until Triage has answered.
-    private func handOver(_ item: Board.Item, in id: UUID) {
+    private func handOver(_ item: Board.Item, words: String?, in id: UUID) {
         guard let s = session(for: chatSelection(id)) else { return }
         guard let provider = s.sendConfig?()?.provider else { notice = noKeyMessage; return }
         if item.doneAt != nil { setDone(item, false, in: id) }
         ownerIsHere(id)
-        let message = Self.boardMessage(item, say(in: id)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = Self.boardMessage(item, words: words, say(in: id)).trimmingCharacters(in: .whitespacesAndNewlines)
         boardHanded[id, default: [:]][item.id] = message
         s.sendWhenLoaded(message, provider: provider)
         // It could not be sent.

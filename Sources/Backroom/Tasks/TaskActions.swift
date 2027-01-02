@@ -484,14 +484,14 @@ extension AppStore {
     }
 
     /// Continue after a quit or a crash in the middle of a turn.
-    func continueTask(_ id: UUID) {
+    func continueTask(_ id: UUID, words: String = "") {
         guard let s = taskSession(id), !s.busy, !s.loading else { return }
         // Nothing reached Claude Code yet: the request itself is still open.
         let request = task(id)?.request ?? ""
         let text = s.sessionID == nil ? request
             : Say(request)("You were interrupted in the middle of your work. Check the state of your worktree, then continue where you stopped.",
                            "你做到一半被打断了。先看一下 worktree 现在的状态，再从停下的地方接着做。")
-        s.send(text, effort: s.effort, provider: activeProvider)
+        s.send(words.isEmpty ? text : text + "\n\n" + Say(words)("The owner adds: ", "用户补充：") + words, effort: s.effort, provider: activeProvider)
     }
 
     func renameTask(_ id: UUID, to title: String) {

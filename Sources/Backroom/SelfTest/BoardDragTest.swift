@@ -111,7 +111,30 @@ extension SelfTest {
             let next = BoardRow.inOrder(store.boardRows(id), .later).first?.title ?? ""
             await drag(top(.later), spot(.soon))
             check("a drop on Soon only moves it", place(next) == .soon && store.boardHanded[id] == nil)
+            let given = BoardRow.inOrder(store.boardRows(id), .later).first?.title ?? ""
+            if let row = store.boardRows(id).first(where: { $0.title == given }) { store.setNote("With a blue logo", on: row, in: id) }
+            /// Return or Esc in the popover that asks before work starts.
+            @MainActor func answer(_ key: UInt16, _ characters: String) async {
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                let asks = NSApp.windows.first { $0.isVisible && $0.className.contains("Popover") }
+                check("the board asks before work starts", asks != nil && place(given) == .later && store.boardHanded[id] == nil)
+                if let asks, let out = option("OUT"), let v = asks.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                    v.cacheDisplay(in: v.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out + "/start-dark.png"))
+                }
+                for type in [NSEvent.EventType.keyDown, .keyUp] {
+                    if let asks, let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                          windowNumber: asks.windowNumber, context: nil, characters: characters,
+                                                          charactersIgnoringModifiers: characters, isARepeat: false, keyCode: key) { NSApp.postEvent(e, atStart: false) }
+                }
+                try? await Task.sleep(nanoseconds: 700_000_000)
+            }
             await drag(top(.later), spot(.now), "held-dark")
+            await answer(53, "\u{1B}")
+            check("Cancel leaves the card where it was", place(given) == .later && store.boardHanded[id] == nil)
+            await drag(top(.later), spot(.now))
+            await answer(36, "\r")
+            check("its note goes along", store.boardHanded[id]?.values.contains { $0.contains("With a blue logo") } == true, "\(store.boardHanded[id] ?? [:])")
             await wait(5) { store.boardRows(id).contains { $0.task == nil && $0.place == .now } }
             check("a drop on Now gives it to Triage", store.boardRows(id).contains { $0.task == nil && $0.place == .now })
             check("and stays on the board", store.selection == .board(project: id))

@@ -32,6 +32,7 @@ struct BackroomApp: App {
                     .keyboardShortcut(";", modifiers: .command)
                 Button(store.panelShown ? "Hide Threads" : "Show Threads") { store.togglePanel() }
                     .keyboardShortcut("0", modifiers: [.command, .option])
+                    .disabled(store.page == AppStore.general.id)
             }
             CommandGroup(replacing: .newItem) {
                 Button("New") { store.startNew(in: store.page) }

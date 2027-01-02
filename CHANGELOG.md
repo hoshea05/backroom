@@ -8,9 +8,12 @@ never rewritten.
 ### Changed
 - The **Board** has three lists: **Now**, **Soon** and **Later**. Drag a card into Now to start it, and out to stop it. Any card can go in
   any list; what needs you is orange and on top of Now. A date sorts a card to the front of its list and never starts it.
+- Before a card that goes into **Now** starts work, the board asks and you can add something. Its note is filled in already. The right-click menu does the same.
 - **Done** is one folded line under the lists. After three days a finished card moves to **History**, which has a search now.
 - **Triage** moves cards when you ask it to. A line from Backroom says what really moved, and why something did not.
 - What Backroom adds to a message for an agent or Triage is in the language you write in. It was always English, in the middle of your own text.
+- The title row is higher, with the window buttons, the title and the balance in the middle of it.
+- The list of conversations in **General** is always open. Folding a project's threads used to hide it too.
 - In full screen the window buttons are part of the title row. They were on a bar of their own that floated over it.
 
 ### Fixed
