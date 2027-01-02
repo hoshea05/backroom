@@ -420,7 +420,7 @@ private struct KanbanColumn<Content: View, Footer: View>: View {
                     Color.clear.frame(width: 1, height: 1)
                 }
                 Spacer(minLength: 0)
-                Text(hint ?? "\(count)").ui(11, .medium).lineLimit(1)
+                Text(hint ?? "\(count)").ui(11, .medium).lineLimit(1).minimumScaleFactor(0.75)
                     .foregroundStyle(hint == nil ? theme.secondary : theme.accent)
                     .padding(.horizontal, 7).padding(.vertical, 2)
                     .background(Capsule().fill(countFill))

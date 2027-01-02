@@ -198,7 +198,11 @@ struct WindowTheme: NSViewRepresentable {
         static func hideFullScreenBar(of window: NSWindow) {
             guard let bar = window.standardWindowButton(.closeButton)?.window, bar !== window else { return }
             let hidden = window.styleMask.contains(.fullScreen)
-            bar.alphaValue = hidden ? 0 : 1
+            // Not the window's own alpha: the system sets that again each time the menu bar slides in.
+            bar.contentView?.superview?.alphaValue = hidden ? 0 : 1
+            bar.backgroundColor = .clear
+            bar.isOpaque = false
+            bar.hasShadow = !hidden
             bar.ignoresMouseEvents = hidden
         }
 
