@@ -5,7 +5,7 @@
 # ARCH=arm64 builds for Apple silicon on an Intel Mac, as the release does.
 set -euo pipefail
 cd "${0:A:h}/.."
-VERSION="${VERSION:-0.5.5}"
+VERSION="${VERSION:-0.5.6}"
 # BETA=1 builds Backroom Beta, an app beside the real one with data of its own in ~/.backroom-beta.
 # --install puts it into ~/Applications. scripts/beta-sample.py fills it with made-up projects.
 NAME=Backroom ID=io.github.backroom APPS=/Applications

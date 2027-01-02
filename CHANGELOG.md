@@ -5,6 +5,8 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+
+## [0.5.6] - 2027-01-02
 ### Changed
 - The **Board** has three lists: **Now**, **Soon** and **Later**. Drag a card into Now to start it, and out to stop it. Any card can go in
   any list; what needs you is orange and on top of Now. A date sorts a card to the front of its list and never starts it.
