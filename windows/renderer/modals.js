@@ -229,6 +229,8 @@ function wireModals() {
     const t = e.target;
     if (t.id === 'set-effort') action('setDefaultEffort', t.value).catch(apiError);
     else if (t.id === 'set-zoom') action('setPref', { key: 'textZoom', value: parseFloat(t.value) }).catch(apiError);
+    else if (t.id === 'set-compact') action('setPref', { key: 'autoCompact', value: t.value }).catch(apiError);
+    else if (t.id === 'set-ask-pro') action('setPref', { key: 'askBeforePro', value: !!t.checked }).catch(apiError);
     else if (t.id === 'set-bypass') action('setPref', { key: 'allowBypass', value: !!t.checked }).catch(apiError);
     else if (t.hasAttribute('data-prov-field')) {
       updateSettingsProviderFromDom();

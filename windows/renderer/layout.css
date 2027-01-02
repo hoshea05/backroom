@@ -325,7 +325,7 @@ body.resizing {
   position: relative;
 }
 .pane.thread .chat-inner {
-  padding: 16px 18px;
+  padding: 16px 8px;
 }
 .pane.thread .composer-area {
   padding: 8px 18px 14px;

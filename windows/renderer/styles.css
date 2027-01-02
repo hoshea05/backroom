@@ -167,16 +167,18 @@ button {
   position: relative;
   display: flex;
 }
+/* The scroll bar (10px) has its place on both sides, so that the text stays in line with the input. */
 .chat-scroll {
+  scrollbar-gutter: stable both-edges;
   flex: 1;
   min-width: 0;
   overflow-y: auto;
   min-height: 0;
 }
 .chat-inner {
-  max-width: calc(760px + 56px);
+  max-width: calc(760px + 36px);
   margin: 0 auto;
-  padding: 20px 28px;
+  padding: 20px 18px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -1704,13 +1706,6 @@ textarea:focus-visible {
   padding: 8px 12px;
   border-top: 1px solid var(--border-faint);
   background: rgba(255, 149, 0, 0.08);
-}
-.ask-title {
-  margin: -12px -12px 0;
-  padding: 6px 12px;
-  color: var(--secondary);
-  font-size: calc(12px * var(--z));
-  font-weight: 600;
 }
 .mode-note {
   color: var(--secondary);

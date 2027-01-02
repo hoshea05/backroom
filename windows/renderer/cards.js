@@ -2,12 +2,11 @@
 // What stands between the conversation and the input: a long conversation, the task's plan, and
 // what an agent asks. Mirrors ApprovalView.swift, ContextGuard.swift and PendingRequest.
 
-// The question or approval that waits: of the shown conversation, or in the project's chat of one
-// of its tasks. { req, more, title }
+// The question or approval the shown conversation waits for: { req, more }. A task's shows in its own
+// thread and on its row in the list.
 function currentAsk(p) {
   const s = p.shown;
-  if (s && (s.pending || []).length) return { req: s.pending[0], more: s.pending.length - 1, title: '' };
-  if (p.isTriage && S.question) return { req: S.question.pending[0], more: S.question.pending.length - 1, title: S.question.title };
+  if (s && (s.pending || []).length) return { req: s.pending[0], more: s.pending.length - 1 };
   return null;
 }
 
@@ -29,20 +28,20 @@ function renderContextGuard(p) {
     </div>
     <div class="banner-actions">
       <button type="button" class="plain-btn bordered" data-card="guard-compact" ${session.compacting || p.guardWorking ? 'disabled' : ''}>${session.compacting ? 'Compacting…' : 'Compact'}</button>
-      ${compactOnly ? '' : `<button type="button" class="plain-btn bordered" data-card="guard-new" title="Opens a new session here with a summary in the input; you review it and press Return" ${session.compacting || p.guardWorking ? 'disabled' : ''}>${p.guardWorking ? 'Writing note…' : 'New session'}</button>`}
+      ${compactOnly ? '' : `<button type="button" class="plain-btn bordered" data-card="guard-new" title="Opens a new session here with a summary in the input; you review it and press Enter" ${session.compacting || p.guardWorking ? 'disabled' : ''}>${p.guardWorking ? 'Writing note…' : 'New session'}</button>`}
       <button type="button" class="icon-btn tiny" data-card="guard-dismiss" title="Hide for now">${icon('x', 13)}</button>
     </div>
   </div>`;
 }
 
-function renderApprovalCard({ req, more, title }) {
+function renderApprovalCard({ req, more }) {
   const plan = req.toolName === 'ExitPlanMode';
   const editable = EDIT_TOOLS.has(req.toolName) && req.suggestions && req.suggestions.length;
   const body = plan
     ? `<div class="md approval-plan">${renderMarkdown(req.detail || '')}</div>`
     : `<pre class="approval-detail mono">${esc(req.detail || '')}</pre>`;
   return `<div class="approval-card" data-req-id="${esc(req.id)}">
-    ${title ? `<div class="ask-title">${esc(title)}</div>` : ''}<div class="approval-head">
+    <div class="approval-head">
       <span class="accent">${icon(plan ? 'clipboard' : 'shield', 16)}</span>
       <span class="bold">${plan ? 'Approve this plan?' : `Allow ${esc(req.toolName)}?`}</span>
       ${more ? `<span class="secondary">(+${more} more)</span>` : ''}
@@ -63,7 +62,7 @@ function questionState(req) {
   return ui.question[req.id];
 }
 
-function renderQuestionCard({ req, more, title }) {
+function renderQuestionCard({ req, more }) {
   const qs = pure.parseAskQuestions(req.input);
   const st = questionState(req);
   let body = '';
@@ -90,7 +89,7 @@ function renderQuestionCard({ req, more, title }) {
     body += `</div>`;
   }
   return `<div class="approval-card question-card" data-req-id="${esc(req.id)}">
-    ${title ? `<div class="ask-title">${esc(title)}</div>` : ''}<div class="approval-head">
+    <div class="approval-head">
       <span class="accent">${icon('messageQuestion', 16)}</span>
       <span class="bold">Claude has a question</span>
       ${more ? `<span class="secondary">(+${more} more)</span>` : ''}

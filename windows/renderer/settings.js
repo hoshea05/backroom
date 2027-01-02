@@ -121,7 +121,7 @@ function providerEditorHtml(p) {
       <div class="form-section">
         <div class="form-section-title">Models</div>
         <label class="form-row"><span class="form-label">Main</span><input type="text" class="text-input" ${settingsProviderField('mainModel')} value="${esc(p.mainModel || '')}" /></label>
-        <label class="form-row"><span class="form-label">Pro (optional)</span><input type="text" class="text-input" ${settingsProviderField('proModel')} value="${esc(p.proModel || '')}" /></label>
+        <label class="form-row" title="Used only for genuinely hard work and hard steps on DeepSeek when set to a different model than Main. Triage's Pro tasks wait for your OK in General."><span class="form-label">Pro (optional)</span><input type="text" class="text-input" ${settingsProviderField('proModel')} value="${esc(p.proModel || '')}" /></label>
         <label class="form-row"><span class="form-label">Fast (subagents)</span><input type="text" class="text-input" ${settingsProviderField('fastModel')} value="${esc(p.fastModel || '')}" /></label>
       </div>
       <div class="form-section">
@@ -154,14 +154,21 @@ function renderSettingsModal() {
   if (tab === 'general') {
     const effortOpts = EFFORTS.map((e) => `<option value="${e.raw}" ${S.prefs.effort === e.raw ? 'selected' : ''}>${esc(e.label)}</option>`).join('');
     const zoomOpts = config.textZoomSteps.map((z) => `<option value="${z}" ${Math.abs(z - (Number(S.prefs.textZoom) || 1)) < 0.001 ? 'selected' : ''}>${Math.round(z * 100)}%</option>`).join('');
+    const compactOpts = config.autoCompactChoices.map(([value, label]) => `<option value="${value}" ${String(S.prefs.autoCompact) === value ? 'selected' : ''}>${esc(label)}</option>`).join('');
+    const askPro = pure.canUsePro(activeProvider())
+      ? `<label class="check-row"><input type="checkbox" id="set-ask-pro" ${S.prefs.askBeforePro ? 'checked' : ''} /><span>Ask before Triage starts a task on Pro</span></label>
+      <div class="caption">A task Triage assigns the Pro model to waits on its card until you pick Start on Main or Start on Pro. Off: it starts on Pro at once.</div>`
+      : '';
     body = `<div class="settings-general">
       <div class="form-row"><span class="form-label">Stops</span><select id="set-effort">${effortOpts}</select></div>
       <div class="caption">${esc((EFFORTS.find((e) => e.raw === S.prefs.effort) || EFFORTS[0]).help)} Default for new conversations; each conversation remembers its own.</div>
       ${LIMITS.map(stepperHtml).join('')}
-      <div class="caption">After each stretch Claude checks its own work before it goes on. If it does not stop by itself, Backroom stops it. Waiting for you does not count.</div>
+      <div class="caption">After each stretch Claude checks its own work before it goes on. Time without a changed file counts only towards the last limit. If it does not stop by itself, Backroom stops it. Waiting for you does not count.</div>
+      <div class="form-row"><span class="form-label">Compact long conversations at</span><select id="set-compact" title="After a turn, when the conversation is longer than this. Auto weighs the cost of compacting against what it saves on later steps, between 250K and 400K tokens.">${compactOpts}</select></div>
       <div class="form-row"><span class="form-label">Text size</span><select id="set-zoom" title="Same as View → Zoom In (Ctrl+=), Zoom Out (Ctrl+-) and Actual Size (Ctrl+0)">${zoomOpts}</select></div>
       <label class="check-row"><input type="checkbox" id="set-bypass" ${S.prefs.allowBypass ? 'checked' : ''} /><span>Allow bypass permissions</span></label>
       <div class="caption">Adds “Bypass permissions” to the mode menu: everything runs without asking. Blocked folders and deny rules still apply.</div>
+      ${askPro}
       <div class="kv-row"><span class="secondary">Config folder</span><span class="mono">${esc(tilde(S.configDir))}</span></div>
       <div class="kv-row"><span class="secondary">Blocked folders</span><span>${S.blockedCount} in blocked-paths.txt</span></div>
       <div class="form-section-title" style="margin-top:12px">Claude Code</div>

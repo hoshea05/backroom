@@ -193,7 +193,7 @@ function datesHtml() {
     <label class="date-line"><input type="checkbox" id="date-has-start" ${dates.start ? 'checked' : ''} /><span>Starts on a day of its own</span></label>
     ${dates.start ? `<label class="date-line"><span>Starts</span><input type="date" id="date-start" class="text-input" value="${esc(dates.start)}" /></label>` : ''}
     <div class="page-buttons"><button type="button" class="primary-btn" data-do="saveDates">Save</button>${item.due ? '<button type="button" class="plain-btn bordered" data-do="removeDates">Remove dates</button>' : ''}</div>
-    <div class="secondary small">Return saves · Esc cancels</div>`;
+    <div class="secondary small">Enter saves · Esc cancels</div>`;
 }
 
 const sendDates = (id, start, due) => act('setBoardDates', { projectId: activeProject().id, id, start, due });

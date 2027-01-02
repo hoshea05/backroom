@@ -131,7 +131,8 @@ function endTabDrag(cancel) {
   // It settles in its place first.
   d.el.classList.add('settling');
   d.el.style.transform = `translateX(${parseFloat(d.hole.style.left) - d.tabs[d.from].left}px)`;
-  act('moveProject', { id: d.id, slot: d.slot > d.from ? d.slot + 1 : d.slot });
+  // The store counts without General, which is always the first tab.
+  act('moveProject', { id: d.id, slot: (d.slot > d.from ? d.slot + 1 : d.slot) - 1 });
   setTimeout(finish, 160);
 }
 

@@ -114,7 +114,8 @@ function selectionOf(key) {
 
 function fitSideText(el) {
   el.style.height = 'auto';
-  el.style.height = Math.min(el.scrollHeight, 140) + 'px';
+  const border = el.offsetHeight - el.clientHeight;
+  el.style.height = Math.min(el.scrollHeight + border, 140) + 'px';
 }
 
 function sideEntry(q) {

@@ -347,7 +347,6 @@ class AppStore extends EventEmitter {
       chatKey: selKey(this.chatBeside()),
       isTriage: this.isTriage(this.selection),
       info: this.info(this.selection),
-      question: this.isTriage(this.selection) ? this.taskQuestion(this.page) : null,
       away: this.ownerIsAway(this.page),
       chats: this.chatsOf(this.page),
       states: Object.fromEntries(this.allProjects.map((p) => [p.id, this.projectState(p.id)])),
