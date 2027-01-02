@@ -5,7 +5,7 @@
 # ARCH=arm64 builds for Apple silicon on an Intel Mac, as the release does.
 set -euo pipefail
 cd "${0:A:h}/.."
-VERSION="${VERSION:-0.5.3}"
+VERSION="${VERSION:-0.5.4}"
 build=(swift build -c release ${ARCH:+--arch} ${ARCH:-})
 $build
 APP=dist/Backroom.app

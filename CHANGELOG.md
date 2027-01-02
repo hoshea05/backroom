@@ -5,6 +5,8 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+
+## [0.5.4] - 2027-01-02
 ### Changed
 - **Model → Auto** stays on the main model, also for hard work. It used to move to the Pro model as soon as it had to think
   more, which on DeepSeek is now the older, dearer and for most coding weaker one. Pro is used where you choose it.
