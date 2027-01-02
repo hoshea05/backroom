@@ -383,6 +383,7 @@ extension SelfTest {
         check("the side chat widens the thread", sizes(1440, .thread, panel: 301).panel == sizes(1440, .thread).panel + 301, "\(sizes(1440, .thread, panel: 301))")
         check("without room the thread has the window", sizes(900, .thread, panel: 301) == .init(chat: 0, panel: 900)
               && sizes(1440, .thread, full: true) == .init(chat: 0, panel: 1440), "")
+        check("folded, the chat has the window", PanelLayout.sizes(width: 1440, content: .list, wanted: 600, folded: true) == .init(chat: 1440, panel: 0), "")
     }
 
     /// Which questions are answered on the row.

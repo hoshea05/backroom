@@ -86,7 +86,7 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   conversation's known context, with no tools, and never enter the main conversation. `AppStore` loads the thread
   into `ClaudeSession.side` when a session is attached and saves answers back; deleting a conversation or forgetting
   a task removes its thread; an incognito session keeps its side chat in memory only. In General every row has a
-  bubble for it; the thread opens in its own column beside the info panel, and ⌘; and `/btw` act on
+  bubble for it; the thread opens in its own column beside the chat, and ⌘; and `/btw` act on
   the current conversation.
 - `TaskStore.swift`: the task record (`~/.claude-ds/backroom-tasks.json`), its states, its model
   choice (`model`: nil = Auto, or `main`/`pro`) and the worktree rules given to the agent. Worktrees
@@ -103,7 +103,9 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   notes and Progress tracker (`Selection.home`). `ContentView.swift` and `PanelLayout.swift`: the window is the
   project's chat on the left and a panel on the right; `AppStore.selection` alone says what the panel shows: a thread (`isThread`: a
   task or a separate chat), `.board`, `.home`, or else the list. General has no chat of its own, so its chosen conversation is on the
-  left. `ThreadsPanel.swift`: the panel's tabs and list, grouped like the board (`ThreadGroup`, from `boardRows`).
+  left. The panel folds away (`AppStore.panelFolded`, `togglePanel`), but a page that was opened is always shown (`panelShown`).
+  `BalanceLine.swift` and `UsagePopover.swift`: the balance in the title bar and the numbers under it; `CostsView` has every turn.
+  `Processes.swift`: what runs in the background, from the input bar. `ThreadsPanel.swift`: the panel's tabs and list, grouped like the board (`ThreadGroup`, from `boardRows`).
   `TaskButtons.swift`: what a row can do; Merge is one click (`mergeNow`), and a question with a few answers is answered there (`ThreadAsk`). `ProjectTabs.swift`: the row of project tabs above the window; the ⇧⌘P quick-switch list is in
   `ThreadsPanel.swift` (`ProjectList`).
 - `ProjectProgress.swift`: a project's Progress / Notes tracker in `~/.backroom/projects/<id>/progress.json`:
@@ -178,7 +180,7 @@ cutting off a working turn. Triage is told to assign Pro only when the owner ask
 given the cost ratio (`Provider.proCostRange`, read from the prices); a Pro task it hands out is
 held as `WorkTask.proHold` — shown as **Allow Pro?** — until the owner answers (`AppStore.holdsForPro`,
 `answerProHold`; Settings → General → Ask before Triage starts a task on Pro). On any other provider
-or without a Pro model every choice uses the main model. The info panel shows the resolved model
+or without a Pro model every choice uses the main model. The usage popover shows the resolved model
 through `ClaudeSession.shownModel` (the running tier while alive, the routed tier otherwise).
 Incognito sessions cannot be restarted and get no switching rule.
 

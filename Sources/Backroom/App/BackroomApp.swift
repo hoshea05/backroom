@@ -30,6 +30,8 @@ struct BackroomApp: App {
                 Divider()
                 Button(store.sideChatOpen ? "Close Side Chat" : "Side Chat") { store.toggleSideChat() }
                     .keyboardShortcut(";", modifiers: .command)
+                Button(store.panelShown ? "Hide Threads" : "Show Threads") { store.togglePanel() }
+                    .keyboardShortcut("0", modifiers: [.command, .option])
             }
             CommandGroup(replacing: .newItem) {
                 Button("New") { store.startNew(in: store.page) }

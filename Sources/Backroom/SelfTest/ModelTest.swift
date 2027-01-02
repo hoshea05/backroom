@@ -231,7 +231,7 @@ extension SelfTest {
             }
             check("replayed chat hides marks", replayedTexts == ["Hard part."] && replayed.modelTier == .main, "\(replayedTexts)")
 
-            // The info panel shows the routed model before a conversation starts.
+            // The usage popover shows the routed model before a conversation starts.
             let preview = ClaudeSession(project: Project(name: "preview", path: dir))
             preview.fixThinking(.high)
             check("a High-thinking Auto conversation stays on main",

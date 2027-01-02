@@ -59,7 +59,7 @@ struct FAQView: View {
         Blocked folders and the deny rules in settings apply in every mode.
 
         ## What does it cost?
-        **Show Details** in the … menu shows the estimate for the open conversation, from the prices in
+        A click on the balance shows the estimate for the open conversation, from the prices in
         **Settings → Providers**. Titles and Auto's checks count towards the daily pace. DeepSeek is half price off-peak (outside Mon–Fri 01–04 and 06–10 UTC).
 
         ## Does anything go to Claude or Anthropic?
@@ -102,8 +102,7 @@ struct FAQView: View {
         pushed. **Discard** closes the task without merging and keeps its branch.
 
         ## What is the side chat?
-        A small thread of its own for each conversation and task, opened with ⌘; or with `/btw` and your question. It shows beside the info panel,
-        which stays visible. Claude answers from what the conversation already knows, with no tools,
+        A small thread of its own for each conversation and task, opened with ⌘; or with `/btw` and your question. It shows beside the chat. Claude answers from what the conversation already knows, with no tools,
         also while it works, and nothing asked there becomes part of the conversation. Each thread keeps
         its own saved history and goes away with its conversation or task.
 

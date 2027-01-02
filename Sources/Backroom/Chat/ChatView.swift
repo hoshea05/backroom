@@ -21,13 +21,11 @@ struct ChatView: View {
     /// The height of this conversation column; the plan card caps its part list so it scrolls
     /// instead of pushing the input off the window.
     @State private var columnHeight: CGFloat = 0
-    /// Off until asked for: the numbers are not needed to work. (Not the old "showInspector", which was on.)
-    @AppStorage("showDetails") private var showInspector = false
     /// The project's chat, which hands out the work.
     private var isMain: Bool { session.role == .triage }
 
     private var theme: AppTheme { .of(colorScheme) }
-    /// The side chat and the details belong to one of the conversations on screen.
+    /// The side chat belongs to one of the conversations on screen.
     private var isShown: Bool { store.shownSession === session }
     private var gutter: CGFloat { inPanel ? 18 : 28 }
 
@@ -65,12 +63,6 @@ struct ChatView: View {
                 SideChatView(session: session) { store.sideChatOpen = false }
                     .frame(width: PanelLayout.sideChat)
             }
-            if showInspector, isShown {
-                Divider()
-                InspectorView(session: session, project: project)
-                    .frame(width: PanelLayout.details)
-                    .background(theme.inspectorBG)
-            }
         }
         .background(ThemedBackground(theme: theme))
         .onAppear {
@@ -93,7 +85,7 @@ struct ChatView: View {
             NSApp.dockTile.badgeLabel = nil
         }
         .titleBarMenu(label: "More", systemImage: "ellipsis",
-                      help: "Effort, permissions, details and more", front: inPanel) {
+                      help: "Effort, permissions, files and more", front: inPanel) {
             ChatMenu(store: store, session: session, project: project, taskID: taskID)
         }
     }
@@ -187,6 +179,7 @@ struct ChatView: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
                     .help("Attach files or images (or drop / paste them)")
+                    RunningButton(session: session)
                     Spacer()
                     if session.mode == .plan {
                         Text("Plan only").ui(12).foregroundStyle(.secondary).help(session.mode.help + "\nChange it in the … menu.")
@@ -371,7 +364,6 @@ private struct ChatMenu: View {
     @ObservedObject var session: ClaudeSession
     let project: Project
     let taskID: UUID?
-    @AppStorage("showDetails") private var showInspector = false
 
     var body: some View {
         Picker("Effort", selection: Binding(get: { session.fixedThinking }, set: { session.fixThinking($0) })) { ThinkingChoices() }
@@ -403,8 +395,14 @@ private struct ChatMenu: View {
         if store.shownSession === session {
             Button(store.sideChatOpen ? "Close Side Chat  ⌘;" : "Side Chat  ⌘;") { store.toggleSideChat() }
                 .help("Ask something on the side, without adding to this conversation. Each conversation keeps its own thread (⌘;).")
-            Button(showInspector ? "Hide Details" : "Show Details") { showInspector.toggle() }
-                .help("What runs, what it costs, and how full the conversation is")
+        }
+        if !session.outputs.isEmpty {
+            Menu("Files It Changed") {
+                ForEach(session.outputs.suffix(20).reversed(), id: \.self) { f in
+                    Button(URL(fileURLWithPath: f).lastPathComponent) { NSWorkspace.shared.open(URL(fileURLWithPath: f)) }
+                        .help(f)
+                }
+            }
         }
         // Triage is the one to talk to; the project's menu still has this.
         if session.incognito == nil, session.role != .triage {

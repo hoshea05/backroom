@@ -33,7 +33,7 @@ struct ThreadsPanel: View {
                 list(p)
             }
         }
-        .background(theme.sidebarBG)
+        .background(theme.windowBG)
         .modifier(DiscardTaskDialog(task: $discarding))
         .confirmationDialog("End this incognito session?", isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }),
                             presenting: ending) { token in
@@ -74,7 +74,7 @@ struct ThreadsPanel: View {
     private func tabs(_ p: Project) -> some View {
         let board = store.selection == .board(project: p.id), page = store.selection == .home(project: p.id)
         return HStack(spacing: 4) {
-            tab("Threads", selected: !board && !page) { store.openChat(p.id) }
+            tab("Threads", selected: !board && !page) { store.showThreads(p.id) }
                 .help("What is going on, by what it needs")
             tab("Board", selected: board) { store.selection = .board(project: p.id) }
                 .help("The same threads in columns. Drag them.")
@@ -114,6 +114,10 @@ struct ThreadsPanel: View {
             Text("No threads yet. Tell Triage what you want done; each piece of work gets a thread here.")
                 .ui(13).foregroundStyle(theme.secondary)
                 .padding(.horizontal, 10).padding(.top, 16)
+        } else if groups.allSatisfy(\.folds) {
+            Text("Nothing is going on right now.")
+                .ui(13).foregroundStyle(theme.secondary)
+                .padding(.horizontal, 10).padding(.top, 16).padding(.bottom, 2)
         }
         ForEach(groups) { group in
             if group.folds {

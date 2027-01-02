@@ -39,7 +39,7 @@ Backroom reuses it instead of reinventing it.
 - **Effort** is how deep the model thinks: **Auto** is Low for ordinary work and Max for clearly hard work, or pick Low, High or Max.
 - **Model:** on DeepSeek with a Pro model set, each task and conversation has a **Model** choice (**Auto / Main / Pro**) in its …
   menu. **Auto** stays on the main model and thinks more about hard work. Pro is used only where you choose it, or ask
-  Triage for it; such a task waits for your OK before it starts (Settings → General). The info panel shows the model in use.
+  Triage for it; such a task waits for your OK before it starts (Settings → General). A click on the balance shows the model in use.
 - **Permission modes** (in the … menu, changeable
   mid-task): **Auto** (the app asks the provider's fast model whether each command is low-risk;
   pushes, uploads, deletes outside the project, sudo, keys and release scripts are asked;
@@ -63,10 +63,9 @@ Backroom reuses it instead of reinventing it.
   end of the turn. Shift+Return adds a line (Return while typing with an
   input method only confirms the text), `/` shows commands
   (skills, `/compact`, `/clear`…), Esc stops, ⌘N starts new work, ⇧⌘N a new session in General.
-- **Info panel** (right): folder, provider, model, DeepSeek balance, session tokens, cache hit,
-  cost estimate, active time, context used with a **Compact** button and an **Auto-compact at** setting (Auto picks 250K–400K
-  from how many steps your turns take), running tools / background commands with elapsed time,
-  and files changed.
+- **Balance** in the title bar, with the hours of work it is enough for. A click shows how full the conversation is (with
+  **Compact**), its model and cost, and the threads that cost the most this week; **See all** lists every turn.
+- **Threads panel** (right) folds away with the button in the corner or ⌥⌘0. What runs in the background is in the input bar.
 - Replies are parsed with [cmark-gfm](https://github.com/swiftlang/swift-cmark) and shown as native text (remote images are never fetched); consecutive tool calls fold into one line ("Ran 3 commands") that expands on click.
 - Streaming chat with tool calls, and an **approval bar** for every action Claude Code would
   ask about (Allow / Deny / Allow all edits this task).

@@ -11,7 +11,6 @@ struct AppTheme {
     let text: Color
     let secondary: Color
     let windowBG: Color
-    let sidebarBG: Color
     let inspectorBG: Color
 
     // chat
@@ -49,7 +48,6 @@ struct AppTheme {
         text: Color(hex: 0x1D1D1F),
         secondary: Color(hex: 0x86868B),
         windowBG: Color(hex: 0xFFFFFF),
-        sidebarBG: Color(hex: 0xF3F3F1),
         inspectorBG: Color(hex: 0xFBFBFA),
         userBubble: Color(hex: 0xEDF2F9),
         userBubbleBorder: Color(hex: 0xDFE7F2),
@@ -78,7 +76,6 @@ struct AppTheme {
         text: Color(hex: 0xE9EDF5),
         secondary: Color(hex: 0x8B95AA),
         windowBG: Color(hex: 0x0B0E15),
-        sidebarBG: Color(hex: 0x090B11),
         inspectorBG: Color(hex: 0x0B0E14),
         userBubble: Color(hex: 0x161D2D),
         userBubbleBorder: Color(hex: 0x2A3650),
@@ -252,7 +249,7 @@ enum ChatLayout {
     static let width: CGFloat = 760
 }
 
-/// One type scale for the main window (sidebar 13, chat 14, info panel 13, notes 12),
+/// One type scale for the main window (panel 13, chat 14, notes 12),
 /// times the zoom the owner picks with ⌘+ / ⌘− / ⌘0 or in Settings.
 enum TextZoom {
     static let key = "textZoom"
