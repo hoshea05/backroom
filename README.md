@@ -52,15 +52,14 @@ Both apps do the same; the shortcuts differ.
 - **Triage is the only one you talk to:** say what you want done. It splits the work into tasks, decides who does
   each (coder, researcher, reviewer or tester), and speaks up by itself when there is progress, when something is stuck and when
   it is finished. You answer when it matters and click **Merge**. It passes your words and pictures on to the agent,
-  checks the result against them, and stops a task when you say so.
+  checks the result against them, stops a task when you say so, and moves cards on the board when you ask.
 - **Threads:** Triage is always on the left. The panel on the right lists every piece of work by what it needs:
   **Needs you**, **Working**, **Next**, **Later** and **Done**. A click opens a thread there, with its live steps and its own
   chat, and Triage stays beside it. A question with a few answers is answered on its row, and **Merge** is one click. The
   panel folds away.
-- **Board:** the same work in columns. Every card can be dragged to another column, and each drop does what it means
-  (an item handed to Triage, a waiting task started, a working one stopped, a closed one reopened or merged). A click on a card
-  shows its details: title, number, role, state, dates, progress, a note of several lines, and its actions. The timeline at the
-  top holds the dates you have named yourself. The columns tighten to fit the window and scroll sideways when they cannot.
+- **Board:** the same work in three lists, **Now**, **Soon** and **Later**. Drag a card into Now to start it (Backroom asks first, and you can
+  add something) and out to stop it. What needs you is orange, on top of Now. Finished cards are folded under the lists, and move to
+  **History** after three days. A click on a card shows its details and note. The timeline at the top holds the dates you have named yourself.
 - **Look:** light mode is **Daylight Native** (plain white, warm orange accent) and dark mode is **Ink** — flat
   matte blue-black surfaces, hairline borders and an ice-blue accent, with no glow.
 - **Tasks:** an agent works in its own git worktree and branch; your project folder stays as it is.
