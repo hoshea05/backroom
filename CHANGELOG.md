@@ -5,6 +5,49 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+The Windows app is level with Mac 0.5.5. The window was laid out again for it.
+### Added
+- **Project tabs** across the top, General first. A click switches the whole window, a tab can be dragged, and a dot says that
+  something in that project needs you. **☰** lists every project, **+** adds a folder.
+- **Threads, Board and Project** are a panel beside Triage, which is always on the left. Threads are grouped by what they need:
+  Needs you, Working, Next, Later, Done. A click opens one in the panel, where you see each step and can write to it. The line
+  between the two can be dragged, and the button in the top right corner (Ctrl+Alt+0) folds the panel away.
+- The **Board** is a kanban. Any card can be dragged, and the move is real: a waiting task starts, a working one stops, a finished one is
+  merged, a thing for later goes to Triage. Every card has a number (`#12`) you can use when you talk to Triage, and a click shows
+  its details with dates and a note of several lines.
+- **Model** for each task and conversation: Auto, Main or Pro, on DeepSeek when a Pro model is set. Auto is the main model. Pro is used
+  where you choose it or tell Triage to; a task Triage puts on Pro asks first (Settings → General).
+- **Progress** on the project page: your own notes, and what each task did in the agent's words.
+- A **suggested setup** shows what it would change in the one in use.
+- A click on the balance shows what is left, how full the conversation is (with **Compact**), and the threads that cost the most this week.
+- Settings → General has **Compact long conversations at**.
+### Changed
+- **Merge** is one click, on the row or in the thread, and removes the task's branch once everything on it is in the base branch.
+  **Merge with a message…** is in the menu. A conflict goes back to the agent by itself.
+- A question with a few answers is answered on its row, without opening anything.
+- Work that is ready to merge is in **Needs you** instead of Next.
+- **Effort → Auto** is Low for ordinary work and Max for work that is clearly hard, or when a part has to be repaired.
+- A stretch of work may change 400 lines instead of 150, and time without a changed file no longer makes it stop and check itself.
+- **Triage** gets the changes and the pictures of a result with every report and compares them with what you asked. Your last
+  messages, word for word, and your pictures go to the agent along with the task. "Stop" and "pause" really stop a task. What you
+  correct goes into the project's notes, and outdated notes are taken out.
+- Work that Triage wrote in a form Backroom could not read is mended or asked for again. It was lost without a word.
+- How long the balance lasts is told in hours of work, not days, and is always in view in the title bar.
+- The plan of a task is a strip above the input that opens with a click.
+- Each conversation and each task has a side chat of its own, which is still there after a restart.
+- Auto mode asks before it opens places with keys or passwords (such as `~/.ssh`) or a blocked folder, and before it changes git's own
+  files. Other files outside the project are checked first.
+- The dark theme is **Ink**: flat blue-black, with orange only for what waits for you.
+- Going back to General opens the conversation you were in instead of a new one.
+- **Delete** asks before it ends an incognito session that has messages.
+- The manual and the FAQ describe all this.
+### Fixed
+- Backroom's own notes to the agent (checkpoints, failed checks) were shown as if you had written them.
+- An approval shows the whole change, also several edits at once. It used to cut long ones without a word.
+- A task is left alone when git cannot read its changes; it could close without being merged.
+- A board file that cannot be read or saved is said on the board, and an unreadable one is kept.
+### Removed
+- The sidebar and the info panel. Changed files are in the **…** menu, and what runs in the background is in the input bar.
 
 ## [0.5.0] - 2026-12-25
 The Windows app now does what the Mac app does. The window was rebuilt for it.

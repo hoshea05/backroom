@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { readJson, writeJson } = require('./jsonfile');
 const { asThinking } = require('./models');
+const { asModelChoice } = require('./modelchoice');
 
 function chars(s) {
   return [...String(s || '')];
@@ -65,8 +66,12 @@ const INTERNAL = [
   '<ide_',
   '<user-memory',
   '[Request interrupted by user',
+  // What Backroom tells an agent between two stretches (see taskplan.js).
+  'Checkpoint from Backroom, not from the owner.',
+  'You also changed files that are not in the plan for this part:',
 ];
-const isInternal = (text) => INTERNAL.some((tag) => text.startsWith(tag));
+const isInternal = (text) =>
+  INTERNAL.some((tag) => text.startsWith(tag)) || (text.startsWith('The check failed: ') && text.endsWith('say so and change nothing.'));
 
 function excerptText(o) {
   const msg = o.message;
@@ -215,6 +220,7 @@ function createSessionIndex(paths) {
   const namesFile = path.join(paths.configDir, 'backroom-session-names.json');
   const effortsFile = path.join(paths.configDir, 'backroom-session-efforts.json');
   const thinkingFile = path.join(paths.configDir, 'backroom-session-thinking.json');
+  const modelFile = path.join(paths.configDir, 'backroom-session-model.json');
   const titleCache = new Map();
 
   function folderFor(projectPath) {
@@ -272,6 +278,20 @@ function createSessionIndex(paths) {
     writeJson(thinkingFile, d);
   }
 
+  // The model the owner chose for a conversation; null = Auto, which is not written down.
+  function modelChoice(id) {
+    return asModelChoice(readJson(modelFile, {})[id]);
+  }
+
+  function setModelChoice(id, choice) {
+    const d = readJson(modelFile, {});
+    const value = choice === 'auto' ? undefined : choice || undefined;
+    if (!id || d[id] === value) return;
+    if (value) d[id] = value;
+    else delete d[id];
+    writeJson(modelFile, d);
+  }
+
   function firstPrompt(file) {
     return scanLines(file, titleFromLine) || null;
   }
@@ -327,7 +347,7 @@ function createSessionIndex(paths) {
     rename(s.id, '');
   }
 
-  return { namesFile, effortsFile, folderFor, transcript, thinking, setThinking, names, rename, efforts, setEffort, firstPrompt, history: readHistory, tail, excerpt, list, trash };
+  return { namesFile, effortsFile, folderFor, transcript, thinking, setThinking, modelChoice, setModelChoice, names, rename, efforts, setEffort, firstPrompt, history: readHistory, tail, excerpt, list, trash };
 }
 
 module.exports = { slug, createSessionIndex, isInternal, prefixChars, chars, history: readHistory, tail, excerpt, scanLines };

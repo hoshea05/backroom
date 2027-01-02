@@ -72,13 +72,17 @@ function renderModal() {
       <div class="modal-head"><span class="bold">Backroom FAQ</span><button type="button" class="icon-btn tiny" data-modal="close">${icon('x', 15)}</button></div>
       <div class="modal-body faq-body md">${renderMarkdown(faqText(activeProvider()))}</div>
     </div></div>`;
-  } else if (m.type === 'discard' || m.type === 'merge') {
-    root.innerHTML = `<div class="modal-overlay">${m.type === 'merge' ? mergeHtml(m) : discardHtml(m)}</div>`;
+  } else if (m.type === 'projects') {
+    root.innerHTML = `<div class="modal-overlay top">${pickerHtml()}</div>`;
+    renderPicker();
+    $('project-query').focus();
+  } else if (m.type === 'tell') {
+    root.innerHTML = `<div class="modal-overlay">${tellHtml(m)}</div>`;
+    $('tell-text').focus();
+  } else if (['discard', 'merge', 'endIncognito'].includes(m.type)) {
+    root.innerHTML = `<div class="modal-overlay">${{ merge: mergeHtml, discard: discardHtml, endIncognito: endIncognitoHtml }[m.type](m)}</div>`;
     const field = $('merge-message');
     if (field && !field.disabled) field.focus();
-  } else if (m.type === 'dates') {
-    root.innerHTML = `<div class="modal-overlay">${datesHtml(m)}</div>`;
-    $('date-due').focus();
   } else if (m.type === 'settings') {
     renderSettingsModal();
   }
@@ -225,6 +229,8 @@ function wireModals() {
     const t = e.target;
     if (t.id === 'set-effort') action('setDefaultEffort', t.value).catch(apiError);
     else if (t.id === 'set-zoom') action('setPref', { key: 'textZoom', value: parseFloat(t.value) }).catch(apiError);
+    else if (t.id === 'set-compact') action('setPref', { key: 'autoCompact', value: t.value }).catch(apiError);
+    else if (t.id === 'set-ask-pro') action('setPref', { key: 'askBeforePro', value: !!t.checked }).catch(apiError);
     else if (t.id === 'set-bypass') action('setPref', { key: 'allowBypass', value: !!t.checked }).catch(apiError);
     else if (t.hasAttribute('data-prov-field')) {
       updateSettingsProviderFromDom();

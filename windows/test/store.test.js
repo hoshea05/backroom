@@ -367,6 +367,7 @@ test('store: a list that cannot be read is kept, and a rested conversation stops
 test('providers: small calls are charged from the usage in the answer', async (t) => {
   const usage = { input_tokens: 1_000_000, cache_read_input_tokens: 0, output_tokens: 0 };
   const ctx = setup(t, { fetchImpl: async () => ({ status: 200, json: async () => ({ usage, content: [{ text: 'low' }] }) }) });
-  await providers.judgeDepth('Please find out why the build fails', ctx.store.activeProvider, ctx.keyStore, { fetchImpl: ctx.store.fetchImpl, usageLog: ctx.store.usageLog });
-  assert.deepEqual(Object.values(JSON.parse(fs.readFileSync(ctx.store.usageLog.file, 'utf8'))), [2]);
+  await providers.judgeDepth('Please find out why the build fails', ctx.store.activeProvider, ctx.keyStore, ctx.store.callDeps);
+  const [record] = ctx.store.turnLog.between(0, Date.now() + 60000);
+  assert.deepEqual([record.use.length, record.use[0].cost], [1, 2]);
 });

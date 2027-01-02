@@ -8,7 +8,7 @@ const path = require('path');
 const { createPaths } = require('../src/paths');
 const { Prefs } = require('../src/prefs');
 const models = require('../src/models');
-const { UsageLog, eta, formatETA } = require('../src/usage');
+const { outlookOf, outlookText } = require('../src/outlook');
 const providers = require('../src/providers');
 const tools = require('../src/tools');
 const sessions = require('../src/sessions');
@@ -28,7 +28,7 @@ test('paths: blocked folders and ~ expansion', () => {
   );
   const paths = createPaths({ home });
   assert.equal(paths.expand('~/Desktop/x'), path.join(home, 'Desktop/x'));
-  assert.equal(paths.blockedRoots().length, 2);
+  assert.equal(paths.blockedFolders().length, 2);
   assert.equal(paths.isBlocked(path.join(home, 'secret')), true);
   assert.equal(paths.isBlocked(path.join(home, 'secret', 'a', 'b')), true);
   assert.equal(paths.isBlocked(path.join(home, 'secret2')), false);
@@ -118,38 +118,25 @@ test('slash suggestions', () => {
   assert.deepEqual(models.slashSuggestions(known, '/rev'), ['review']);
 });
 
-test('usage log and balance ETA', () => {
-  assert.equal(formatETA(0.5 / 1440), '~1m');
-  assert.equal(formatETA(6.25), '~6d 6h');
-  assert.equal(formatETA(0.15), '~3h 36m');
-  const r1 = eta(12.5, 0.4, 180, { perDay: 2.0, days: 1 });
-  assert.equal(r1.text, '~6d 6h');
-  assert.equal(r1.detail, "at ¥2.00/day (today's pace)");
-  const r2 = eta(12.5, 0.4, 180, { perDay: 1.5, days: 4 });
-  assert.equal(r2.text, '~8d 8h');
-  assert.equal(r2.detail, 'at ¥1.50/day (4-day avg)');
-  const r3 = eta(12.5, 0.4, 180, null);
-  assert.equal(r3.text, '~1h 33m active');
-  assert.equal(r3.detail, "at this session's pace (¥8.00/h active)");
-  assert.equal(eta(12.5, 0, 0, null), null);
-  assert.equal(eta(0.3, 0.4, 180, { perDay: 2.0, days: 1 }).text, '~3h 36m');
-
-  const dir = tmpDir();
-  const log = new UsageLog(dir);
-  const now = new Date(2026, 11, 17, 12, 0, 0);
-  log.add(3, now);
-  // Noon: half of the day has passed, so today's ¥3 is ¥6/day.
-  assert.deepEqual(log.dailyPace(now), { perDay: 6, days: 1 });
-  log.add(1, new Date(2026, 11, 16, 12, 0, 0));
-  // Yesterday (¥1) + today (¥3) over 1.5 elapsed days.
-  const pace = log.dailyPace(now);
-  assert.equal(pace.days, 2);
-  assert.ok(Math.abs(pace.perDay - 4 / 1.5) < 1e-9);
-  // Only today, in its first hour: too little to extrapolate, fall back to session pace.
-  const early = new Date(2026, 11, 17, 0, 5, 0);
-  const log2 = new UsageLog(tmpDir());
-  log2.add(3, early);
-  assert.equal(log2.dailyPace(early), null);
+test('how long the balance lasts, in hours of work', () => {
+  const H = 3600000;
+  const now = new Date(2026, 11, 17, 12, 0, 0).getTime();
+  const turn = (hoursAgo, cost, minutes = 10) => ({ deepSeek: true, start: now - hoursAgo * H - minutes * 60000, end: now - hoursAgo * H, use: [{ cost }] });
+  assert.equal(outlookOf([turn(5, 1), turn(6, 1)], now), null, 'too little to go by');
+  // Nine ordinary hours and one dear one; what is small, old or not DeepSeek's does not count.
+  const usual = Array.from({ length: 9 }, (_, i) => turn(20.5 + i, 2));
+  const o = outlookOf([...usual, turn(40.5, 12), turn(60.5, 0.01), turn(24 * 20, 9), { ...turn(70.5, 50), deepSeek: false }], now);
+  assert.deepEqual([o.average, o.dearest, o.current], [3, 12, null]);
+  assert.ok(o.busy >= 2 && o.busy <= 12);
+  assert.match(outlookText(o, 90).short, /^≈ .*30 h of work$/);
+  assert.equal(outlookText(o, 90).low, false);
+  assert.equal(outlookText(o, 0), null);
+  assert.equal(outlookText(null, 90), null);
+  // Money that goes fast right now counts as it goes.
+  const fast = outlookOf([...usual, turn(0.1, 10)], now);
+  assert.equal(fast.current, 20);
+  const text = outlookText(fast, 30);
+  assert.deepEqual([text.short, text.low], ['≈ 1.5 h at this speed', true]);
 });
 
 test('session titles survive a pasted image in the first message', () => {
@@ -267,7 +254,7 @@ test('auto judge rules and provider fallback', async () => {
     fs.symlinkSync(path.join(home, 'outside'), path.join(project, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
   } catch {}
   const ds = providers.deepSeek();
-  const base = { project, provider: ds, home };
+  const base = { project, provider: ds, paths: createPaths({ home }) };
   // Path traversal and symlinks must not count as inside the project.
   assert.equal((await providers.autoJudge({ ...base, tool: 'Edit', input: { file_path: path.join(project, 'sub', '..', '..', 'outside', 'x') } })).allow, false);
   assert.equal((await providers.autoJudge({ ...base, tool: 'Write', input: { file_path: path.join(project, 'link', 'new.txt') } })).allow, false);

@@ -4,6 +4,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const models = require('./src/models');
 const usage = require('./src/usage');
+const choice = require('./src/modelchoice');
 
 contextBridge.exposeInMainWorld('backroom', {
   action: (name, payload) => ipcRenderer.invoke('action', name, payload),
@@ -23,6 +24,13 @@ contextBridge.exposeInMainWorld('backroom', {
     return () => ipcRenderer.removeListener('session', listener);
   },
   resendSession: () => ipcRenderer.send('session-resend'),
+  // The project's chat beside what is selected.
+  onChat: (cb) => {
+    const listener = (_e, s) => cb(s);
+    ipcRenderer.on('chat', listener);
+    return () => ipcRenderer.removeListener('chat', listener);
+  },
+  resendChat: () => ipcRenderer.send('chat-resend'),
   onCommand: (cb) => {
     const listener = (_e, c) => cb(c);
     ipcRenderer.on('command', listener);
@@ -43,16 +51,19 @@ contextBridge.exposeInMainWorld('backroom', {
     textZoomSteps: models.TEXT_ZOOM_STEPS,
     slashDescriptions: models.SLASH_DESCRIPTIONS,
     editTools: [...models.EDIT_TOOLS],
+    modelChoices: Object.entries(choice.MODEL_CHOICES).map(([id, c]) => ({ id, ...c })),
   },
   pure: {
     pricingMultiplier: (ms) => models.pricingMultiplier(ms),
     pricingNextChange: (ms) => models.pricingNextChange(ms),
     autoCompactAutoLimit: (window, stepsPerTurn, price) => models.autoCompactAutoLimit(window, stepsPerTurn, price),
     autoCompactLimit: (setting, window, stepsPerTurn, price) => models.autoCompactLimit(setting, window, stepsPerTurn, price),
-    usageEta: (balance, sessionCost, activeSeconds, pace) => usage.eta(balance, sessionCost, activeSeconds, pace),
     money: (v) => usage.money(v),
     countText: (n) => usage.countText(n),
-    formatETA: (days) => usage.formatETA(days),
+    canUsePro: (provider) => choice.canUsePro(provider),
+    proCostRange: (provider) => choice.proCostRange(provider),
+    mainName: (provider) => choice.mainName(provider),
+    proName: (provider) => choice.proName(provider),
     parseAskQuestions: (input) => models.parseAskQuestions(input),
     slashSuggestions: (known, draft) => models.slashSuggestions(known, draft),
     nextListLine: (text, start, end) => models.nextListLine(text, start, end),

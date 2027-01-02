@@ -1,5 +1,5 @@
 'use strict';
-// The conversation: messages, folded steps and, in the project's chat, a card per open task.
+// The conversation: messages and folded steps. `p` is the pane it is in (pane.js).
 // Mirrors ChatTranscript.swift, MessageView.swift, ToolGroup.swift and ChatWindow.swift.
 
 function diffHtml(added, removed) {
@@ -113,10 +113,10 @@ function renderStepRow(row) {
   </div>`;
 }
 
-function renderToolGroup(block, live) {
+function renderToolGroup(p, block, live) {
   const items = block.items;
   const open = ui.openGroups.has(block.id);
-  const c = ui.groupCache.get(block.id);
+  const c = p.groupCache.get(block.id);
   if (
     c &&
     c.open === open &&
@@ -128,7 +128,7 @@ function renderToolGroup(block, live) {
     return c.html;
   }
   const html = renderToolGroupHtml(block, items, live, open);
-  ui.groupCache.set(block.id, { open, live, foldVersion: ui.foldVersion, items, html });
+  p.groupCache.set(block.id, { open, live, foldVersion: ui.foldVersion, items, html });
   return html;
 }
 
@@ -164,7 +164,7 @@ function renderToolGroupHtml(block, items, live, open) {
 // Only the newest messages, and earlier ones a page at a time: laying out a long history takes
 // time on every update. Rows count by their height, one for each 35 points or so.
 const PAGE = 100;
-let firstBlock = null; // key of the first one shown; it stays while a reply streams
+// `firstBlock` is the key of the first one shown; it stays while a reply streams.
 
 const weights = new WeakMap();
 function weightOf(item) {
@@ -192,68 +192,78 @@ function pageStart(blocks, end) {
 }
 
 // `following`: the reader is at the newest message, so what has piled up above can go.
-function windowStart(blocks, following) {
+function windowStart(p, blocks, following) {
   if (!blocks.length) {
-    firstBlock = null;
+    p.firstBlock = null;
     return 0;
   }
   let sum = 0;
   for (let i = blocks.length - 1; i >= 0; i--) {
     sum += blockWeight(blocks[i]);
     if (following && sum > PAGE * 2 && i < blocks.length - 1) break;
-    if (blockKey(blocks[i]) === firstBlock) return i;
+    if (blockKey(blocks[i]) === p.firstBlock) return i;
   }
   const i = pageStart(blocks, blocks.length);
-  firstBlock = blockKey(blocks[i]);
+  p.firstBlock = blockKey(blocks[i]);
   return i;
 }
 
-function chatBlocksOf(items) {
+function chatBlocksOf(p, items) {
   // A conversation from Claude Code is shown as it is, step by step.
-  return S.selection.kind === 'claude' ? items.map((item) => ({ kind: 'single', item })) : tools.groupBlocks(items);
+  return p.kind === 'claude' ? items.map((item) => ({ kind: 'single', item })) : tools.groupBlocks(items);
 }
 
-function showEarlier() {
-  const s = shownSession();
+function showEarlier(p) {
+  const s = p.shown;
   if (!s || s.loading) return;
-  const blocks = chatBlocksOf(s.items);
-  const start = windowStart(blocks, false);
+  const blocks = chatBlocksOf(p, s.items);
+  const start = windowStart(p, blocks, false);
   if (start === 0) return;
-  firstBlock = blockKey(blocks[pageStart(blocks, start)]);
-  const sc = $('chat-scroll');
+  p.firstBlock = blockKey(blocks[pageStart(blocks, start)]);
+  const sc = p.els.scroll;
   const below = sc.scrollHeight - sc.scrollTop;
-  ui.keepScroll = true;
-  renderChat();
+  p.keepScroll = true;
+  renderChat(p);
   sc.scrollTop = sc.scrollHeight - below; // the message being read stays where it is
 }
 
-DO.showEarlier = showEarlier;
+DO.showEarlier = (_data, el) => showEarlier(paneOf(el));
 
 // ---------- Drawing ----------
 
 const LOADING_HTML = `<div class="loading-row">${spin(false)}<span>Loading conversation…</span></div>`;
 
-function introduction() {
+function introduction(p) {
   const project = activeProject();
   const provider = activeProvider().name;
-  if (S.isTriage) return `I am Triage. Tell me what you want done in ${project.name}. I split it up, decide who does it, and tell you by myself how it goes, when I need you, and when it is finished.`;
-  if (S.selection.kind === 'incognito') {
+  if (p.isTriage) return `I am Triage. Tell me what you want done in ${project.name}. I split it up, decide who does it, and tell you by myself how it goes, when I need you, and when it is finished.`;
+  if (p.kind === 'incognito') {
     return `New incognito session. Runs on ${provider} in your home folder. The conversation is not saved, and Claude's memory is off.`;
   }
   if (project.id === GENERAL_ID) return `New session (General). Runs on ${provider} in your home folder; move it to a project anytime.`;
   return `New session in ${project.name}. Runs on ${provider}; nothing goes to Claude.`;
 }
 
-function chatEntries() {
+// The threads a message of the project's chat is about.
+function aboutHtml(p, item) {
+  const ids = (p.isTriage && p.session.about && p.session.about[item.id]) || [];
+  const about = ids.map((id) => S.tasks.find((t) => t.projectID === activeProject().id && t.id.slice(0, id.length).toLowerCase() === id)).filter(Boolean);
+  return about.map((t) => `<button type="button" class="about-thread" data-do="openTask" data-id="${esc(t.id)}" title="Open this thread">↳ ${esc(t.title)}</button>`).join('');
+}
+
+function chatEntries(p) {
+  const { session } = p;
   if (session.loading) return [{ key: 'loading', html: LOADING_HTML }];
   const entries = [];
-  const blocks = chatBlocksOf(session.items || []);
-  if (!blocks.length) entries.push({ key: 'empty', html: `<div class="empty-hint"><div class="empty-title">${esc(S.selection.kind === 'incognito' ? 'Incognito' : activeProject().name)}</div><div>${esc(introduction())}</div></div>` });
-  const start = windowStart(blocks, ui.followBottom && !ui.keepScroll);
+  const blocks = chatBlocksOf(p, session.items || []);
+  if (!blocks.length) entries.push({ key: 'empty', html: `<div class="empty-hint"><div class="empty-title">${esc(p.kind === 'incognito' ? 'Incognito' : activeProject().name)}</div><div>${esc(introduction(p))}</div></div>` });
+  const start = windowStart(p, blocks, p.followBottom && !p.keepScroll);
   if (start > 0) entries.push({ key: 'earlier', html: '<button type="button" class="link-btn earlier" data-do="showEarlier">Show earlier messages</button>' });
   for (let i = start; i < blocks.length; i++) {
     const b = blocks[i];
-    const html = b.kind === 'tools' ? renderToolGroup(b, !!session.busy && i === blocks.length - 1) : renderItem(b.item);
+    const html = b.kind === 'tools' ? renderToolGroup(p, b, !!session.busy && i === blocks.length - 1) : renderItem(b.item);
+    const about = b.kind === 'tools' || !html ? '' : aboutHtml(p, b.item);
+    if (about) entries.push({ key: 'about-' + b.item.id, html: `<div class="about-threads">${about}</div>` });
     if (html) entries.push({ key: blockKey(b), html });
   }
   // The line of a running step has a spinner of its own.
@@ -261,73 +271,71 @@ function chatEntries() {
   if (session.busy && !(last && last.kind === 'tools' && tools.liveLine(last.items))) {
     entries.push({ key: 'working', html: `<div class="working-row">${spin(false)}<span>Working…</span></div>` });
   }
-  if (S.isTriage) entries.push(...taskCards(activeProject().id));
   return entries;
 }
 
-function showChatLoading() {
-  ui.lastChatKey = null;
-  ui.chatBlocks = patchBlocks($('chat-inner'), [{ key: 'loading', html: LOADING_HTML }], ui.chatBlocks, false);
+function showChatLoading(p) {
+  p.lastChatKey = null;
+  p.chatBlocks = patchBlocks(p.els.inner, [{ key: 'loading', html: LOADING_HTML }], p.chatBlocks, false);
 }
 
-function renderChat() {
-  if (!S || $('chat-col').classList.contains('hidden')) return;
-  if (!shownSession()) {
+function renderChat(p) {
+  const session = p.shown;
+  if (!session) {
     // The conversation normally follows within a frame; only show the spinner when it doesn't.
-    ui.keepScroll = false;
-    if (!ui.chatLoadingTimer) ui.chatLoadingTimer = setTimeout(showChatLoading, 120);
+    p.keepScroll = false;
+    if (!p.loadingTimer) p.loadingTimer = setTimeout(() => showChatLoading(p), 120);
     return;
   }
-  clearTimeout(ui.chatLoadingTimer);
-  ui.chatLoadingTimer = null;
-  const sameChat = ui.lastChatKey === session.key;
+  clearTimeout(p.loadingTimer);
+  p.loadingTimer = null;
+  const sameChat = p.lastChatKey === session.key;
   if (!sameChat) {
-    ui.groupCache.clear();
-    firstBlock = null;
+    p.groupCache.clear();
+    p.firstBlock = null;
   }
   // Only what is new in an open conversation fades in, not a history being opened.
-  const animate = sameChat && !ui.chatBlocks.has('loading');
-  ui.chatBlocks = patchBlocks($('chat-inner'), chatEntries(), ui.chatBlocks, animate);
-  ui.lastChatKey = session.key;
+  const animate = sameChat && !p.chatBlocks.has('loading');
+  p.chatBlocks = patchBlocks(p.els.inner, chatEntries(p), p.chatBlocks, animate);
+  p.lastChatKey = session.key;
   // Follow the newest message only when the owner is at the bottom, and keep the reading spot
   // when a fold is opened or closed.
-  const sc = $('chat-scroll');
-  const keepSpot = ui.keepScroll;
-  ui.keepScroll = false;
-  if (!keepSpot && (ui.scrollToBottomPending || ui.followBottom)) {
+  const sc = p.els.scroll;
+  const keepSpot = p.keepScroll;
+  p.keepScroll = false;
+  if (!keepSpot && (p.scrollToBottomPending || p.followBottom)) {
     sc.scrollTop = sc.scrollHeight;
-    ui.scrollToBottomPending = false;
-    ui.followBottom = true;
+    p.scrollToBottomPending = false;
+    p.followBottom = true;
   } else {
-    ui.followBottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80;
+    p.followBottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80;
   }
-  updateJumpButton();
+  updateJumpButton(p);
 }
 
 // Open or close one fold in the chat; its content fades in when it opens.
 function toggleFold(set, id, el) {
+  const p = paneOf(el);
   const opening = !set.has(id);
   if (opening) set.add(id);
   else set.delete(id);
   ui.foldVersion += 1;
-  ui.keepScroll = true;
-  const block = el.closest('#chat-inner > *');
-  renderChat();
+  p.keepScroll = true;
+  const block = el.closest('.chat-inner > *');
+  renderChat(p);
   if (!opening || !block) return;
   const content = [...block.querySelectorAll('[data-fold]')].find((n) => n.getAttribute('data-fold') === id);
   if (content) content.classList.add('opening');
 }
 
-function updateJumpButton() {
-  const sc = $('chat-scroll');
-  const btn = $('jump-btn');
-  if (!sc || !btn) return;
+function updateJumpButton(p) {
+  const sc = p.els.scroll;
   const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
-  btn.classList.toggle('away', dist <= 260);
+  p.els.jump.classList.toggle('away', dist <= 260);
 }
 
-function wireChat() {
-  const inner = $('chat-inner');
+function wireChat(p) {
+  const { inner } = p.els;
   inner.addEventListener('click', (e) => {
     const group = e.target.closest('.tool-headline');
     if (group) {
@@ -357,7 +365,7 @@ function wireChat() {
     const copy = e.target.closest('.copy-btn');
     if (copy) {
       const id = copy.getAttribute('data-copy-id');
-      const item = session && (session.items || []).find((it) => it.type === 'assistant' && it.id === id);
+      const item = p.session && (p.session.items || []).find((it) => it.type === 'assistant' && it.id === id);
       if (item) {
         api.copyText(visibleText(item.text));
         copy.innerHTML = icon('check', 12);
@@ -370,138 +378,48 @@ function wireChat() {
   });
   inner.addEventListener('dblclick', (e) => {
     const img = e.target.closest('.user-img');
-    if (!img || !session) return;
-    const item = (session.items || []).find((it) => it.type === 'user' && it.id === img.getAttribute('data-user-img'));
+    if (!img || !p.session) return;
+    const item = (p.session.items || []).find((it) => it.type === 'user' && it.id === img.getAttribute('data-user-img'));
     const idx = Number(img.getAttribute('data-img-index'));
     const data = item && item.images && item.images[idx];
-    if (data && data.data) action('openTempImage', { data: data.data, mediaType: data.mediaType }).catch(() => {});
+    if (data && data.data) action('openTempImage', { data: data.data, mediaType: data.mediaType, key: p.key }).catch(() => {});
   });
 
-  const sc = $('chat-scroll');
+  const sc = p.els.scroll;
   sc.addEventListener('scroll', () => {
     const dist = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
     // A resize reflows the chat and can fire scroll events of its own; those must not count
     // as the owner scrolling away, or the next update would stop following the newest message.
-    if (!ui.ignoreScrollUntil || Date.now() > ui.ignoreScrollUntil) ui.followBottom = dist < 80;
-    if (sc.scrollTop < 40 && !ui.followBottom) showEarlier();
-    updateJumpButton();
+    if (!p.ignoreScrollUntil || Date.now() > p.ignoreScrollUntil) p.followBottom = dist < 80;
+    if (sc.scrollTop < 40 && !p.followBottom) showEarlier(p);
+    updateJumpButton(p);
   });
-  $('jump-btn').innerHTML = icon('arrowDown', 15);
-  $('jump-btn').addEventListener('click', () => {
-    const sc2 = $('chat-scroll');
-    ui.ignoreScrollUntil = Date.now() + 600; // the glide down is not the owner scrolling away
-    ui.followBottom = true;
-    firstBlock = null;
-    renderChat();
-    sc2.scrollTo({ top: sc2.scrollHeight, behavior: 'smooth' });
+  p.els.jump.innerHTML = icon('arrowDown', 15);
+  p.els.jump.addEventListener('click', () => {
+    p.ignoreScrollUntil = Date.now() + 600; // the glide down is not the owner scrolling away
+    p.followBottom = true;
+    p.firstBlock = null;
+    renderChat(p);
+    sc.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' });
   });
+  // The window or the panel beside it was made wider or narrower.
   let resizeTimer = null;
-  window.addEventListener('resize', () => {
-    const el = $('chat-scroll');
-    if (!el) return;
-    ui.ignoreScrollUntil = Date.now() + 400;
-    resizeTextarea();
-    if (ui.followBottom) el.scrollTop = el.scrollHeight;
-    updateJumpButton();
-    if (resizeTimer) clearTimeout(resizeTimer);
+  new ResizeObserver(() => {
+    p.ignoreScrollUntil = Date.now() + 400;
+    resizeTextarea(p);
+    if (p.followBottom) sc.scrollTop = sc.scrollHeight;
+    updateJumpButton(p);
+    clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
-      ui.ignoreScrollUntil = 0;
-      if (ui.followBottom) el.scrollTop = el.scrollHeight;
-      else ui.followBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-      updateJumpButton();
+      p.ignoreScrollUntil = 0;
+      if (p.followBottom) sc.scrollTop = sc.scrollHeight;
+      else p.followBottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80;
+      updateJumpButton(p);
     }, 150);
-  });
-}
-
-// ---------- Cards of the open tasks ----------
-
-// What was asked, until the agent has said something itself; one paragraph at most.
-function taskWords(t) {
-  const line = (t.lastWords || t.request || '').split(/\r?\n/).find((l) => l.trim()) || '';
-  return line.replace(/[*`#]/g, '').trim().slice(0, 200);
-}
-
-function taskDetail(t) {
-  switch (t.state) {
-    case 'waiting':
-      if (t.waitsFor.length) return `Starts after ${t.waitsFor.map((x) => `“${x}”`).join(' and ')} is merged.`;
-      return S.away ? 'Waits for you: nobody was here for a while.' : 'Starts when another task has ended.';
-    case 'settingUp':
-      return 'Preparing its own copy of the code.';
-    case 'working': {
-      let out = t.role === (t.agentRole || 'coder') ? '' : `${roleName(t.role)} is looking at it. `;
-      if (t.plan && t.plan.parts.length > 1 && t.plan.parts[t.plan.current]) {
-        out += `Part ${t.plan.current + 1} of ${t.plan.parts.length}: ${t.plan.parts[t.plan.current].title}`;
-      }
-      return out || taskWords(t);
-    }
-    case 'needsYou':
-      return 'It has a question, see below.';
-    case 'interrupted':
-      return 'It was stopped in the middle of its work.';
-    case 'setupFailed':
-      return t.setupError || '';
-    case 'ready': {
-      if (t.planWaits) return t.planWaits;
-      const c = t.changes;
-      const words = taskWords(t);
-      return (words ? words + '\n' : '') + (!c || !c.files ? 'No files changed.' : [`${count(c.files, 'file')} changed`, [c.added > 0 ? `+${c.added}` : '', c.deleted > 0 ? `−${c.deleted}` : ''].filter(Boolean).join(' ')].filter(Boolean).join(', '));
-    }
-    default:
-      return '';
-  }
-}
-
-function taskButtons(t) {
-  const b = (name, label, primary, help = '') =>
-    `<button type="button" class="${primary ? 'primary-btn' : 'plain-btn bordered'}" data-do="${name}" data-id="${esc(t.id)}" title="${esc(help)}" ${t.busy ? 'disabled' : ''}>${label}</button>`;
-  switch (t.state) {
-    case 'waiting':
-      return t.waitsFor.length ? '' : b('startTask', 'Start now');
-    case 'interrupted':
-      return b('continueTask', 'Continue', true);
-    case 'setupFailed':
-      return b('setUpTask', 'Try again', true) + b('openTask', 'Look at it');
-    case 'ready':
-      if (t.planWaits) return b('openTask', 'Look at it', true);
-      if (t.changes && t.changes.files) return b('merge', 'Merge', true, `Put the changes on ${t.baseBranch} as one commit`) + b('seeChanges', 'See changes');
-      return t.changes ? b('closeTask', 'Close', false, 'Take it off the list. It changed no files.') : b('openTask', 'Look at it');
-    default:
-      return '';
-  }
-}
-
-// In the order they were handed out, like the chat itself.
-function taskCards(projectId) {
-  return tasksIn(projectId, true)
-    .reverse()
-    .map((t) => {
-      const detail = taskDetail(t);
-      const buttons = taskButtons(t);
-      const color = t.state === 'waiting' ? 'secondary' : `state-${STATE_COLOR[t.state]}`;
-      return {
-        key: 'card-' + t.id,
-        html: `<div class="task-card" data-do="openTask" data-id="${esc(t.id)}" title="Click to see its work">
-          <div class="task-card-head">${dot(t.state, true, t.label)}<span class="task-card-title">${esc(t.title)}</span><span class="task-card-state ${color}">${esc(t.busy ? 'One moment…' : t.label)}</span></div>
-          ${detail ? `<div class="task-card-detail">${esc(detail)}</div>` : ''}
-          ${buttons ? `<div class="task-card-buttons">${buttons}</div>` : ''}</div>`,
-      };
-    });
+  }).observe(sc);
 }
 
 function roleName(role) {
   const words = String(role || '').replace(/-/g, ' ');
   return words.slice(0, 1).toUpperCase() + words.slice(1);
 }
-
-Object.assign(DO, {
-  startTask: ({ id }) => act('startTask', id),
-  continueTask: ({ id }) => act('continueTask', id),
-  setUpTask: ({ id, skip }) => act('setUpTask', { id, skipCommand: !!skip }),
-  closeTask: ({ id }) => act('closeTask', id),
-  merge: ({ id }) => openMerge(id),
-  seeChanges: ({ id }) => {
-    ui.openChanges = id;
-    openTask(id);
-  },
-});

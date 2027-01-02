@@ -13,11 +13,18 @@ const joinLines = (text) =>
 function faqText(p) {
   const main = String(p.mainModel || '').replace(/\[1m\]/g, '');
   const fast = p.fastModel || main;
+  const range = pure.proCostRange(p);
+  const modelText = pure.canUsePro(p)
+    ? `**Model** (**Auto / Main / Pro**) can be chosen on a task's page and in the … menu. **Auto** is \`${main}\`, also for
+hard work, which gets more thought. **Pro** (\`${pure.proName(p)}\`) is used only where you choose it or ask Triage for it, and
+costs ${range ? `about ${range} the main model per token` : 'much more than the main model'}. A task Triage marks Pro waits for your OK on its card (Settings → General → Ask before Triage starts
+a task on Pro). On Pro the agent can go back to the main model for ordinary steps.`
+    : `This provider has no usable Pro model: every task and conversation stays on the main model (\`${main}\`).`;
   return joinLines(`# Backroom FAQ
 
 ## When does Claude ask, and when does it just work?
 It just works, and asks only when it matters: approaches with different outcomes, an unclear goal, something
-very complex. After 8 minutes or 150 changed lines it has to check its own work against what you asked. If that is
+very complex. After 8 minutes of changing files or 400 changed lines it has to check its own work against what you asked. If that is
 fine it goes on; if not, it stops and asks. After 30 minutes without you it always waits.
 
 In a task, larger work is split into parts. After each one Backroom runs the project's check itself; if that
@@ -25,14 +32,16 @@ fails twice, it stops. You can undo a part. To see every part before the next on
 part**. All limits are in **Settings → General**.
 
 ## What does Effort do?
-It is how deep the model thinks. **Auto** rates each message and part: ordinary work thinks little, hard work and
-reviews think more. Pick **Low**, **High** or **Max** in the … menu to fix it for one conversation.
+It is how deep the model thinks. **Auto** rates each message and part: work normally gets
+**Low**, which costs least, and clearly hard work **Max**. Pick **Low**, **High** or **Max** in the … menu to fix it for one conversation.
 
 ## Which model does the work?
 Active provider: **${p.name}**. \`${main}\` plans and works, sub-agents use \`${fast}\`. Change the models in **Settings → Providers**.
 
+${modelText}
+
 ## Permission modes
-Pick the mode in the … menu, under **Permissions**. It can change at any time, even while a task runs.
+Choose one under **Permissions** in the … menu. It can change at any time, even while a task runs.
 
 | Mode | What runs without asking |
 |---|---|
@@ -43,7 +52,7 @@ Pick the mode in the … menu, under **Permissions**. It can change at any time,
 Blocked folders and the deny rules in settings apply in every mode.
 
 ## What does it cost?
-**Show Details** in the … menu shows the estimate for the open conversation, from the prices in
+A click on the balance shows the estimate for the open conversation, from the prices in
 **Settings → Providers**. Titles and Auto's checks count towards the daily pace. DeepSeek is half price off-peak (outside Mon–Fri 01–04 and 06–10 UTC).
 
 ## Does anything go to Claude or Anthropic?
@@ -60,8 +69,8 @@ Past Claude Code conversations that worked on that project. They open read-only;
 The original is never changed. Ones that touched a blocked folder are never shown.
 
 ## General vs. a project
-General runs in your home folder. Pick a project at the top left (Ctrl+Shift+P) to turn the whole
-window to it. Right-click a conversation → Move to, to file it in another project.
+General runs in your home folder. Click a project in the tab bar across the top (Ctrl+Shift+P)
+to turn the whole window to it. Right-click a conversation → Move to, to file it in another project.
 
 ## What does incognito keep?
 **New Incognito Session** in General (Ctrl+Alt+N) saves no conversation and uses no memory. It is gone
@@ -70,41 +79,36 @@ provider, and its cost counts as usual.
 
 ## Where do I start?
 With **Triage**, the only one you talk to: say what you want done. It splits the work into tasks, decides who
-does each, checks the result, and tells you by itself how it goes. A question of a task shows above the input. You only click **Merge**.
+does each, checks the result, and tells you by itself how it goes. You answer a question right
+on its row in the list, and click **Merge**.
 
-## What is a task?
-A piece of work in its own copy of the code on its own branch. Your project folder stays as it is
+## What is a thread?
+One task, listed beside the chat by what it needs. Click it to watch it work and to talk to it. It is a piece of work in its own copy of the code on its own branch. Your project folder stays as it is
 until you merge. **New Separate Chat** (right-click the project's name) works in the project folder itself instead.
 
 ## What is the Board?
-The project's list of tasks and of what is still to do. Triage keeps it; you can add to it. It has a
+The same threads in columns, and what is still to do. Drag a card to start, stop or merge it. Triage keeps it; you can add to it. It has a
 timeline only when you have named dates, to Triage or on the board. Nobody makes them up.
-
-## What did it cost?
-Click the balance at the bottom left: every turn with its tokens and cost. Import the month's export from
-DeepSeek there to compare it with the bill, which counts by the hour, not by the turn.
-
-## Can I get a summary of the week?
-**…** → **Weekly Report**, or the button on the board: what was merged, what is still open and what it cost, on
-one page to edit, copy or save. It is put together from the tasks and git; no model writes it.
 
 ## How does a task's work get into my project?
 **Changes** shows it file by file; click a line to comment, then **Send to agent**.
-**Merge** puts everything on the base branch as one commit and closes the task. Nothing is
+**Merge** puts everything on the base branch as one commit, closes the task and removes its branch. Nothing is
 pushed. **Discard** closes the task without merging and keeps its branch.
 
 ## What is the side chat?
-Questions about a conversation that do not become part of it (Ctrl+;, or \`/btw\` and your
-question). Claude answers from what it already knows, also while it works.
+A small thread of its own for each conversation and task, opened with Ctrl+; or with \`/btw\` and your
+question. It shows beside the chat. Claude answers from what the conversation already knows, with no tools,
+also while it works, and nothing asked there becomes part of the conversation. Each thread keeps
+its own saved history and goes away with its conversation or task.
 
 ## Approvals
 When the model wants to run a command or change a file, an orange bar appears:
 **Allow**, **Deny**, or **Allow all edits this task**.
 
-## Managing the sidebar
+## Managing conversations
 - Old conversations are folded under **History**.
 - Drag projects to reorder them. Drag a conversation onto a project to move it.
-- Select a conversation and press **Delete** (or right-click → Delete). Backroom
+- In General, select a conversation and press **Delete**; anywhere, right-click → Delete. Backroom
   conversations go to the Recycle Bin; Claude ones are only hidden.
 - **Titles:** a new conversation gets a short AI title after its first answer (fast
   model, well under a cent). Right-click a conversation → **Summarize Title**, or a

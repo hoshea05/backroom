@@ -1,6 +1,6 @@
 'use strict';
 // What every part of the window shares: the state pushed by the main process, small helpers,
-// menus and drafts. The scripts of this folder are loaded in the order of index.html and share
+// and menus. The scripts of this folder are loaded in the order of index.html and share
 // one scope.
 
 const api = window.backroom;
@@ -18,8 +18,6 @@ const PERM_MODES = config.permModes;
 const EDIT_TOOLS = new Set(config.editTools);
 
 let S = null; // the app's state, see serializeState in src/store.js
-let session = null; // the shown conversation
-let activeKey = null;
 
 const ui = {
   drafts: new Map(),
@@ -32,11 +30,10 @@ const ui = {
   showAllOutputs: new Set(),
   dismissedGuard: new Map(),
   // Projects whose folded lists are open.
+  showLater: new Set(),
   showDone: new Set(),
   showHistory: new Set(),
   showAllClosed: new Set(),
-  side: false, // the side chat takes the place of the details
-  showChanges: false,
   settingsOpen: false,
   settingsTab: 'general',
   settingsProviders: [],
@@ -46,33 +43,14 @@ const ui = {
   keySavedText: {},
   importReport: '',
   modal: null,
-  guardWorking: false,
-  guardFailed: false,
   question: {},
   dragId: null,
-  followBottom: true,
-  scrollToBottomPending: false,
-  keepScroll: false,
-  ignoreScrollUntil: 0,
-  inspectorSelKey: null,
-  saveDraftTimer: null,
-  composing: false,
   itemCache: new WeakMap(),
-  groupCache: new Map(),
   foldVersion: 0,
-  chatBlocks: new Map(),
-  cardBlocks: new Map(),
-  inspBlocks: new Map(),
-  sideBlocks: new Map(),
   pageBlocks: new Map(),
-  lastChatKey: null,
-  chatLoadingTimer: null,
   appliedZoom: null,
-  sessionRenderTimer: null,
+  viewTimer: null,
 };
-
-let composerDraft = '';
-let composerAttachments = [];
 
 // ---------- Actions ----------
 
@@ -239,11 +217,6 @@ function shownTask() {
   return S && S.selection && S.selection.kind === 'task' ? taskOf(S.selection.id) : null;
 }
 
-// The conversation shown, once it has arrived.
-function shownSession() {
-  return session && S && session.key === S.selectionKey ? session : null;
-}
-
 const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
 function relativeTime(ms) {
   const diff = Date.now() - ms;
@@ -282,13 +255,17 @@ function modeInfo(raw) {
   return PERM_MODES.find((m) => m.raw === raw) || PERM_MODES[0];
 }
 
-function currentMode() {
-  return (session && session.mode) || (S && S.prefs.permMode) || 'backroom-auto';
+// A conversation that works beside the project's chat; the same rule as isThread in src/store.js.
+function isThread(sel) {
+  if (!sel || sel.projectId === GENERAL_ID) return false;
+  return sel.kind === 'task' || (['session', 'claude', 'newTask'].includes(sel.kind) && !S.isTriage);
 }
+
+const inGeneral = () => activeProject().id === GENERAL_ID;
 
 function selKeyOf(sel) {
   if (!sel) return null;
-  const parts = { newTask: ['new', sel.token], session: ['s', sel.id], claude: ['c', sel.file], task: ['t', sel.id], home: ['h', ''], incognito: ['i', sel.token] }[sel.kind];
+  const parts = { newTask: ['new', sel.token], session: ['s', sel.id], claude: ['c', sel.file], task: ['t', sel.id], home: ['h', ''], board: ['b', ''], incognito: ['i', sel.token] }[sel.kind];
   return parts ? `${parts[0]}:${sel.projectId || GENERAL_ID}:${parts[1]}` : null;
 }
 
@@ -300,7 +277,7 @@ function apiError(err) {
   showAlert(err && err.message ? err.message : String(err));
 }
 
-// ---------- Preferences and drafts ----------
+// ---------- Preferences ----------
 
 function applyPreferences() {
   if (!S) return;
@@ -308,52 +285,50 @@ function applyPreferences() {
   if (zoom === ui.appliedZoom) return;
   ui.appliedZoom = zoom;
   document.documentElement.style.setProperty('--z', String(zoom));
-  resizeTextarea();
+  for (const p of allPanes()) resizeTextarea(p);
 }
 
-function saveDraftFor(key) {
-  if (!key) return;
-  ui.drafts.set(key, composerDraft);
-  ui.attachments.set(key, composerAttachments.slice());
+// ---------- Popovers ----------
+
+// One at a time, beside what opened it: { name, anchor, draw, closed, above }.
+let popover = null;
+
+// `draw` gives its content, again on every change. False when it was open and this closed it.
+function openPopover(name, anchor, { width, draw, closed = null, above = false }) {
+  const same = popover && popover.name === name;
+  closePopover();
+  if (same) return false;
+  popover = { name, anchor: anchor.getBoundingClientRect(), draw, closed, above };
+  $('popover-root').innerHTML = `<div id="popover" class="floating ${name}" style="width:${width}px"></div>`;
+  drawPopover();
+  placePopover();
+  return true;
 }
 
-function loadDraftFor(key) {
-  if (!key) {
-    composerDraft = '';
-    composerAttachments = [];
-  } else {
-    let d = ui.drafts.get(key);
-    let a = ui.attachments.get(key);
-    if (d === undefined) {
-      d = (session && session.draft) || '';
-      ui.drafts.set(key, d);
-    }
-    if (a === undefined) {
-      a = [];
-      ui.attachments.set(key, a);
-    }
-    composerDraft = d;
-    composerAttachments = a;
-  }
-  if ($('composer')) {
-    $('composer').value = composerDraft;
-    resizeTextarea();
+function drawPopover() {
+  return setHtml($('popover'), popover.draw());
+}
+
+function placePopover() {
+  const a = popover.anchor;
+  const box = $('popover');
+  const left = a.left + box.offsetWidth > window.innerWidth - 8 ? a.right - box.offsetWidth : a.left;
+  box.style.left = Math.max(8, left) + 'px';
+  if (popover.above) box.style.bottom = window.innerHeight - a.top + 6 + 'px';
+  else {
+    const below = window.innerHeight - a.bottom - 14;
+    // Above it when there is no room below.
+    if (box.offsetHeight > below && a.top > below) box.style.top = Math.max(8, a.top - box.offsetHeight - 6) + 'px';
+    else box.style.top = a.bottom + 6 + 'px';
   }
 }
 
-function setDraft(text, syncMain = true) {
-  composerDraft = text;
-  const ta = $('composer');
-  if (ta && ta.value !== text) ta.value = text;
-  if (activeKey) ui.drafts.set(activeKey, text);
-  resizeTextarea();
-  renderComposerState();
-  if (syncMain) {
-    if (ui.saveDraftTimer) clearTimeout(ui.saveDraftTimer);
-    ui.saveDraftTimer = setTimeout(() => {
-      if (activeKey) action('setDraft', { key: activeKey, text: composerDraft }).catch(() => {});
-    }, 120);
-  }
+function closePopover() {
+  if (!popover) return;
+  const { closed } = popover;
+  popover = null;
+  $('popover-root').innerHTML = '';
+  if (closed) closed();
 }
 
 // ---------- Menus ----------

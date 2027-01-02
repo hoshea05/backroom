@@ -10,7 +10,6 @@ const { Prefs } = require('../src/prefs');
 const providers = require('../src/providers');
 const models = require('../src/models');
 const sessions = require('../src/sessions');
-const { UsageLog } = require('../src/usage');
 const { ClaudeSession } = require('../src/session');
 
 const FAKE = path.join(__dirname, 'fixtures', 'fake-claude.js');
@@ -38,10 +37,9 @@ function setup(t, overrides = {}) {
   const prefs = new Prefs(path.join(home, 'prefs.json'), overrides.prefs || {});
   const keyStore = new providers.KeyStore(configDir);
   const sessionIndex = sessions.createSessionIndex(paths);
-  const usageLog = new UsageLog(configDir);
   const project = { id: 'P1', name: 'proj', path: projectDir };
   const deps = { claudePath: FAKE, fetchImpl: overrides.fetchImpl };
-  const ctx = { home, configDir, projectDir, paths, prefs, keyStore, sessionIndex, usageLog, project, deps, created };
+  const ctx = { home, configDir, projectDir, paths, prefs, keyStore, sessionIndex, project, deps, created };
   if (t && t.after) t.after(() => { for (const x of created) { try { x.stop(); } catch {} } });
   return ctx;
 }
@@ -55,7 +53,6 @@ function makeSession(ctx, opts = {}) {
     prefs: ctx.prefs,
     keyStore: ctx.keyStore,
     sessionIndex: ctx.sessionIndex,
-    usageLog: ctx.usageLog,
     deps: { ...ctx.deps, ...(opts.deps || {}) },
   });
   ctx.created.push(s);
@@ -79,7 +76,7 @@ async function waitFor(cond, timeout = 8000, label = 'condition') {
   throw new Error('timeout waiting for ' + label);
 }
 
-test('send: replies, session id, cost and usage log', async (t) => {
+test('send: replies, session id, cost and tokens', async (t) => {
   const ctx = setup(t);
   const s = makeSession(ctx);
   s.mode = 'default';
@@ -102,10 +99,6 @@ test('send: replies, session id, cost and usage log', async (t) => {
   assert.equal(s.contextWindow, 1000000);
   assert.ok(s.activeSeconds >= 0);
   assert.ok(s.outputs.length === 0);
-  // Usage log recorded today's spend.
-  const log = JSON.parse(fs.readFileSync(path.join(ctx.configDir, 'backroom-usage.json'), 'utf8'));
-  const total = Object.values(log).reduce((a, b) => a + b, 0);
-  assert.ok(Math.abs(total - 6.08) < 1e-6);
   // Prefs learned slash commands from init event.
   assert.ok(ctx.prefs.get('slashCommands').includes('review'));
   s.stop();
@@ -589,7 +582,7 @@ test('thinking depth changes without a restart; the owner\'s choice wins', async
 
 test('the limit: Claude is asked to wrap up, and stopped when it does not', async (t) => {
   const { s, go } = modern(t, [{ match: 'IGNORES_LIMIT', wait: true }, { match: 'obeys', wait: true }]);
-  s.workLimit = () => new models.WorkLimit({ minutes: 0.005, lines: 1000 }); // 0.3 s
+  s.workLimit = () => new models.WorkLimit({ minutes: 0.005, quietMinutes: 0, lines: 1000 }); // 0.3 s
   s.limitTick = 20;
   s.limitGrace = 100;
   go('IGNORES_LIMIT');

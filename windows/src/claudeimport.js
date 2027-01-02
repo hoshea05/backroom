@@ -202,7 +202,7 @@ function createClaudeImport(paths, sessionIndex) {
 
   function assign(projects) {
     const cache = readJson(cacheFile, {});
-    const blocked = paths.blockedRoots();
+    const blocked = paths.blockedFolders();
     const withEscaped = (list) => {
       const out = new Set();
       for (const v of list) {

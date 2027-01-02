@@ -29,6 +29,13 @@ class IncognitoFiles {
     fs.mkdirSync(this.folder, { recursive: true, mode: 0o700 });
   }
 
+  // Pictures opened in another app need a file. It goes with this session and not with another one.
+  pictureFolder() {
+    const dir = path.join(this.folder, 'pictures');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    return dir;
+  }
+
   // Claude Code keeps long outputs next to its transcripts and says where. It removes them when
   // it ends, but not when it is killed.
   noteOutput(result) {
@@ -50,15 +57,6 @@ class IncognitoFiles {
   }
 }
 
-// Pictures opened in another app need a file.
-function pictureFolder() {
-  const dir = path.join(os.tmpdir(), PREFIX + 'pictures');
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return dir;
-}
-
-const removePictures = () => removeFolder(path.join(os.tmpdir(), PREFIX + 'pictures'));
-
 // At launch and when Backroom quits: no incognito session is open.
 function removeAll() {
   try {
@@ -66,4 +64,4 @@ function removeAll() {
   } catch {}
 }
 
-module.exports = { IncognitoFiles, pictureFolder, removePictures, removeAll };
+module.exports = { IncognitoFiles, removeAll };

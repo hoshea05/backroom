@@ -2,8 +2,9 @@
 // The git commands behind tasks: every task works in its own worktree and branch, so tasks and
 // the project folder never overwrite each other. Backroom runs git itself instead of using
 // Claude Code's `--worktree`, which always starts from the remote's default branch.
-// Nothing here deletes a branch, forces a removal or touches the project folder's files, except
-// a merge, which git itself refuses when files are in the way. Mirrors GitWorktree.swift.
+// Nothing here forces a removal or touches the project folder's files, except a merge, which git
+// itself refuses when files are in the way. Only `deleteBranch` deletes a branch: a merged task's
+// own, once the base branch has all of it. Mirrors GitWorktree.swift.
 
 const fs = require('fs');
 const os = require('os');
@@ -129,6 +130,28 @@ function isWorktree(worktree) {
   } catch {
     return false;
   }
+}
+
+// Where new work starts, and which other branches have something newer. null without a repository.
+async function baseNews(dir, base) {
+  const fields = ['refname', 'refname:short', 'committerdate:unix', 'committerdate:short', 'subject'].map((f) => `%(${f})`).join('%09');
+  const list = await run(['for-each-ref', '--sort=-committerdate', '--format=' + fields, 'refs/heads', 'refs/remotes'], dir);
+  if (!list.ok) return null;
+  const refs = list.out.split('\n').filter(Boolean).map((l) => {
+    const [ref, name, time, day, ...subject] = l.split('\t');
+    return { ref, name, time: Number(time) || 0, day, subject: subject.join('\t') };
+  });
+  const current = await line(['symbolic-ref', '--short', '-q', 'HEAD'], dir);
+  const start = [base, current].filter(Boolean).map((n) => refs.find((r) => r.ref === 'refs/heads/' + n)).find(Boolean);
+  if (!start) return null;
+  const newer = [];
+  // Only the newest few: an old repository can have hundreds.
+  for (const r of refs.slice(0, 12)) {
+    if (newer.length >= 3 || r === start || r.time <= start.time || r.name.startsWith('backroom/') || r.ref.endsWith('/HEAD')) continue;
+    const more = Number(await line(['rev-list', '--count', `${start.ref}..${r.ref}`], dir)) || 0;
+    if (more) newer.push(`${r.name} (${r.day}, ${more} commits that are not in ${start.name})`);
+  }
+  return `New work starts from ${start.name}, last commit ${start.day}: ${start.subject.slice(0, 100)}.${newer.length ? ` Newer branches: ${newer.join('; ')}.` : ''}`;
 }
 
 // MARK: Creating
@@ -347,6 +370,25 @@ async function merge(worktree, { base, message, repo }) {
   return { merged: commit };
 }
 
+// Deletes a task's branch after its work is on `base`. Only Backroom's own branches (`backroom/…`),
+// never one that is checked out, and only when merging it into `base` again would change nothing: a
+// task becomes one new commit, so git's own `branch -d` cannot tell. Throws, and leaves the branch,
+// when anything is not sure.
+async function deleteBranch(branch, base, repo) {
+  if (!branch.startsWith('backroom/')) throw new Error(`${branch} is not a branch of a Backroom task.`);
+  const ref = 'refs/heads/' + branch;
+  const open = (await value(['worktree', 'list', '--porcelain'], repo)).split(/\r?\n/);
+  if (open.includes('branch ' + ref)) throw new Error(`${branch} is still checked out.`);
+  const tip = await value(['rev-parse', '--verify', ref], repo);
+  const onto = await value(['rev-parse', '--verify', 'refs/heads/' + base], repo);
+  const combined = await run(['merge-tree', '--write-tree', '--no-messages', onto, tip], repo);
+  if (!combined.ok || (await value(['rev-parse', onto + '^{tree}'], repo)) !== combined.out.trim()) {
+    throw new Error(`${branch} has changes that are not in ${base}.`);
+  }
+  // Only if it is still at the commit that was looked at.
+  await value(['update-ref', '-d', ref, tip], repo);
+}
+
 // MARK: Auto mode
 
 const GIT = String.raw`\bgit(?:\.exe)?(?:\s+(?:-[cC]\s+\S+|--?[A-Za-z][\w-]*(?:=\S+)?))*\s+`;
@@ -375,6 +417,8 @@ module.exports = {
   run,
   inspect,
   isRepository,
+  baseNews,
+  deleteBranch,
   branchExists,
   isWorktree,
   add,

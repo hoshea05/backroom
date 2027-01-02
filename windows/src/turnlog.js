@@ -49,7 +49,7 @@ function readLine(line) {
 class TurnLog {
   constructor(configDir) {
     this.folder = path.join(configDir, 'backroom-turns');
-    this.onChange = null;
+    this.listeners = new Set();
   }
 
   file(month) {
@@ -66,7 +66,7 @@ class TurnLog {
     } catch {
       return; // no record is worth stopping a turn for
     }
-    if (this.onChange) this.onChange();
+    for (const tell of this.listeners) tell();
   }
 
   // The records that ended in a month, oldest first. A line that cannot be read is left out.

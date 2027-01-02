@@ -1,14 +1,13 @@
 'use strict';
 // Providers, key storage, balance, one-shot provider calls, titles, hand-off notes, Auto mode.
-// Mirrors Sources/Backroom/Providers.swift, ProviderCall.swift, AutoJudge.swift.
+// Mirrors Providers.swift and ProviderCall.swift; the rules of Auto mode are in autojudge.js.
 
-const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { EDIT_TOOLS, pricingCost, pricingMultiplier } = require('./models');
+const { USUAL, pricingCost, pricingMultiplier } = require('./models');
 const { readSaved, readJson, writeJson } = require('./jsonfile');
 const sessions = require('./sessions');
-const { sharedRepoRisk } = require('./worktree');
+const { autoJudge: judge } = require('./autojudge');
 
 function newId() {
   return crypto.randomUUID().toUpperCase();
@@ -69,9 +68,9 @@ function needsKey(provider) {
 }
 
 // What `usage` (tokens per model, as Claude Code reports them) costs right now. Also goes into the
-// log behind "how long the balance lasts", which is only about DeepSeek's, and into the record of
-// every turn. `source` says who it belongs to: { kind, start, project, session }, see turnlog.js.
-function charge(provider, usage, source, { usageLog, turnLog } = {}) {
+// record of every turn, from which outlook.js tells how long the balance lasts. `source` says who it
+// belongs to: { kind, start, project, session }, see turnlog.js.
+function charge(provider, usage, source, { turnLog } = {}) {
   const now = Date.now();
   const rate = provider.offPeakHalfPrice ? pricingMultiplier(now) : 1;
   const use = Object.keys(usage)
@@ -89,7 +88,6 @@ function charge(provider, usage, source, { usageLog, turnLog } = {}) {
     .filter((u) => u.miss + u.hit + u.out > 0);
   const cost = use.reduce((sum, u) => sum + u.cost, 0);
   const deepSeek = String(provider.baseURL || '').includes('api.deepseek.com');
-  if (usageLog && deepSeek) usageLog.add(cost);
   if (turnLog) turnLog.add({ ...source, start: Math.min(source.start, now), end: now, provider: provider.name, deepSeek, use });
   return cost;
 }
@@ -331,127 +329,18 @@ not the people. No quotes, no trailing punctuation, no emoji. Reply with the tit
   return [...t].slice(0, 40).join('');
 }
 
-// Backroom's Auto mode: ask the provider's fast model whether a tool request is low-risk.
-const READ_ONLY_TOOLS = new Set([
-  'Read', 'Glob', 'Grep', 'LS', 'TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'ToolSearch', 'Skill', 'Agent', 'Task',
-]);
-
-function realOrResolved(p) {
-  const abs = path.resolve(p);
-  let cur = abs;
-  const tail = [];
-  for (let i = 0; i < 64; i++) {
-    try {
-      const real = fs.realpathSync.native(cur);
-      return tail.length ? path.join(real, ...tail.reverse()) : real;
-    } catch {
-      const parent = path.dirname(cur);
-      if (parent === cur) return abs;
-      tail.push(path.basename(cur));
-      cur = parent;
-    }
-  }
-  return abs;
-}
-
-function insideProject(file, project, home) {
-  if (!file || !project) return false;
-  const norm = (x) => String(x || '').replace(/\\/g, '/').replace(/\/+$/, '');
-  let f = norm(realOrResolved(file));
-  let p = norm(realOrResolved(project));
-  let h = norm(realOrResolved(home));
-  if (process.platform === 'win32') {
-    f = f.toLowerCase();
-    p = p.toLowerCase();
-    h = h.toLowerCase();
-  }
-  if (p === h) return false;
-  return f.startsWith(p + '/');
-}
-
-function samePath(a, b) {
-  const x = path.resolve(a);
-  const y = path.resolve(b);
-  return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y;
-}
-
-// `task`: the conversation works in a task's worktree (see taskstore.js).
-// `allowedFile`: the one file the project's chat may write; changes are for tasks.
-async function autoJudge({ tool, input, project, provider, home, keyStore, task = null, allowedFile = null }, deps = {}) {
-  if (READ_ONLY_TOOLS.has(tool)) return { allow: true, reason: 'read-only' };
-  if (EDIT_TOOLS.has(tool)) {
-    const f = (input && (input.file_path || input.notebook_path)) || '';
-    if (allowedFile) {
-      return f && samePath(f, allowedFile)
-        ? { allow: true, reason: "the project's setup" }
-        : { allow: false, reason: 'changes to files belong in a task' };
-    }
-    return insideProject(f, project, home)
-      ? { allow: true, reason: 'edit inside the project' }
-      : { allow: false, reason: 'edits a file outside the project' };
-  }
-  if (tool === 'ExitPlanMode') return { allow: false, reason: 'plan needs your approval' };
-  const risk = task && input && typeof input.command === 'string' ? sharedRepoRisk(input.command) : null;
-  if (risk) return { allow: false, reason: risk };
-  return askJudge({ tool, input, project, provider, keyStore, task }, deps);
-}
-
-// How much thought a request needs. Costs a tiny call; without a clear answer it is "low".
+// Whether a request needs the most thought there is. Costs a tiny call; without a clear answer it
+// gets the usual depth.
 async function judgeDepth(text, provider, keyStore, deps = {}) {
-  if ([...text].length < 6 || text.startsWith('/')) return 'low';
+  if ([...text].length < 6 || text.startsWith('/')) return USUAL;
   const system = `You rate one message an owner sends to a coding agent. Reply with one word only.
 high = hard to get right: a bug with an unclear cause, a design with real trade-offs, concurrency, security, data
 migration, or a change across many files. low = everything else: questions, small or ordinary changes, running something.`;
   const answer = await providerCall(provider, keyStore, { job: 'depth', system, user: text.slice(0, 4000), maxTokens: 5, timeout: 8 }, deps);
-  return answer && answer.toLowerCase().startsWith('high') ? 'high' : 'low';
+  return answer && answer.toLowerCase().startsWith('high') ? 'max' : USUAL;
 }
 
-async function askJudge({ tool, input, project, provider, keyStore, task }, deps) {
-  const fail = { allow: false, reason: 'safety check unavailable' };
-  let action = '{}';
-  try {
-    action = JSON.stringify(input || {});
-  } catch {
-    action = '{}';
-  }
-  const where = process.platform === 'win32' ? "owner's Windows PC" : "owner's Mac";
-  // A task's agent works beside the owner's checkout and other tasks, in one repository.
-  const taskRule = task
-    ? `
-
-The project folder is a git worktree for one task, on branch ${task.branch}. Also ASK for any command that
-writes to, deletes in, or runs git changes in the owner's checkout ${task.repo}, or that switches to,
-changes or merges into another branch. Reading there is allowed.
-`
-    : '';
-  const system = `You are a strict safety gate for a coding agent on the ${where}. Project folder: ${project}
-ALLOW only clearly low-risk, reversible, local actions: reading or listing files; builds, tests,
-linters and formatters; git status/diff/log/add/commit/branch/checkout/stash; running the project's
-own local scripts that do not upload; creating or editing files inside the project folder.
-ASK for anything else, including: git push or any remote change; network uploads or sending data out
-(curl/wget POST, scp, rsync to remote); deleting or moving files outside the project or recursively
-with wildcards; sudo; installing global packages; touching keychains, ~/.ssh, credentials, tokens or
-.env files; App Store / TestFlight / release scripts; changing system settings; killing processes
-that are not the agent's own; anything you are unsure about.${taskRule}
-Reply with JSON only: {"decision":"allow"|"ask","reason":"<max 12 words>"}`;
-  const text = await providerCall(
-    provider,
-    keyStore,
-    { job: 'check', system, user: `Tool: ${tool}\nInput: ${action}` },
-    deps
-  );
-  if (!text) return fail;
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  if (start < 0 || end < start) return fail;
-  try {
-    const j = JSON.parse(text.slice(start, end + 1));
-    if (typeof j.decision !== 'string') return fail;
-    return { allow: j.decision === 'allow', reason: typeof j.reason === 'string' ? j.reason : '' };
-  } catch {
-    return fail;
-  }
-}
+const autoJudge = (ask, deps) => judge(ask, providerCall, deps);
 
 module.exports = {
   deepSeek,
@@ -469,5 +358,4 @@ module.exports = {
   makeTitle,
   autoJudge,
   judgeDepth,
-  insideProject,
 };

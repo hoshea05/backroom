@@ -1,6 +1,6 @@
 'use strict';
-// A task: the bar above its conversation, what is in the way of it, its plan, and the questions
-// before it is merged or discarded. Mirrors TaskView.swift, PlanCard.swift and MergeSheet.
+// A task: the bar above its conversation, what is in the way of it, and the questions before it is
+// merged or discarded. Mirrors TaskPane.swift, TaskHeader.swift and MergeSheet.
 
 function button(doName, id, label, { primary = false, help = '', disabled = false, data = '' } = {}) {
   return `<button type="button" class="${primary ? 'primary-btn' : 'plain-btn bordered'}" data-do="${doName}" data-id="${esc(id)}" ${data} title="${esc(help)}" ${disabled ? 'disabled' : ''}>${label}</button>`;
@@ -10,14 +10,14 @@ function button(doName, id, label, { primary = false, help = '', disabled = fals
 
 // { title, detail, log, working, buttons } while the task has no conversation to show; null when it has.
 function taskMessage(t) {
-  const back = button('openChat', t.id, 'Back to chat', { primary: true });
+  const back = button('closeThread', t.id, 'Back', { primary: true });
   const forget = button('forgetTask', t.id, 'Remove from list');
   const discard = button('discard', t.id, 'Discard…');
   if (t.busy) return { title: t.open ? 'Closing the task…' : 'Reopening the task…', working: true };
   if (t.phase === 'merged') {
     return {
       title: `Merged into ${t.baseBranch}`,
-      detail: `One commit, ${t.mergedCommit.slice(0, 7)}: ${t.title}. Nothing was pushed. The single steps are still on the branch ${t.branch}.`,
+      detail: `One commit, ${t.mergedCommit.slice(0, 7)}: ${t.title}. Nothing was pushed.`,
       buttons: back + forget,
     };
   }
@@ -26,6 +26,15 @@ function taskMessage(t) {
       title: t.answered ? 'Done, no files changed' : 'This task is closed',
       detail: `Its work is on the branch ${t.branch}. Reopen it to continue the conversation.`,
       buttons: button('reopenTask', t.id, 'Reopen', { primary: true }) + forget,
+    };
+  }
+  if (t.state === 'proHold') {
+    const p = activeProvider();
+    const range = pure.proCostRange(p);
+    return {
+      title: 'Triage chose the Pro model for this task',
+      detail: `${pure.proName(p)} costs ${range ? `about ${range}` : 'much more than'} the main model (${pure.mainName(p)}) per token (half price off-peak). Start it on the main model, or allow Pro. You can change it later in this thread's … menu.`,
+      buttons: button('proHold', t.id, 'Start on Main', { primary: true }) + button('proHold', t.id, 'Start on Pro', { data: 'data-pro="1"' }) + discard,
     };
   }
   if (t.state === 'waiting') {
@@ -68,18 +77,41 @@ function messageHtml({ title, detail, log, working, buttons }) {
 
 // ---------- Above the conversation ----------
 
-function taskHeadHtml(t) {
+function backHtml() {
+  const others = taskGroups(activeProject().id).needsYou.filter((x) => x.id !== S.selection.id).length;
+  const help = `Back to the ${S.threadFromBoard ? 'board' : 'threads'}${others ? `. ${others === 1 ? '1 other needs' : `${others} others need`} you.` : ''}`;
+  return `<button type="button" class="icon-btn back" data-do="closeThread" title="${help}" aria-label="Back">${icon('chevronLeft', 15)}${others ? `<span class="tb-count">${others}</span>` : ''}</button>`;
+}
+
+const fullHtml = () =>
+  `<button type="button" class="icon-btn" data-do="threadFull" title="${S.threadFull ? 'Show the chat beside it' : 'Use the whole window'}">${icon(S.threadFull ? 'shrink' : 'expand', 14)}</button>`;
+
+const canMerge = (t) => !!t.changes && t.changes.files > 0 && !['working', 'needsYou'].includes(t.state);
+
+function taskHeadHtml(p, t) {
   const c = t.changes;
-  const changed = c && c.files > 0;
-  const counts = changed && !ui.showChanges ? diffHtml(c.added, c.deleted) : '';
-  return `<div class="chat-head">
-    <button type="button" class="plain-btn back" data-do="openChat" title="Back to the project's chat">${icon('chevronLeft', 13)}<span>Chat</span></button>
-    <div class="head-title" title="${esc(`${t.request}\n\n${roleName(t.role)}, on ${t.branch} from ${t.baseBranch}`)}"><div class="head-name">${esc(t.title)}</div>
-      <div class="head-state">${dot(t.state, t.unread, t.label)}<span>${esc(t.label)}</span></div></div>
-    ${t.state === 'interrupted' ? button('continueTask', t.id, 'Continue', { primary: true, help: 'Backroom or Claude Code stopped in the middle of the work' }) : ''}
-    <button type="button" class="plain-btn bordered" data-do="toggleChanges" title="See what this task changed, file by file (Ctrl+Shift+D)">${ui.showChanges ? 'Conversation' : 'Changes'}${counts}</button>
-    ${button('merge', t.id, 'Merge…', { disabled: !changed || ['working', 'needsYou'].includes(t.state), help: `Put the changes on ${t.baseBranch} as one commit` })}
-    ${button('discard', t.id, 'Discard…')}</div>`;
+  const counts = c && c.files > 0 && !p.showChanges ? diffHtml(c.added, c.deleted) : '';
+  const ratio = pure.proCostRange(activeProvider());
+  const quiet = taskMessage(t); // what it says below has the buttons
+  let actions = '';
+  if (t.pro && t.open) {
+    actions += `<span class="pro-badge" title="${esc(`The Pro model costs ${ratio ? `about ${ratio}` : 'much more than'} the main model per token (half price off-peak). Pick Main or Auto in the thread's … menu to stop using Pro.`)}">Pro${ratio ? ` ~${ratio}` : ''}</span>`;
+  }
+  if (!quiet) {
+    if (t.state === 'interrupted') actions += button('continueTask', t.id, 'Continue', { primary: true, help: 'Backroom or Claude Code stopped in the middle of the work' });
+    actions += `<button type="button" class="plain-btn bordered" data-do="toggleChanges" title="See what this task changed, file by file (Ctrl+Shift+D)">${p.showChanges ? 'Conversation' : 'Changes'}${counts}</button>`;
+    if (canMerge(t)) actions += button('mergeTask', t.id, 'Merge', { primary: true, help: `Put the changes on ${t.baseBranch} as one commit` });
+  }
+  const more = t.open ? `<button type="button" class="icon-btn" data-do="threadMore" data-id="${esc(t.id)}" title="Model, merge with a message, discard" aria-label="More">${icon('more', 16)}</button>` : '';
+  return `<div class="chat-head thread-bar">${backHtml()}
+    <div class="head-title" title="${esc(`${t.label} · ${t.title}\n${roleName(t.role)}, on ${t.branch} from ${t.baseBranch}`)}"><div class="head-name">${esc(t.title)}</div>
+      <div class="head-state">${dot(t.state, true, t.label)}<span>${esc(t.busy ? 'One moment…' : t.label)}</span></div></div>
+    <div class="head-actions">${actions}</div><div class="head-tools">${fullHtml()}${more}</div></div>`;
+}
+
+// A conversation that is no task.
+function chatHeadHtml() {
+  return `<div class="chat-head thread-bar">${backHtml()}<div class="head-title"><div class="head-name">${esc(S.info ? S.info.title : 'New separate chat')}</div><div class="head-state">Works in the project folder itself</div></div><div class="head-tools">${fullHtml()}</div></div>`;
 }
 
 function setupBarHtml() {
@@ -94,96 +126,42 @@ function setupBarHtml() {
 function incognitoHeadHtml() {
   return `<div class="chat-head" title="Claude does not use or write memory here. Files it changes stay changed, the messages still go to the provider, and the cost counts as usual.">
     ${icon('eyeOff', 15)}<span class="bold">Incognito</span><span class="head-title secondary">Not saved, and gone when you end it or quit Backroom</span>
-    ${button('endIncognito', S.selection.token, 'End', { help: 'End this session. Its messages cannot be brought back.' })}</div>`;
+    <span class="spacer"></span>${button('endIncognito', S.selection.token, 'End', { help: 'End this session. Its messages cannot be brought back.' })}</div>`;
 }
 
-function renderChatHead() {
-  const t = shownTask();
+function renderChatHead(p) {
   let html = '';
-  if (t) html = taskHeadHtml(t);
-  else if (S.isTriage) html = setupBarHtml();
-  else if (S.selection && S.selection.kind === 'incognito') html = incognitoHeadHtml();
-  setHtml($('chat-head'), html);
-}
-
-// ---------- The plan ----------
-
-// Above the input of a task: its plan, the part that runs, or what the last part did.
-function planCardHtml(t) {
-  const plan = t.plan;
-  const name = `Part ${plan.current + 1} of ${plan.parts.length}`;
-  const part = plan.parts[plan.current];
-  const check = (S.team && S.team.setup.check) || '';
-  const line = (text, right = '') => `<div class="plan-line">${spin(false)}<span class="ellipsis">${esc(text)}</span><span class="spacer"></span>${right}</div>`;
-  if (t.checking) return line(plan.state === 'working' ? `${name}: looking at the result${check ? ` and running ${check}` : ''}…` : 'One moment…');
-  if (session.isThinking) {
-    if (plan.state !== 'working' || !part) return '';
-    const used = `${Math.floor(session.stretchSeconds / 60)} of ${S.prefs.partMinutes} min · ${session.stretchLines} of ${S.prefs.partLines} lines`;
-    return line(`${name}: ${part.title}`, `<span class="secondary small mono-num" title="Then it checks its own work">${esc(used)}</span>`);
-  }
-  if (plan.state === 'proposed') return proposalHtml(t, plan);
-  if (plan.state === 'review') return reviewHtml(t, plan, name, check);
-  return `<div class="plan-line"><span>${name} was interrupted.</span><span class="spacer"></span>${button('reviewPart', t.id, 'See what it did')}</div>`;
-}
-
-function proposalHtml(t, plan) {
-  const title = plan.undone ? `Part ${plan.current + 1} is undone` : plan.current === 0 ? 'Plan' : 'New plan for the rest';
-  const rows = plan.parts.map((p, i) => {
-    const finished = i < plan.current;
-    const files = !finished && p.files.length ? `<span class="plan-files mono" title="${esc(p.files.join('\n'))}">${esc(p.files.join(', '))}</span>` : '';
-    return `<div class="plan-row" title="${esc(p.done)}"><span class="plan-no">${finished ? `<span class="green">${icon('check', 12)}</span>` : i + 1}</span>
-      <span class="plan-text"><span class="${finished ? 'secondary' : ''}">${esc(p.title)}</span>${files}</span>
-      ${!finished && p.effort !== 'low' ? '<span class="secondary small" title="The agent expects this part to be hard">thinks more</span>' : ''}</div>`;
-  });
-  const start = plan.current === 0 && !plan.undone ? 'Start' : `Start part ${plan.current + 1}`;
-  return `<div class="plan-title">${title}</div><div class="plan-rows">${rows.join('')}</div>
-    <div class="plan-buttons">${button('startPart', t.id, start, { primary: true })}<span class="secondary small">Or write below what should be different.</span></div>`;
-}
-
-function reviewHtml(t, plan, name, check) {
-  const r = plan.result;
-  const last = plan.current >= plan.parts.length - 1;
-  const next = plan.parts[plan.current + 1];
-  let html = `<div class="plan-title">${esc(r && r.stopped ? `${name} stopped: ${r.stopped}` : `${name} is finished`)}</div>`;
-  if (r) {
-    html += `<div class="plan-line"><span>${r.files === 0 ? 'No files changed' : `${count(r.files, 'file')} changed`}</span>${diffHtml(r.added, r.deleted)}</div>`;
-    if (r.check) {
-      const open = ui.openRows.has('check-' + t.id);
-      const label = r.check.ok ? 'Check passed' : plan.failures > 1 ? `Check failed ${plan.failures} times` : 'Check failed';
-      html += `<button type="button" class="plan-check" data-do="toggleCheck" data-id="${esc(t.id)}"><span class="${r.check.ok ? 'green' : 'red'}">${icon(r.check.ok ? 'checkCircle' : 'xCircle', 14)}</span>
-        <span>${label}</span><span class="secondary small mono ellipsis">${esc(r.check.command)}</span>${icon(open ? 'chevronDown' : 'chevronRight', 11)}</button>`;
-      if (open) html += `<pre class="page-log mono short">${esc(r.check.output)}</pre>`;
-    } else if (r.files > 0) {
-      html += `<div class="secondary small">${check ? 'The check did not run.' : "Not checked: this project has no check command. Add one on the project's page."}</div>`;
-    }
-    if (r.outside && r.outside.length) html += `<div class="plan-line small orange" title="${esc(r.outside.join('\n'))}">${icon('alert', 13)}<span>${esc('Not in the plan: ' + r.outside.join(', '))}</span></div>`;
-  }
-  let buttons;
-  if (r && r.stopped) buttons = button('resumePart', t.id, 'Go on with this part', { primary: true }) + (last ? '' : button('startPart', t.id, 'Next part'));
-  else if (last) buttons = button('merge', t.id, 'Merge…', { primary: true, disabled: !(t.changes && t.changes.files) });
-  else buttons = button('startPart', t.id, 'Continue', { primary: true, help: 'Next: ' + next.title });
-  if (!ui.showChanges) buttons += button('toggleChanges', t.id, 'Look at the changes');
-  if (r && r.files > 0) {
-    buttons += button('undoPart', t.id, 'Undo this part', { help: "Puts the files back as they were before this part. The undone work stays in the task's branch." });
-  }
-  const hint = last ? 'That was the last part. You can also write below what should be different.' : `Next: ${next.title}. Or write below what should be different.`;
-  return `${html}<div class="plan-buttons">${buttons}</div><div class="secondary small">${esc(hint)}</div>`;
+  if (p.task) html = taskHeadHtml(p, p.task);
+  else if (p === panes.panel) html = chatHeadHtml();
+  else if (p.isTriage) html = setupBarHtml();
+  else if (p.kind === 'incognito') html = incognitoHeadHtml();
+  setHtml(p.els.head, html);
 }
 
 Object.assign(DO, {
-  toggleChanges: () => showChanges(!ui.showChanges),
+  closeThread: () => act('closeThread'),
+  threadFull: () => act('setThreadFull', !S.threadFull),
+  threadMore: ({ id }, el) => {
+    const r = el.getBoundingClientRect();
+    showMenu(r.right - 200, r.bottom + 4, threadItems(taskOf(id)));
+  },
+  toggleChanges: () => showChanges(!panes.panel.showChanges),
   forgetTask: ({ id }) => act('forgetTask', id),
   reopenTask: ({ id }) => actOrSay('reopenTask', id),
   discard: ({ id }) => askDiscard(id),
-  startPart: ({ id }) => act('startPart', id),
-  resumePart: ({ id }) => act('resumePart', id),
-  undoPart: ({ id }) => act('undoPart', id),
-  reviewPart: ({ id }) => act('reviewPart', id),
-  toggleCheck: ({ id }) => {
-    if (!ui.openRows.delete('check-' + id)) ui.openRows.add('check-' + id);
-    renderCards();
-  },
 });
+
+function threadItems(t) {
+  const p = activeProvider();
+  const items = [];
+  if (pure.canUsePro(p)) {
+    const ratio = pure.proCostRange(p);
+    const help = `Model for this task: Auto is ${pure.mainName(p)}, also for hard work. Pro is ${pure.proName(p)}. Pro costs ${ratio ? `about ${ratio}` : 'much more than'} the main model per token; pick Main or Auto to stop using Pro. Main or Pro pins it; a change applies from the next turn.`;
+    items.push(modelItem(t.model, help, (choice) => act('setTaskModel', { id: t.id, choice })));
+  }
+  items.push({ label: 'Merge with a message…', disabled: !canMerge(t), onClick: () => openMerge(t.id) }, { separator: true }, { label: 'Discard…', danger: true, onClick: () => askDiscard(t.id) });
+  return items;
+}
 
 // ---------- Before it is closed ----------
 
@@ -198,6 +176,12 @@ function discardHtml(m) {
     <div class="modal-footer"><span class="spacer"></span><button type="button" class="plain-btn" data-modal="close">Cancel</button><button type="button" class="primary-btn danger" data-do="discardNow" data-id="${esc(m.id)}">Discard task</button></div></div>`;
 }
 
+// A session that is saved nowhere has something in it.
+function endIncognitoHtml(m) {
+  return `<div class="modal small-modal"><div class="modal-body"><div class="modal-title">End this incognito session?</div><div class="alert-text secondary">Its messages are not saved and cannot be brought back.</div></div>
+    <div class="modal-footer"><span class="spacer"></span><button type="button" class="plain-btn" data-modal="close">Cancel</button><button type="button" class="primary-btn danger" data-do="endIncognitoNow" data-id="${esc(m.token)}">End session</button></div></div>`;
+}
+
 DO.discardNow = ({ id }) => {
   closeModal();
   act('discardTask', id);
@@ -205,7 +189,7 @@ DO.discardNow = ({ id }) => {
 
 function openMerge(id) {
   const t = taskOf(id);
-  if (t) openModal({ type: 'merge', id, message: t.title, working: false, conflicts: [], problem: '' });
+  if (t) openModal({ type: 'merge', id, message: t.commit || t.title, working: false, conflicts: [], problem: '' });
 }
 
 // Confirms a merge, and says what is in the way when git cannot do it.
@@ -216,7 +200,7 @@ function mergeHtml(m) {
   const body = conflicts
     ? `<div class="alert-text secondary">Both changed the same lines in these files. Nothing was merged. The agent can combine both sides in the task; then merge again.</div>
        <pre class="page-log mono short">${esc(m.conflicts.slice(0, 12).join('\n') + (m.conflicts.length > 12 ? '\n…' : ''))}</pre>`
-    : `<div class="alert-text secondary">All changes of this task become one commit on ${esc(t.baseBranch)}. The task closes and its folder is removed; its branch stays. Nothing is pushed.</div>
+    : `<div class="alert-text secondary">All changes of this task become one commit on ${esc(t.baseBranch)}. The task closes, and its folder and branch are removed. Nothing is pushed.</div>
        <textarea id="merge-message" class="text-input" rows="2" placeholder="Commit message" ${off}>${esc(m.message)}</textarea>`;
   const go = conflicts
     ? `<button type="button" class="primary-btn" data-do="resolveConflicts" ${off}>Let the agent resolve it</button>`

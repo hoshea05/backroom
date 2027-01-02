@@ -7,22 +7,31 @@ const crypto = require('crypto');
 const { EventEmitter } = require('events');
 const { createSessionIndex } = require('./sessions');
 const { createClaudeImport } = require('./claudeimport');
-const { UsageLog } = require('./usage');
+const outlook = require('./outlook');
 const models = require('./models');
 const providers = require('./providers');
 const { ClaudeSession } = require('./session');
 const { readSaved, writeJson } = require('./jsonfile');
 const { ClaudeFlags, findClaude } = require('./proc');
-const { IncognitoFiles, removePictures, removeAll } = require('./incognito');
+const { IncognitoFiles, removeAll } = require('./incognito');
 const { TaskStore, isOpen } = require('./taskstore');
 const { TeamStore } = require('./team');
 const { languageName } = require('./coordinator');
-const { isRepository } = require('./worktree');
+const { isRepository, isWorktree } = require('./worktree');
+const { asModelChoice } = require('./modelchoice');
 const { TurnLog } = require('./turnlog');
 const { FOLLOW_PACE, followActions } = require('./storefollow');
 
+// How long the balance lasts is looked at again this long after a new charge, and this often without
+// one: "right now" ends by itself.
+const OUTLOOK_MS = { soon: 3000, tick: 5 * 60 * 1000 };
+// The balance is in view all the time.
+const BALANCE_MS = 3 * 60 * 1000;
+
 const GENERAL_ID = '00000000-0000-0000-0000-000000000001';
 
+// Settings the window only reads and writes.
+const PLAIN_PREFS = ['timelineSpan', 'timelineOpen', 'panelFolded', 'panelWidth', 'askBeforePro'];
 // Settings with a number, and what they may be.
 const LIMITS = { partMinutes: [2, 60], partLines: [50, 1000], partAgents: [0, 5], aloneMinutes: [5, 240] };
 
@@ -71,8 +80,11 @@ class AppStore extends EventEmitter {
     this.fetchImpl = deps.fetchImpl || globalThis.fetch;
     this.trashItem = deps.trashItem || null;
     this.sessionIndex = createSessionIndex(paths);
-    this.usageLog = new UsageLog(paths.configDir);
     this.turnLog = new TurnLog(paths.configDir);
+    this.turnLog.listeners.add(() => this.outlookSoon());
+    this.outlook = null;
+    // A picture on disk as { mediaType, data }; the app makes large ones smaller (see main.js).
+    this.readPicture = deps.readPicture;
     this.claudeImport = createClaudeImport(paths, this.sessionIndex);
     this.providerStore = new providers.ProviderStore(paths.configDir);
     this.flags = deps.flags || new ClaudeFlags();
@@ -98,10 +110,19 @@ class AppStore extends EventEmitter {
     this.balanceLoading = false;
     this.destroyed = false;
     this.lastActivity = new Map();
+    // Keys of conversations that have got their own id since: a click may still carry the old one.
+    this.renamed = new Map();
     // Conversations used since launch; they stay out of the history.
     this.recentChats = new Set();
     // Open incognito sessions, oldest first.
     this.incognito = [];
+    // What is shown beside the project's chat (see "The panel" below).
+    this.threadFromBoard = false;
+    this.threadFull = false;
+    this.sideChatOpen = false;
+    this.panelBehind = null;
+    this.lastGeneral = null;
+    this.loadSides();
 
     // Tasks (see storetasks.js).
     this.taskStore = new TaskStore(paths);
@@ -127,7 +148,14 @@ class AppStore extends EventEmitter {
     this.followed = new Map(); // what it last told about each task at work (see storefollow.js)
     this.followPace = { ...FOLLOW_PACE };
     this.triageUnread = new Set(); // projects where it said something by itself that the owner has not seen
+    this.handTrouble = new Map(); // what could not be handed out, for its next message
+    this.askedAgain = new Map(); // how often it was asked to write a block again
+    this.baseNews = new Map(); // where new work starts, and newer branches beside it
+    this.progress = new Map(); // see storeprogress.js
     this.boards = new Map(); // see storeboard.js
+    this.boardHanded = new Map(); // cards it was given and has not answered: item id -> the message
+    this.boardProblems = new Map();
+    this.boardChats = new Map();
     this.boardRefused = new Map(); // dates it gave without the owner's words, until it has been told
     // How long a task has to be at rest before it counts as ended (tests use less).
     this.reportDelay = 2000;
@@ -141,10 +169,12 @@ class AppStore extends EventEmitter {
     for (const p of this.projects) this.loadTeam(p.id);
     // Bypass has to be allowed in Settings first.
     if (this.modeRaw === models.PERMISSION_MODES.bypass.raw && !prefs.get('allowBypass')) prefs.set('permMode', models.PERMISSION_MODES.auto.raw);
-    // Start in the chat of the project used last.
-    const start = this.projects.find((p) => p.id === prefs.get('lastProject')) || this.projects[0];
-    this.selection = start ? this.chatSelection(start.id) : { kind: 'newTask', projectId: GENERAL_ID, token: crypto.randomUUID() };
     this.reloadClaude();
+    // Start where the owner was: in General's last conversation, or the chat of the project used last.
+    this.lastGeneral = this.savedGeneral();
+    const start = this.projects.find((p) => p.id === prefs.get('lastProject')) || this.projects[0];
+    if (prefs.get('lastProject') === GENERAL_ID && this.lastGeneral) this.selection = this.lastGeneral;
+    else this.selection = start ? this.chatSelection(start.id) : { kind: 'newTask', projectId: GENERAL_ID, token: crypto.randomUUID() };
   }
 
   // For the running app: asks which options Claude Code knows, clears what a crash left of
@@ -155,6 +185,9 @@ class AppStore extends EventEmitter {
     for (const t of this.tasks) if (t.phase === 'active') this.loadChanges(t.id);
     this.idleTimer = setInterval(() => this.stopIdle(Date.now() - IDLE_MS), 60000);
     this.watchTasks();
+    this.readOutlook();
+    this.outlookTimer = setInterval(() => this.readOutlook(), OUTLOOK_MS.tick);
+    this.balanceTimer = setInterval(() => this.refreshBalance(), BALANCE_MS);
     // What was cut off when Backroom was last closed.
     if (this.page !== GENERAL_ID) {
       this.ownerIsHere(this.page);
@@ -182,6 +215,23 @@ class AppStore extends EventEmitter {
     setTimeout(() => {
       if (!this.destroyed) fn();
     }, ms);
+  }
+
+  // MARK: How long the balance lasts
+
+  // Several turns can end at once; one look a few seconds later is enough.
+  outlookSoon() {
+    if (this.outlookWait) return;
+    this.outlookWait = setTimeout(() => {
+      this.outlookWait = null;
+      if (!this.destroyed) this.readOutlook();
+    }, OUTLOOK_MS.soon);
+    if (this.outlookWait.unref) this.outlookWait.unref();
+  }
+
+  readOutlook(now = Date.now()) {
+    this.outlook = outlook.outlookOf(this.turnLog.between(now - outlook.DAYS * 86400000, now + 60000), now);
+    this.emitState();
   }
 
   // One message for the owner, shown over the window.
@@ -261,11 +311,22 @@ class AppStore extends EventEmitter {
     this.emit('session', this.activeSessionState());
   }
 
+  // The project's chat, when it is in view beside what is selected.
+  emitChat() {
+    if (!this.destroyed) this.emit('chat', this.chatBesideState());
+  }
+
+  // Both conversations on screen.
+  emitViews() {
+    this.emitActiveSession();
+    this.emitChat();
+  }
+
   serializeState() {
     return {
       home: this.paths.home,
       configDir: this.paths.configDir,
-      blockedCount: this.paths.blockedRoots().length,
+      blockedCount: this.paths.blockedFolders().length,
       projects: this.allProjects,
       providers: this.providers,
       activeProviderId: this.activeProvider.id,
@@ -277,16 +338,15 @@ class AppStore extends EventEmitter {
         allowBypass: !!this.prefs.get('allowBypass'),
         autoCompact: this.prefs.get('autoCompact') || 'auto',
         textZoom: Number(this.prefs.get('textZoom')) || 1,
-        showDetails: !!this.prefs.get('showDetails'),
-        timelineSpan: this.prefs.get('timelineSpan'),
+        ...Object.fromEntries(PLAIN_PREFS.map((k) => [k, this.prefs.get(k)])),
         ...Object.fromEntries(Object.keys(LIMITS).map((k) => [k, this.prefs.get(k)])),
         slashCommands: this.prefs.get('slashCommands') || ['compact', 'clear', 'context', 'init'],
       },
       selection: this.selection,
       selectionKey: selKey(this.selection),
+      chatKey: selKey(this.chatBeside()),
       isTriage: this.isTriage(this.selection),
       info: this.info(this.selection),
-      question: this.isTriage(this.selection) ? this.taskQuestion(this.page) : null,
       away: this.ownerIsAway(this.page),
       chats: this.chatsOf(this.page),
       states: Object.fromEntries(this.allProjects.map((p) => [p.id, this.projectState(p.id)])),
@@ -300,11 +360,27 @@ class AppStore extends EventEmitter {
       team: this.page === GENERAL_ID ? null : this.teamView(this.page),
       triageUnread: this.triageUnread.has(this.page),
       board: this.board(this.page),
+      handed: this.handedCards(this.page),
+      boardProblem: this.boardProblems.get(this.page) || null,
+      progress: this.progressOf(this.page),
+      panel: this.panelShown,
+      panelFolded: !!this.prefs.get('panelFolded'),
+      threadFromBoard: this.threadFromBoard,
+      threadFull: this.threadFull,
+      sideChatOpen: this.sideChatOpen,
+      hasSideChat: this.hasSideChat(this.selection),
+      draftWaits: this.projects.filter((p) => this.teamDrafts[p.id]).map((p) => p.id),
       titling: [...this.titling],
       balances: this.balances,
       balanceLoading: this.balanceLoading,
-      pace: this.usageLog.dailyPace(),
+      outlook: this.balanceOutlook(),
     };
+  }
+
+  // { short, detail, low } for the balance in view; null while there is nothing to go by.
+  balanceOutlook() {
+    const balance = this.balances[this.activeProvider.id];
+    return balance && balance.cny ? outlook.outlookText(this.outlook, balance.cny) : null;
   }
 
   // The project the window shows.
@@ -318,9 +394,94 @@ class AppStore extends EventEmitter {
     return { key: selKey(this.selection), state: s ? s.serialize() : null };
   }
 
+  // The project's chat, while something else is selected beside it: { key, state }, or null.
+  chatBesideState() {
+    const sel = this.chatBeside();
+    const s = sel && this.sessionFor(sel);
+    return s ? { key: selKey(sel), state: s.serialize() } : { key: null, state: null };
+  }
+
+  // MARK: The panel
+
+  // Shown beside the project's chat: a task or a separate conversation. General has no chat of its
+  // own, so its conversations take the main place.
+  isThread(sel) {
+    if (!sel || sel.projectId === GENERAL_ID) return false;
+    return sel.kind === 'task' || (['session', 'claude', 'newTask'].includes(sel.kind) && !this.isTriage(sel));
+  }
+
+  // The project's chat when it is in view without being selected.
+  chatBeside() {
+    if (this.page === GENERAL_ID || this.isTriage(this.selection)) return null;
+    return this.threadFull && this.isThread(this.selection) ? null : this.chatSelection(this.page);
+  }
+
+  // It shows something other than the list of threads: that was asked for, so folding does not hide it.
+  get panelHasPage() {
+    return ['board', 'home'].includes((this.selection || {}).kind) || this.isThread(this.selection);
+  }
+
+  get panelShown() {
+    return !this.prefs.get('panelFolded') || this.panelHasPage;
+  }
+
+  // Folds the panel away, or brings it back with what it showed.
+  togglePanel() {
+    if (this.panelShown) {
+      this.panelBehind = this.panelHasPage ? this.selection : null;
+      this.prefs.set('panelFolded', true);
+      if (this.panelHasPage) this.openChat(this.page);
+    } else {
+      this.prefs.set('panelFolded', false);
+      const behind = this.panelBehind;
+      this.panelBehind = null;
+      if (behind && behind.projectId === this.page) this.select(behind);
+    }
+    this.emitState();
+  }
+
+  // The list of threads beside the chat, also when it was folded.
+  showThreads(projectId) {
+    this.prefs.set('panelFolded', false);
+    this.openChat(projectId);
+  }
+
+  // From a thread back to the list or the board it was opened from.
+  closeThread() {
+    if (this.threadFromBoard) this.select({ kind: 'board', projectId: this.page });
+    else this.showThreads(this.page);
+  }
+
+  setThreadFull(full) {
+    this.threadFull = !!full && this.isThread(this.selection);
+    if (!this.threadFull) this.triageUnread.delete(this.page);
+    this.emitState();
+    this.emitViews();
+  }
+
+  // Whether the selection is a conversation that is in view and can be asked about.
+  hasSideChat(sel) {
+    if (!sel) return false;
+    if (sel.kind === 'task') {
+      const t = this.task(sel.id);
+      return !!t && t.phase === 'active' && !this.taskBusy.has(t.id) && isWorktree(t.worktree);
+    }
+    return ['session', 'newTask', 'incognito'].includes(sel.kind);
+  }
+
+  // Turns to that conversation and opens its side chat, or closes it if it is open. Without `sel` it
+  // is the one in view.
+  toggleSideChat(sel = this.selection) {
+    if (!this.hasSideChat(sel)) return;
+    const open = !(this.sideChatOpen && selKey(sel) === selKey(this.selection));
+    if (selKey(sel) !== selKey(this.selection)) this.select(sel);
+    this.sideChatOpen = open;
+    this.emitState();
+  }
+
   pushAll() {
     this.emitState();
-    this.emitActiveSession();
+    this.emitViews();
     this.refreshBalance();
   }
 
@@ -351,7 +512,7 @@ class AppStore extends EventEmitter {
 
   // What the small calls of Backroom's own need.
   get callDeps() {
-    return { fetchImpl: this.fetchImpl, usageLog: this.usageLog, turnLog: this.turnLog };
+    return { fetchImpl: this.fetchImpl, turnLog: this.turnLog };
   }
 
   sessionOptions(project) {
@@ -361,7 +522,6 @@ class AppStore extends EventEmitter {
       prefs: this.prefs,
       keyStore: this.keyStore,
       sessionIndex: this.sessionIndex,
-      usageLog: this.usageLog,
       turnLog: this.turnLog,
       deps: this.sessionDeps,
     };
@@ -380,6 +540,8 @@ class AppStore extends EventEmitter {
       s.onEffortChange = (e) => this.sessionIndex.setEffort(s.sessionID, e);
       if (s.sessionID) s.restoreThinking(this.sessionIndex.thinking(s.sessionID));
       s.onThinkingChange = (v) => this.sessionIndex.setThinking(s.sessionID, v);
+      s.modelChoice = (s.sessionID && this.sessionIndex.modelChoice(s.sessionID)) || 'auto';
+      s.onModelChoiceChange = (choice) => this.sessionIndex.setModelChoice(s.sessionID, choice);
     }
     // Thinking depth: the owner's choice if there is one, else judged for each message.
     s.judgeDepth = (text) => {
@@ -393,9 +555,12 @@ class AppStore extends EventEmitter {
     this.sessions.set(selKey(sel), s);
     s.on('change', () => {
       if (this.selection && this.sessions.get(selKey(this.selection)) === s) this.emitActiveSession();
-      if (sel.kind === 'task') this.refreshTaskState(sel.id);
-      // Conversations change many times a second; the sidebar only hears about what it shows.
-      const now = `${s.pending.length}|${s.pending.length ? s.pending[0].id : ''}|${s.isThinking}|${s.activeRole || ''}`;
+      else if (!this.destroyed && this.sessions.get(selKey(this.chatBeside())) === s) this.emitChat();
+      const t = sel.kind === 'task' ? this.task(sel.id) : null;
+      if (t) this.refreshTaskState(t.id);
+      // Conversations change many times a second; the list of threads only hears about what it shows.
+      const line = t ? this.progressLine(t) : '';
+      const now = `${s.pending.length}|${s.pending.length ? s.pending[0].id : ''}|${s.isThinking}|${s.activeRole || ''}|${line}`;
       if (this.lastActivity.get(s) === now) return;
       this.lastActivity.set(s, now);
       this.emitState();
@@ -413,8 +578,10 @@ class AppStore extends EventEmitter {
     const lists = sel.kind === 'claude' ? this.claudeLists : this.sessionLists;
     const info = sel.kind === 'newTask' ? null : this.info(sel) || (lists[project.id] || []).find((x) => x.id === sel.id) || null;
     if (sel.kind === 'claude' && !info) return null;
-    const s = new ClaudeSession({ ...this.sessionOptions(project), resume: info, background: true });
+    // One from Claude Code is read-only until the owner continues it.
+    const s = new ClaudeSession({ ...this.sessionOptions(project), resume: info, imported: sel.kind === 'claude', background: true });
     this.wire(s);
+    if (info) this.attachSide(s, this.sideKeyOf.conversation(info.id));
     // Each conversation remembers its own Effort; a saved one wins, else the default.
     s.effort = models.asEffort(this.sessionIndex.efforts()[s.sessionID]) || this.effort;
     const triage = this.isTriage(sel);
@@ -455,15 +622,18 @@ class AppStore extends EventEmitter {
     };
     // The chat's answer to a report never came.
     if (triage) s.onBroken = () => this.reportTurns.delete(project.id);
+    if (triage) s.onUnqueued = (text) => this.takeBackMessage(project.id, text);
     this.attach(s, sel);
     return s;
   }
 
   // Claude Code has given a conversation its id; from now on it is a saved one.
   sessionStarted(s, projectId, sid) {
-    if (this.destroyed) return;
+    if (this.destroyed || s.imported) return;
     this.sessionIndex.setEffort(sid, s.effort);
     this.sessionIndex.setThinking(sid, s.fixedThinking);
+    this.sessionIndex.setModelChoice(sid, s.modelChoice);
+    if (!s.sideKey) this.attachSide(s, this.sideKeyOf.conversation(sid));
     this.recentChats.add(sid);
     const p = this.projects.find((x) => x.id === projectId);
     if (s.role === 'triage' && p && p.triageSession !== sid) {
@@ -478,12 +648,16 @@ class AppStore extends EventEmitter {
     this.sessions.set(selKey(sel), s);
     for (const key of before) {
       this.sessions.delete(key);
+      this.renamed.set(key, selKey(sel));
       if (key.startsWith('new:')) this.chatTokens.delete(key.slice(`new:${projectId}:`.length));
     }
     this.refresh(projectId);
     this.watchListing(s, projectId);
     if (shown) this.select(sel);
-    else this.emitState();
+    else {
+      this.emitState();
+      this.emitChat();
+    }
   }
 
   // A new session's transcript is written a moment after it starts; list it in the sidebar as soon
@@ -537,7 +711,6 @@ class AppStore extends EventEmitter {
     if (selKey(this.selection) === key) this.newTask(GENERAL_ID);
     else this.emitState();
     if (s) await s.endIncognito();
-    removePictures();
   }
 
   info(sel) {
@@ -549,27 +722,74 @@ class AppStore extends EventEmitter {
 
   select(sel) {
     if (!sel) return;
+    const before = this.selection;
     this.selection = { ...sel, projectId: sel.projectId || GENERAL_ID };
+    if (selKey(before) !== selKey(this.selection)) {
+      // A thread closes to where it was opened; a fresh one starts beside the chat.
+      if (!this.isThread(this.selection)) Object.assign(this, { threadFromBoard: false, threadFull: false });
+      else if (!this.isThread(before)) this.threadFromBoard = before.kind === 'board';
+      if (!this.hasSideChat(this.selection)) this.sideChatOpen = false;
+    }
+    if (this.page === GENERAL_ID) this.rememberGeneral();
     const live = this.sessions.get(selKey(this.selection));
     if (live) live.lastUsed = Date.now();
     this.prefs.set('lastProject', this.selection.projectId);
-    if (this.isTriage(this.selection)) this.triageUnread.delete(this.selection.projectId);
+    // The project's chat stays on screen beside its pages and threads.
+    if (!this.threadFull) this.triageUnread.delete(this.selection.projectId);
     if (sel.kind === 'task' && this.task(sel.id)) {
       this.updateTask(sel.id, { unread: false });
       this.loadChanges(sel.id);
     }
     this.emitState();
-    this.emitActiveSession();
+    this.emitViews();
   }
 
   newTask(projectId) {
     if (this.project(projectId)) this.select({ kind: 'newTask', projectId, token: crypto.randomUUID() });
   }
 
-  // Turns the whole window to a project.
+  // Turns the whole window to a project. General opens where the owner was there.
   openProject(id) {
     this.refresh(id);
-    this.startNew(id);
+    if (id === GENERAL_ID) this.openGeneral();
+    else this.openChat(id);
+  }
+
+  // Already there, it stays where it is. Else the conversation used last if it still exists, one that
+  // waits or is at work, or the newest; a new one only when there is none.
+  openGeneral() {
+    if (this.page === GENERAL_ID) {
+      this.emitState();
+      return;
+    }
+    const listed = this.conversations(GENERAL_ID).map((s) =>
+      s.fromClaude ? { kind: 'claude', projectId: GENERAL_ID, file: s.file } : { kind: 'session', projectId: GENERAL_ID, id: s.id }
+    );
+    const inState = (state) => listed.find((sel) => this.chatState(sel) === state);
+    const last = this.isGeneral(this.lastGeneral) ? this.lastGeneral : inState('needsYou') || inState('working') || listed[0];
+    if (last) this.select(last);
+    else this.newTask(GENERAL_ID);
+  }
+
+  // A conversation in General that still exists.
+  isGeneral(sel) {
+    if (!sel || sel.projectId !== GENERAL_ID) return false;
+    if (sel.kind === 'incognito') return this.incognito.includes(sel.token);
+    return this.sessions.has(selKey(sel)) || !!this.info(sel);
+  }
+
+  // Where General opens again, also after a restart. A new or an incognito one is not written down.
+  rememberGeneral() {
+    this.lastGeneral = this.selection;
+    const { kind, id, file } = this.selection;
+    this.prefs.set('lastGeneral', kind === 'session' ? { kind, id } : kind === 'claude' ? { kind, file } : null);
+  }
+
+  savedGeneral() {
+    const saved = this.prefs.get('lastGeneral');
+    const sel = saved && { ...saved, projectId: GENERAL_ID };
+    // Claude Code's own are listed a moment later.
+    return sel && (sel.kind === 'session' ? this.isGeneral(sel) : false) ? sel : null;
   }
 
   // Where new work begins: the project's chat. General has none and opens on a new conversation.
@@ -615,7 +835,7 @@ class AppStore extends EventEmitter {
     const fresh = this.sessionFor(this.selection);
     if (fresh) fresh.draft = `Continuing from \u201C${title}\u201D:\n${note}\n\n`;
     this.emitState();
-    this.emitActiveSession();
+    this.emitViews();
     return true;
   }
 
@@ -687,6 +907,7 @@ class AppStore extends EventEmitter {
 
   // Backroom conversations go to the Recycle Bin; Claude Code ones are only hidden, never deleted.
   async deleteSession(s, projectId) {
+    if (!this.isTriage({ kind: 'session', projectId, id: s.id })) this.removeSides([this.sideKeyOf.conversation(s.id)]);
     if (s.fromClaude) {
       this.claudeImport.setOverride(s.file, null);
       const cur = this.selection;
@@ -760,16 +981,9 @@ class AppStore extends EventEmitter {
     if (item.startsWith('project:')) {
       const id = item.slice(8);
       if (id === targetId) return false;
-      const from = this.projects.findIndex((p) => p.id === id);
-      if (from < 0) return false;
-      // General is always first. A project dragged down lands behind the row, else the last place
-      // could not be reached.
-      const to = Math.max(0, this.projects.findIndex((x) => x.id === targetId));
-      const [p] = this.projects.splice(from, 1);
-      this.projects.splice(to, 0, p);
-      this.saveProjects();
-      this.emitState();
-      return true;
+      // Dragged down it lands behind the row, else the last place could not be reached.
+      const [from, to] = [id, targetId].map((x) => this.projects.findIndex((p) => p.id === x));
+      return this.moveProject(id, Math.max(0, to) + (to > from ? 1 : 0));
     }
     if (item.startsWith('session:')) {
       const rest = item.slice(8);
@@ -789,6 +1003,21 @@ class AppStore extends EventEmitter {
       return !problem;
     }
     return false;
+  }
+
+  // Moves a project to a place in the list: `slot` 0 is before the first one after General, which
+  // stays first. False when nothing moved.
+  moveProject(id, slot) {
+    const from = this.projects.findIndex((p) => p.id === id);
+    if (from < 0) return false;
+    const place = Math.max(0, Math.min(Number(slot) || 0, this.projects.length));
+    const to = place > from ? place - 1 : place;
+    if (to === from) return false;
+    const [p] = this.projects.splice(from, 1);
+    this.projects.splice(to, 0, p);
+    this.saveProjects();
+    this.emitState();
+    return true;
   }
 
   addProjectPath(dirPath) {
@@ -829,6 +1058,13 @@ class AppStore extends EventEmitter {
       this.notice(`This project has ${open} open task${open === 1 ? '' : 's'}. Discard ${open === 1 ? 'it' : 'them'} first.`);
       return;
     }
+    const project = this.project(id) || {};
+    // The side chats of its tasks and conversations go with it.
+    const talks = [...(this.sessionLists[id] || []), ...(this.claudeLists[id] || [])].map((s) => s.id);
+    this.removeSides([
+      ...this.tasks.filter((t) => t.projectID === id).map((t) => this.sideKeyOf.task(t.id)),
+      ...[...talks, project.triageSession].filter(Boolean).map((x) => this.sideKeyOf.conversation(x)),
+    ]);
     this.tasks = this.tasks.filter((t) => t.projectID !== id);
     this.taskStore.save(this.tasks);
     for (const [key, s] of [...this.sessions.entries()]) {
@@ -839,7 +1075,9 @@ class AppStore extends EventEmitter {
     }
     this.projects = this.projects.filter((p) => p.id !== id);
     for (const map of [this.sessionLists, this.claudeLists, this.teams, this.teamDrafts, this.ownAgents]) delete map[id];
-    for (const map of [this.ownerSeen, this.reports, this.startedAlone, this.boards, this.boardRefused, this.triageUnread]) map.delete(id);
+    const chats = [this.ownerSeen, this.reports, this.startedAlone, this.triageUnread, this.handTrouble, this.askedAgain, this.baseNews];
+    const boards = [this.boards, this.boardRefused, this.boardHanded, this.boardProblems, this.boardChats, this.progress];
+    for (const map of [...chats, ...boards]) map.delete(id);
     for (const [token, p] of [...this.chatTokens]) if (p === id) this.chatTokens.delete(token);
     this.saveProjects();
     if (this.selection && this.selection.projectId === id) this.newTask(GENERAL_ID);
@@ -945,13 +1183,24 @@ class AppStore extends EventEmitter {
 
   // MARK: Actions on the active session
 
-  // Toolbar picker: Effort belongs to the active conversation (saved per session).
-  setEffort(raw) {
+  // Where the conversation with this key is: what is selected, or the project's chat beside it. Without
+  // a key it is the selection; null when it is not in view any more.
+  inView(key) {
+    if (!key) return this.selection;
+    const now = this.renamed.get(key) || key;
+    return [this.selection, this.chatBeside()].find((sel) => sel && selKey(sel) === now) || null;
+  }
+
+  withActive(fn, key) {
+    const s = this.sessionFor(this.inView(key));
+    return s ? fn(s) : undefined;
+  }
+
+  // The ... menu: Stops belongs to the conversation (saved per session).
+  setEffort(raw, key) {
     if (!models.EFFORT_ORDER.includes(raw)) return;
-    const s = this.selection ? this.sessionFor(this.selection) : null;
-    if (s) s.setEffort(raw);
-    this.emitActiveSession();
-    this.emitState();
+    this.withActive((s) => s.setEffort(raw), key);
+    this.emitViews();
   }
 
   // Settings: the default Effort for new conversations.
@@ -961,21 +1210,28 @@ class AppStore extends EventEmitter {
     this.emitState();
   }
 
-  // Thinking depth of the active conversation; anything else than a known depth = automatic.
-  setThinking(raw) {
-    const s = this.sessionFor(this.selection);
-    if (s) s.fixThinking(models.asThinking(raw));
+  // Thinking depth of a conversation; anything else than a known depth = automatic.
+  setThinking(raw, key) {
+    this.withActive((s) => s.fixThinking(models.asThinking(raw)), key);
   }
 
-  setMode(raw) {
+  // The model of a conversation: 'auto', 'main' or 'pro'. A task remembers its own.
+  setModelChoice(choice, key) {
+    const sel = this.inView(key);
+    const s = this.sessionFor(sel);
+    if (!s || !asModelChoice(choice)) return;
+    if (sel.kind === 'task') this.setTaskModel(sel.id, choice);
+    else s.setModelChoice(choice, this.activeProvider);
+  }
+
+  setMode(raw, key) {
     const known = models.PERMISSION_ORDER.map((k) => models.PERMISSION_MODES[k].raw);
     if (!known.includes(raw)) return;
     if (raw === models.PERMISSION_MODES.bypass.raw && !this.prefs.get('allowBypass')) return;
     this.prefs.set('permMode', raw);
-    const s = this.selection ? this.sessionFor(this.selection) : null;
-    if (s) s.setMode(raw);
+    this.withActive((s) => s.setMode(raw), key);
     this.emitState();
-    this.emitActiveSession();
+    this.emitViews();
   }
 
   setPref(key, value) {
@@ -985,7 +1241,7 @@ class AppStore extends EventEmitter {
       this.emitState();
       return;
     }
-    if (!['allowBypass', 'autoCompact', 'textZoom', 'showDetails', 'timelineSpan'].includes(key)) return;
+    if (!['allowBypass', 'autoCompact', 'textZoom', ...PLAIN_PREFS].includes(key)) return;
     this.prefs.set(key, value);
     if (key === 'allowBypass' && !value) {
       const auto = models.PERMISSION_MODES.auto.raw;
@@ -995,7 +1251,7 @@ class AppStore extends EventEmitter {
       for (const s of new Set(this.sessions.values())) {
         if (s.mode === models.PERMISSION_MODES.bypass.raw) s.setMode(auto);
       }
-      this.emitActiveSession();
+      this.emitViews();
     }
     this.emitState();
   }
@@ -1006,8 +1262,8 @@ class AppStore extends EventEmitter {
   }
 
   // False when the text was not sent, so the window can keep it.
-  sendActive(text, attachments) {
-    const s = this.sessionFor(this.selection);
+  sendActive(text, attachments, key) {
+    const s = this.sessionFor(this.inView(key));
     if (!s) return false;
     const noKey = this.missingKey();
     if (noKey) {
@@ -1020,65 +1276,52 @@ class AppStore extends EventEmitter {
     return false;
   }
 
-  withActive(fn) {
-    const s = this.sessionFor(this.selection);
-    return s ? fn(s) : undefined;
-  }
-
   // /clear: a fresh conversation in the same place.
-  clearActive() {
-    const sel = this.selection;
+  clearActive(key) {
+    const sel = this.inView(key);
+    if (!sel) return;
     if (sel.kind === 'incognito') {
       this.endIncognito(sel.token);
       this.newIncognito();
     } else if (sel.kind === 'task') {
-      this.withActive((s) => s.appendNote('A task keeps one conversation. Use /compact to shorten it, or create a new task.'));
+      this.withActive((s) => s.appendNote('A task keeps one conversation. Use /compact to shorten it, or create a new task.'), key);
     } else if (this.isTriage(sel)) this.startChatOver(sel.projectId);
     else this.newTask(sel.projectId);
   }
 
-  askSideActive(text) {
-    const s = this.sessionFor(this.selection);
+  askSideActive(text, key) {
     const noKey = this.missingKey();
     if (noKey) this.notice(noKey);
-    else if (s) s.askSide(text, this.activeProvider);
+    else this.withActive((s) => s.askSide(text, this.activeProvider), key);
   }
 
-  stopProcessActive(procId) {
-    const s = this.selection ? this.sessionFor(this.selection) : null;
-    if (s) return s.stopProcess(procId);
-    return false;
+  stopProcessActive(procId, key) {
+    return this.withActive((s) => s.stopProcess(procId), key) || false;
   }
 
-  removeQueuedActive(id) {
-    const s = this.selection ? this.sessionFor(this.selection) : null;
-    if (s) s.removeQueued(id);
+  removeQueuedActive(id, key) {
+    this.withActive((s) => s.removeQueued(id), key);
   }
 
-  resumeQueueActive() {
-    const s = this.selection ? this.sessionFor(this.selection) : null;
-    if (s && !s.busy) s.resumeQueue();
+  resumeQueueActive(key) {
+    this.withActive((s) => !s.busy && s.resumeQueue(), key);
   }
 
-  clearQueueActive() {
-    const s = this.selection ? this.sessionFor(this.selection) : null;
-    if (s) s.clearQueue();
+  clearQueueActive(key) {
+    this.withActive((s) => s.clearQueue(), key);
   }
 
-  compactActive() {
-    const s = this.selection ? this.sessionFor(this.selection) : null;
-    if (s) s.compact(s.effort, this.activeProvider);
+  compactActive(key) {
+    this.withActive((s) => s.compact(s.effort, this.activeProvider), key);
   }
 
-  interruptActive() {
-    const s = this.selection ? this.sessionFor(this.selection) : null;
-    if (s) s.interrupt();
+  interruptActive(key) {
+    this.withActive((s) => s.interrupt(), key);
   }
 
-  // The shown conversation asked, or a task whose question shows above the project's chat.
+  // Any conversation may have asked: one in view, or a task whose question shows in the list.
   withRequest(reqId, fn) {
-    const shown = this.selection ? this.sessionFor(this.selection) : null;
-    for (const s of new Set([shown, ...this.sessions.values()])) {
+    for (const s of new Set(this.sessions.values())) {
       const req = s && s.pending.find((r) => r.id === reqId);
       if (req) return fn(s, req);
     }
@@ -1097,8 +1340,8 @@ class AppStore extends EventEmitter {
     this.withRequest(reqId, (s, req) => s.skipQuestion(req));
   }
 
-  async continueFreshActive() {
-    const sel = this.selection;
+  async continueFreshActive(key) {
+    const sel = this.inView(key);
     if (!sel) return false;
     const project = this.project(sel.projectId);
     const s = this.sessionFor(sel);
@@ -1127,10 +1370,22 @@ class AppStore extends EventEmitter {
     this.destroyed = true;
     clearInterval(this.idleTimer);
     clearInterval(this.followTimer);
+    clearInterval(this.outlookTimer);
+    clearInterval(this.balanceTimer);
+    clearTimeout(this.outlookWait);
     this.stopAll();
   }
 }
 
-Object.assign(AppStore.prototype, require('./storetasks'), require('./storechat'), require('./storeboard'), require('./storereports'), followActions);
+Object.assign(
+  AppStore.prototype,
+  require('./storetasks'),
+  require('./storechat'),
+  require('./storeboard'),
+  require('./storeprogress'),
+  require('./storesides'),
+  require('./storereports'),
+  followActions
+);
 
 module.exports = { AppStore, GENERAL_ID, selKey, projectIdOfKey };
