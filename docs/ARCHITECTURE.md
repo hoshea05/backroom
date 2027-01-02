@@ -166,7 +166,7 @@ turn uses the new setting without losing the conversation.
 
 Model routing: `ModelChoice` (Auto by default, Main, Pro) picks the starting tier through
 `ModelChoice.tier(provider:)`, gated by `Provider.canUsePro`. Auto is the main model, also for hard
-work, which gets Max thinking instead of `Thinking.usual` (High). `WorkTask.model` stores the task's choice
+work, which gets Max thinking instead of `Thinking.usual` (Low). `WorkTask.model` stores the task's choice
 (nil = Auto); Triage sets it from `"model"` in its `backroom-work` block, the task header and the
 … menu let the owner change it, and `ClaudeSession.setModelChoice` applies the next start without
 cutting off a working turn. Triage is told to assign Pro only when the owner asks for it and is

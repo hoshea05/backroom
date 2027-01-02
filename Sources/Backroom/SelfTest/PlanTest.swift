@@ -27,7 +27,7 @@ extension SelfTest {
         let limit = WorkLimit()
         check("time counts only once a file has changed", limit.used(seconds: 600, lines: 0) < 0.8 && limit.used(seconds: 600, lines: 1) > 1
               && limit.used(seconds: 1800, lines: 0) >= 1 && limit.used(seconds: 0, lines: 400) >= 1)
-        check("reads a plan", parts.map(\.title) == ["One", "Two"] && parts[0].effort == .max && parts[1].effort == .high, "\(parts)")
+        check("reads a plan", parts.map(\.title) == ["One", "Two"] && parts[0].effort == .max && parts[1].effort == .low, "\(parts)")
         check("a plan is not shown as data", TaskPlan.visible(text) == "I would do this." && TaskPlan.visible(String(text.dropLast(20))) == "I would do this."
               && TaskPlan.visible("```backroom-plan\n{oops\n```").contains("oops") && TaskPlan.visible("```swift\nx\n```") == "```swift\nx\n```")
         if let p = parts.first {
@@ -111,7 +111,7 @@ extension SelfTest {
             guard let t = store.task(id), let s = store.taskSession(id) else { finish() }
             let log = (t.worktree as NSString).deletingLastPathComponent + "/log-" + (t.worktree as NSString).lastPathComponent + ".txt"
             check("nothing was changed yet", read(t.worktree + "/a.txt") == "(missing)")
-            check("the thinking depth is an option", read(log).hasPrefix("--effort high\nenv none"), read(log))
+            check("the thinking depth is an option", read(log).hasPrefix("--effort low\nenv none"), read(log))
 
             store.startPart(id)
             await wait("a part ends in a review") { plan()?.state == .review && idle() }

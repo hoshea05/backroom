@@ -40,7 +40,7 @@ struct FAQView: View {
         part**. All limits are in **Settings → General**.
 
         ## What does Effort do?
-        It is how deep the model thinks. **Auto** rates each message and part: work normally gets **High**, clearly hard work **Max**. Pick **Low**, **High** or **Max** at the top to fix it for one conversation.
+        It is how deep the model thinks. **Auto** rates each message and part: work normally gets **Low**, which costs least, and clearly hard work **Max**. Pick **Low**, **High** or **Max** at the top to fix it for one conversation.
 
         ## Which model does the work?
         Active provider: **\(p.name)**. `\(main)` plans and works, sub-agents use `\(fast)`. Change the models in **Settings → Providers**.

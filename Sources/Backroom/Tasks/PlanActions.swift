@@ -182,7 +182,7 @@ extension AppStore {
         // One try to repair it, with more thought, if there is time left.
         if looked, r.stopped == nil, r.check?.ok == false, plan.failures == 1, let check = r.check,
            workLimit(id).used(seconds: s.stretchSeconds, lines: s.stretchLines) < 0.8 {
-            if reply(TaskPlan.fixMessage(check), .same, depth: (plan.part?.effort ?? .usual).raised) { return }
+            if reply(TaskPlan.fixMessage(check), .same, depth: .max) { return }
         }
         let fine = r.stopped == nil && r.check?.ok != false
         if onTrack, fine, !r.outside.isEmpty, !plan.explained {

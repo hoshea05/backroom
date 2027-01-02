@@ -8,7 +8,8 @@ never rewritten.
 ### Changed
 - **Model → Auto** stays on the main model, also for hard work. It used to move to the Pro model as soon as it had to think
   more, which on DeepSeek is now the older, dearer and for most coding weaker one. Pro is used where you choose it.
-- It thinks more by default: **Effort → Auto** is High, and Max for work that is clearly hard. It was Low and High.
+- **Effort → Auto** thinks as much as it can (Max) about work that is clearly hard, and when a part has to be repaired. It was
+  High. Ordinary work stays on Low, which costs least; Triage now reads finished work on Low too.
 - It is interrupted less: a stretch of work may change 400 lines instead of 150, and time without a changed file no longer
   makes it stop and check itself.
 - How long the balance lasts is told in hours of work, not days: a range from a busy hour to an average one, and by the
@@ -30,9 +31,6 @@ never rewritten.
   the project are checked first; files you attach are read at once.
 - The note in a card's details holds longer text with line breaks: Return starts a new line, ⌘Return saves.
 - **Delete** in the list of conversations asks before it ends an incognito session that has messages.
-### Removed
-- The Board coordinator. Triage is beside the board and changes it. Its old conversations stay on disk and out of History.
-- The task card above the chat's input; the row in the list does the same.
 ### Fixed
 - "Runs out in" counted made-up costs of self-tests. It now goes by the record of every turn, and the daily totals file is no longer used.
 - An approval shows the whole change, also several edits at once and notebook cells. It used to cut long ones without a word.
@@ -42,6 +40,9 @@ never rewritten.
 - A new API key is stored before the old one goes, and is never visible to other programs as a command.
 - Ending one incognito session no longer removes the opened pictures of another.
 - VoiceOver calls the rows of the list buttons.
+### Removed
+- The Board coordinator. Triage is beside the board and changes it. Its old conversations stay on disk and out of History.
+- The task card above the chat's input; the row in the list does the same.
 
 ## [0.5.3] - 2026-12-31
 ### Added

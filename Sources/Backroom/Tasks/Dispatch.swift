@@ -254,7 +254,6 @@ struct TaskReport {
     let id: UUID
     var kind = Kind.ended
     let text: String
-    var changed = false
     /// How the task was then: news about a task at work is stale once that has changed.
     var state: TaskState?
 

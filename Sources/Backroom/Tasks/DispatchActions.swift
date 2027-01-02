@@ -252,7 +252,7 @@ extension AppStore {
         if !others.contains(where: { [.working, .settingUp, .needsYou, .proHold].contains(taskState($0)) || $0.queued == true }) {
             text.append("No other task is at work or waiting to start.")
         }
-        add(TaskReport(id: id, text: text.joined(separator: "\n"), changed: changed), in: t.projectID)
+        add(TaskReport(id: id, text: text.joined(separator: "\n")), in: t.projectID)
         // Its answer is all there is, and Triage passes that on.
         if answers, !changed, changes != nil, state == .ready, t.plan?.waitsFor == nil, s?.turnOutcome == .finished {
             await discardTask(id, answered: true, byOwner: false)
@@ -274,7 +274,7 @@ extension AppStore {
         let news = list.filter { r in r.state == nil || r.state == task(r.id).map(taskState) }
         guard !news.isEmpty else { return }
         reportTurns.insert(id)
-        if !s.send(TaskReport.message(news), effort: s.effort, provider: provider, stretch: .next, depth: news.contains(where: \.changed) ? .high : .low) {
+        if !s.send(TaskReport.message(news), effort: s.effort, provider: provider, stretch: .next, depth: .usual) {
             reportTurns.remove(id)
         }
     }

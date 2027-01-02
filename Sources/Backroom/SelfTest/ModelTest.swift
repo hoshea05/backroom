@@ -252,7 +252,7 @@ extension SelfTest {
             try? await Task.sleep(nanoseconds: 250_000_000)
             check("Auto stays on main when the agent asks for Pro", launches(d0) == 1 && am.modelTier == .main, "\(launches(d0))")
             check("and is not told about switching", !read(d0 + "/args-1.txt").contains("MODEL SWITCHING"))
-            check("work gets the usual depth", am.thinking == .high)
+            check("work gets the usual depth", am.thinking == .low)
             await am.stopAndWait()
 
             // Where the owner chose Pro, the agent can go to Pro and back.
