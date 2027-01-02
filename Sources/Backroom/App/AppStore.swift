@@ -30,7 +30,7 @@ enum Selection: Hashable {
 final class AppStore: ObservableObject {
     static weak var current: AppStore?
     /// Conversations not tied to a project. They run in the home folder and can be moved later.
-    static let general = Project(id: Project.generalID, name: "General", path: Paths.home)
+    static let general = Project(id: Project.generalID, name: "General", path: Paths.general)
 
     @Published var projects: [Project] = ProjectStore.load()
     @Published var providers: [Provider] = ProviderStore.load()

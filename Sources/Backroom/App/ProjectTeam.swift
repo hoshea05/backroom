@@ -154,7 +154,7 @@ struct AgentSetup: Equatable {
 enum TeamStore {
     private static let testDir = ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_DIR"]
     static func folder(_ project: UUID) -> String {
-        (testDir ?? Paths.home + "/.backroom") + "/projects/" + project.uuidString.lowercased()
+        (testDir ?? Paths.workDir) + "/projects/" + project.uuidString.lowercased()
     }
     static func file(_ project: UUID) -> String { folder(project) + "/setup.json" }
     static func draftFile(_ project: UUID) -> String { folder(project) + "/draft.json" }

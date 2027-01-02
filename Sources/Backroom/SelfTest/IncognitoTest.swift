@@ -62,7 +62,7 @@ extension SelfTest {
             }
             store.newTask(in: store.projects.first?.id ?? AppStore.general.id)
             guard let (token, s) = open(), let files = s.incognito else { print("INCOGNITO: FAIL no session"); exit(1) }
-            check("runs in General", store.page == AppStore.general.id && s.project.path == Paths.home)
+            check("runs in General", store.page == AppStore.general.id && s.project.path == Paths.general)
             let sel = Selection.incognito(token: token)
             store.newIncognito()
             check("an empty one is used again", store.incognito == [token])

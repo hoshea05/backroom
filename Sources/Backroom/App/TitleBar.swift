@@ -34,7 +34,7 @@ struct TitleBar: View {
         let look = self.look
         ZStack {
             LinearGradient(colors: [look.top, look.bottom], startPoint: .top, endPoint: .bottom)
-            Text("Backroom")
+            Text(Paths.beta ? "Backroom Beta" : "Backroom")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(look.title)
                 .lineLimit(1)

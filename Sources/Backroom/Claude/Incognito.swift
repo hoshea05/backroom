@@ -5,7 +5,7 @@ import SwiftUI
 /// Files an incognito session needs while it is open: Claude Code's temporary folder and long
 /// command outputs. They go when it ends; what a crash leaves goes at the next launch.
 final class IncognitoFiles {
-    private static let prefix = "backroom-incognito-"
+    private static let prefix = Paths.beta ? "backroom-beta-incognito-" : "backroom-incognito-"
     private static var root: URL { FileManager.default.temporaryDirectory }
 
     /// Short, because Claude Code puts a socket in it and a socket's path may only be 104 bytes long.

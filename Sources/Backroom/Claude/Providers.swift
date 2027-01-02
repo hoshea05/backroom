@@ -49,7 +49,7 @@ struct Provider: Identifiable, Codable, Hashable {
     /// Passed to `claude --settings`; overrides ~/.claude-ds/settings.json for this run only.
     func settingsJSON() -> String {
         let helper = needsKey
-            ? "/usr/bin/security find-generic-password -s '\(keychainService)' -w"
+            ? "/usr/bin/security find-generic-password -s '\(KeyStore.item(keychainService))' -w"
             : "echo local"
         let obj: [String: Any] = [
             "apiKeyHelper": helper,
@@ -141,6 +141,20 @@ enum KeyStore {
         return env["CFFIXED_USER_HOME"] != nil || env["HOME"] != String(cString: real)
     }()
 
+    /// The Keychain item a key is read from. The Beta uses the real app's key until it is given one of its own,
+    /// which goes into another item: it never changes the real one.
+    static func item(_ service: String) -> String {
+        guard Paths.beta, !service.isEmpty else { return service }
+        lock.lock()
+        let known = own[service]
+        lock.unlock()
+        let has = known ?? (run(["find-generic-password", "-s", service + "-beta"]) == 0)
+        lock.lock()
+        own[service] = has
+        lock.unlock()
+        return has ? service + "-beta" : service
+    }
+
     /// Asking starts a system program, so the answer is kept for a while (a missing key only
     /// briefly, in case it is added outside Backroom).
     static func hasKey(_ service: String) -> Bool {
@@ -148,7 +162,7 @@ enum KeyStore {
         let known = cache[service]
         lock.unlock()
         if let known, Date().timeIntervalSince(known.at) < (known.has ? 300 : 5) { return known.has }
-        let has = run(["find-generic-password", "-s", service]) == 0
+        let has = run(["find-generic-password", "-s", item(service)]) == 0
         lock.lock()
         cache[service] = (has, Date())
         lock.unlock()
@@ -157,14 +171,22 @@ enum KeyStore {
 
     private static let lock = NSLock()
     private static var cache: [String: (has: Bool, at: Date)] = [:]
+    /// Services the Beta has a key of its own for.
+    private static var own: [String: Bool] = [:]
 
     @discardableResult
     static func save(_ key: String, service: String) -> Bool {
         defer {
             lock.lock()
             cache[service] = nil
+            own[service] = nil
             lock.unlock()
         }
+        let item = Paths.beta ? service + "-beta" : service
+        return store(key, service: item)
+    }
+
+    private static func store(_ key: String, service: String) -> Bool {
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
         let account = NSUserName()
         guard !key.isEmpty else { return false }
@@ -255,7 +277,7 @@ enum Balance {
     static func fetch(_ p: Provider) async -> BalanceInfo? {
         if let sample { return sample }
         guard p.baseURL.contains("api.deepseek.com"), p.needsKey,
-              let key = KeyStore.read(p.keychainService),
+              let key = KeyStore.read(KeyStore.item(p.keychainService)),
               let url = URL(string: "https://api.deepseek.com/user/balance") else { return nil }
         var req = URLRequest(url: url)
         req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")

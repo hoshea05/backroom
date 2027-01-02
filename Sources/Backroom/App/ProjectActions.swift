@@ -18,7 +18,7 @@ extension AppStore {
     func addProject(at path: String) -> String? {
         let path = URL(fileURLWithPath: path).standardizedFileURL.path
         if Paths.isBlocked(path) { return "That folder is blocked (see blocked-paths.txt)." }
-        if path == Paths.home { return "The home folder is already General." }
+        if path == Paths.home || path == Paths.general { return "The home folder is already General." }
         if let old = projects.first(where: { URL(fileURLWithPath: $0.path).standardizedFileURL.path == path }) {
             openProject(old.id)
             return nil

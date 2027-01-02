@@ -152,7 +152,7 @@ struct ProviderEditor: View {
                         provider.keychainService = on ? keychainItem : ""
                     }))
                 if provider.needsKey {
-                    LabeledContent("Keychain item", value: provider.keychainService)
+                    LabeledContent("Keychain item", value: KeyStore.item(provider.keychainService))
                     HStack {
                         Text(keySaved ? "Key saved" : "No key yet")
                             .foregroundStyle(.secondary)

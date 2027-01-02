@@ -7,7 +7,7 @@ enum ProviderCall {
                          maxTokens: Int = 120, timeout: TimeInterval = 15) async -> String? {
         guard let url = URL(string: provider.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/v1/messages")
         else { return nil }
-        let key = provider.needsKey ? (KeyStore.read(provider.keychainService) ?? "") : "local"
+        let key = provider.needsKey ? (KeyStore.read(KeyStore.item(provider.keychainService)) ?? "") : "local"
         let model = provider.fastModel.isEmpty ? provider.mainModel : provider.fastModel
         let body: [String: Any] = [
             "model": model,

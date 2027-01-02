@@ -23,6 +23,17 @@ extension SelfTest {
         check("folder with the same start", !AutoJudge.insideProject(root + "-other/a.txt", project: root))
         check("home is not a project", !AutoJudge.insideProject(Paths.home + "/a.txt", project: Paths.home))
 
+        // Once more with BACKROOM_BETA=1: what the Beta keeps is its own, and the real app's folders are closed to it.
+        let kept = [Paths.configDir, Paths.workDir, Paths.projectsFile, ProviderStore.file, ClaudeImport.claudeDir, AppStore.general.path]
+        if Paths.beta {
+            check("the Beta keeps its own data", kept.allSatisfy { $0.hasPrefix(Paths.home + "/.backroom-beta/") }, kept.joined(separator: " "))
+            check("the Beta stays out of the real data", Paths.isBlocked(Paths.home + "/.claude-ds/projects") && Paths.isBlocked(Paths.home + "/.backroom/worktrees/a")
+                  && !kept.contains(where: Paths.isBlocked))
+        } else {
+            check("the real app's data is where it was", Paths.configDir == Paths.home + "/.claude-ds" && Paths.workDir == Paths.home + "/.backroom"
+                  && AppStore.general.path == Paths.home && !Paths.isBlocked(Paths.workDir))
+        }
+
         // What Auto mode reads and changes without a question.
         let blocked = dir + "/Blocked Place"
         try? fm.createDirectory(atPath: blocked + "/in", withIntermediateDirectories: true)

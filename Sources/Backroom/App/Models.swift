@@ -4,8 +4,22 @@ import Foundation
 
 enum Paths {
     static let home = FileManager.default.homeDirectoryForCurrentUser.path
+    /// Backroom Beta is for trying things: conversations, projects, boards and tasks are its own, and it stays
+    /// out of those of the real app. Both can be open at the same time.
+    static let beta = Bundle.main.bundleIdentifier?.hasSuffix(".beta") == true || ProcessInfo.processInfo.environment["BACKROOM_BETA"] == "1"
+    /// Everything Backroom keeps is under this folder.
+    static let dataHome = beta ? home + "/.backroom-beta" : home
+    /// Where conversations without a project run.
+    static let general: String = {
+        guard beta else { return home }
+        let folder = dataHome + "/General"
+        try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        return folder
+    }()
     /// Claude Code config folder for DeepSeek mode.
-    static var configDir: String { home + "/.claude-ds" }
+    static var configDir: String { dataHome + "/.claude-ds" }
+    /// Projects, boards and the copies tasks work in.
+    static var workDir: String { dataHome + "/.backroom" }
     /// One absolute path per line; '~' allowed. Folders under these are refused.
     static var blockedFile: String { testBlockedFile ?? configDir + "/blocked-paths.txt" }
     /// A self-test uses a list of its own, so the owner's is never touched.
@@ -20,8 +34,9 @@ enum Paths {
 
     /// The blocked folders as they are written in the file, without `~`.
     static func blockedFolders() -> [String] {
-        guard let text = try? String(contentsOfFile: blockedFile, encoding: .utf8) else { return [] }
-        return text.split(whereSeparator: \.isNewline)
+        let real = beta ? [home + "/.claude-ds", home + "/.backroom"] : []
+        guard let text = try? String(contentsOfFile: blockedFile, encoding: .utf8) else { return real }
+        return real + text.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && !$0.hasPrefix("#") }
             .map { expand($0) }
