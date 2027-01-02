@@ -4,31 +4,32 @@
 
 // The question or approval that waits: of the shown conversation, or in the project's chat of one
 // of its tasks. { req, more, title }
-function currentAsk() {
-  const s = shownSession();
+function currentAsk(p) {
+  const s = p.shown;
   if (s && (s.pending || []).length) return { req: s.pending[0], more: s.pending.length - 1, title: '' };
-  if (S && S.question) return { req: S.question.pending[0], more: S.question.pending.length - 1, title: S.question.title };
+  if (p.isTriage && S.question) return { req: S.question.pending[0], more: S.question.pending.length - 1, title: S.question.title };
   return null;
 }
 
-function renderContextGuard() {
+function renderContextGuard(p) {
+  const { session } = p;
   const used = Math.floor((session.contextUsed || 0) / 1000);
   // A fresh session would leave the task's folder; incognito has no transcript to sum up.
-  const compactOnly = S.selection.kind === 'task' || S.selection.kind === 'incognito';
+  const compactOnly = p.kind === 'task' || p.kind === 'incognito';
   const sub = compactOnly
     ? 'Compact it to make the next steps cheaper.'
-    : ui.guardFailed
+    : p.guardFailed
     ? 'Could not write the hand-off note. Try again or Compact.'
     : 'Compact it, or continue in a fresh session from a short hand-off note.';
   return `<div class="banner-card guard">
     <div class="banner-icon orange">${icon('gauge', 17)}</div>
     <div class="banner-text">
       <div class="banner-title">Long conversation: ${used}k tokens resent with every step</div>
-      <div class="banner-sub ${ui.guardFailed ? 'red' : ''}">${esc(sub)}</div>
+      <div class="banner-sub ${p.guardFailed ? 'red' : ''}">${esc(sub)}</div>
     </div>
     <div class="banner-actions">
-      <button type="button" class="plain-btn bordered" data-card="guard-compact" ${session.compacting || ui.guardWorking ? 'disabled' : ''}>${session.compacting ? 'Compacting…' : 'Compact'}</button>
-      ${compactOnly ? '' : `<button type="button" class="plain-btn bordered" data-card="guard-new" title="Opens a new session here with a summary in the input; you review it and press Return" ${session.compacting || ui.guardWorking ? 'disabled' : ''}>${ui.guardWorking ? 'Writing note…' : 'New session'}</button>`}
+      <button type="button" class="plain-btn bordered" data-card="guard-compact" ${session.compacting || p.guardWorking ? 'disabled' : ''}>${session.compacting ? 'Compacting…' : 'Compact'}</button>
+      ${compactOnly ? '' : `<button type="button" class="plain-btn bordered" data-card="guard-new" title="Opens a new session here with a summary in the input; you review it and press Return" ${session.compacting || p.guardWorking ? 'disabled' : ''}>${p.guardWorking ? 'Writing note…' : 'New session'}</button>`}
       <button type="button" class="icon-btn tiny" data-card="guard-dismiss" title="Hide for now">${icon('x', 13)}</button>
     </div>
   </div>`;
@@ -98,7 +99,7 @@ function renderQuestionCard({ req, more, title }) {
     <div class="approval-actions">
       <button type="button" class="plain-btn" data-card="question-skip">Skip</button>
       <span class="spacer"></span>
-      <button type="button" class="primary-btn" data-card="question-submit" id="question-submit" disabled>Send answer</button>
+      <button type="button" class="primary-btn" data-card="question-submit" disabled>Send answer</button>
     </div>
   </div>`;
 }
@@ -120,9 +121,9 @@ function questionAnswers(req) {
   return out;
 }
 
-function updateQuestionSubmitState() {
-  const card = document.querySelector('.question-card');
-  const ask = currentAsk();
+function updateQuestionSubmitState(p) {
+  const card = p.els.cards.querySelector('.question-card');
+  const ask = currentAsk(p);
   if (!card || !ask) return;
   const req = ask.req;
   const qs = pure.parseAskQuestions(req.input);
@@ -133,15 +134,13 @@ function updateQuestionSubmitState() {
       const other = String(st.others[q.id] || '').trim();
       return !!other || (st.picks[q.id] && st.picks[q.id].size > 0);
     });
-  const btn = $('question-submit');
-  if (btn) btn.disabled = !all;
+  card.querySelector('[data-card="question-submit"]').disabled = !all;
 }
 
-function cardEntries() {
-  const s = shownSession();
-  const sel = S.selection;
+function cardEntries(p) {
+  const s = p.shown;
   if (!s) return [];
-  if (sel.kind === 'claude') {
+  if (p.kind === 'claude') {
     const info = S.info;
     const project = activeProject();
     const size =
@@ -155,31 +154,27 @@ function cardEntries() {
     return [{ key: 'imported', html }];
   }
   const entries = [];
-  const ask = currentAsk();
-  const dismissedAt = ui.dismissedGuard.get(S.selectionKey) || 0;
-  if (S.prefs.autoCompact === 'off' && !ui.showChanges && s.contextUsed > Math.max(300000, dismissedAt + 100000) && !s.busy && !s.pending.length) {
-    entries.push({ key: 'guard', html: renderContextGuard() });
+  const ask = currentAsk(p);
+  const dismissedAt = ui.dismissedGuard.get(p.key) || 0;
+  if (S.prefs.autoCompact === 'off' && !p.showChanges && s.contextUsed > Math.max(300000, dismissedAt + 100000) && !s.busy && !s.pending.length) {
+    entries.push({ key: 'guard', html: renderContextGuard(p) });
   }
-  const t = shownTask();
-  if (t && t.plan && !s.pending.length) {
-    const plan = planCardHtml(t);
-    if (plan) entries.push({ key: 'plan', html: `<div class="plan-wrap"><div class="plan-card">${plan}</div></div>` });
-  }
+  const t = p.task;
+  if (t && t.open && t.plan && !s.pending.length) entries.push({ key: 'plan', html: `<div class="plan-wrap">${planCardHtml(p, t)}</div>` });
   if (ask) entries.push({ key: 'ask-' + ask.req.id, html: ask.req.toolName === 'AskUserQuestion' ? renderQuestionCard(ask) : renderApprovalCard(ask) });
   return entries;
 }
 
-function renderCards() {
-  if (!S) return;
-  const cards = $('cards');
+function renderCards(p) {
+  const { cards } = p.els;
   const scrolls = ['.question-list', '.approval-body', '.plan-rows'];
   const card = () => (cards.querySelector('.approval-card') || cards.querySelector('.plan-card') || { dataset: {} }).dataset.reqId;
   const before = card();
   const tops = scrolls.map((q) => [q, (cards.querySelector(q) || {}).scrollTop || 0]);
-  const typing = document.activeElement && document.activeElement.closest('#cards .q-other');
-  const caret = typing && [typing.getAttribute('data-qother'), typing.selectionStart, typing.selectionEnd];
-  ui.cardBlocks = patchBlocks(cards, cardEntries(), ui.cardBlocks, true);
-  const ask = currentAsk();
+  const typing = document.activeElement && document.activeElement.closest('.q-other');
+  const caret = typing && cards.contains(typing) && [typing.getAttribute('data-qother'), typing.selectionStart, typing.selectionEnd];
+  p.cardBlocks = patchBlocks(cards, cardEntries(p), p.cardBlocks, true);
+  const ask = currentAsk(p);
   cards.querySelectorAll('.q-other').forEach((inp) => {
     const text = questionState(ask.req).others[inp.getAttribute('data-qother')] || '';
     if (inp.value !== text) inp.value = text;
@@ -196,16 +191,16 @@ function renderCards() {
       inp.setSelectionRange(caret[1], caret[2]);
     }
   }
-  updateQuestionSubmitState();
+  updateQuestionSubmitState(p);
 }
 
-function wireCards() {
-  const cards = $('cards');
+function wireCards(p) {
+  const { cards } = p.els;
   cards.addEventListener('click', (e) => {
     const opt = e.target.closest('.q-option');
     if (opt) {
-      if (!currentAsk()) return;
-      const { req } = currentAsk();
+      if (!currentAsk(p)) return;
+      const { req } = currentAsk(p);
       const qs = pure.parseAskQuestions(req.input);
       const qid = Number(opt.getAttribute('data-qid'));
       const label = opt.getAttribute('data-label');
@@ -221,45 +216,45 @@ function wireCards() {
       }
       st.picks[qid] = set;
       if (set.size) st.others[qid] = '';
-      renderCards();
+      renderCards(p);
       return;
     }
     const btn = e.target.closest('[data-card]');
-    if (!btn || !session) return;
+    if (!btn || !p.session) return;
     const a = btn.getAttribute('data-card');
     if (a === 'guard-compact') {
-      action('compact').catch(apiError);
+      p.act('compact');
     } else if (a === 'guard-new') {
-      ui.guardWorking = true;
-      ui.guardFailed = false;
-      renderCards();
-      action('continueFresh')
+      p.guardWorking = true;
+      p.guardFailed = false;
+      renderCards(p);
+      action('continueFresh', { key: p.key })
         .then((ok) => {
-          ui.guardWorking = false;
-          ui.guardFailed = !ok;
-          renderCards();
+          p.guardWorking = false;
+          p.guardFailed = !ok;
+          renderCards(p);
         })
         .catch((err) => {
-          ui.guardWorking = false;
-          ui.guardFailed = true;
-          renderCards();
+          p.guardWorking = false;
+          p.guardFailed = true;
+          renderCards(p);
           apiError(err);
         });
     } else if (a === 'guard-dismiss') {
-      ui.dismissedGuard.set(S.selectionKey, session.contextUsed || 0);
-      renderCards();
+      ui.dismissedGuard.set(p.key, p.session.contextUsed || 0);
+      renderCards(p);
     } else if (a === 'approval-allow' || a === 'approval-deny' || a === 'approval-always') {
-      if (!currentAsk()) return;
-      const { req } = currentAsk();
+      if (!currentAsk(p)) return;
+      const { req } = currentAsk(p);
       action('answer', { reqId: req.id, allow: a !== 'approval-deny', always: a === 'approval-always' }).catch(apiError);
     } else if (a === 'question-skip') {
-      if (!currentAsk()) return;
-      const { req } = currentAsk();
+      if (!currentAsk(p)) return;
+      const { req } = currentAsk(p);
       delete ui.question[req.id];
       action('skipQuestion', { reqId: req.id }).catch(apiError);
     } else if (a === 'question-submit') {
-      if (!currentAsk()) return;
-      const { req } = currentAsk();
+      if (!currentAsk(p)) return;
+      const { req } = currentAsk(p);
       const answers = questionAnswers(req);
       delete ui.question[req.id];
       action('answerQuestion', { reqId: req.id, answers }).catch(apiError);
@@ -273,8 +268,8 @@ function wireCards() {
 
   cards.addEventListener('input', (e) => {
     const inp = e.target.closest('.q-other');
-    if (!inp || !currentAsk()) return;
-    const { req } = currentAsk();
+    if (!inp || !currentAsk(p)) return;
+    const { req } = currentAsk(p);
     const qid = Number(inp.getAttribute('data-qother'));
     const st = questionState(req);
     const v = inp.value;
@@ -294,7 +289,7 @@ function wireCards() {
       }
     }
     // The card already shows this; don't rebuild it mid-typing.
-    for (const e of cardEntries()) if (ui.cardBlocks.has(e.key)) ui.cardBlocks.get(e.key).html = e.html;
-    updateQuestionSubmitState();
+    for (const e of cardEntries(p)) if (p.cardBlocks.has(e.key)) p.cardBlocks.get(e.key).html = e.html;
+    updateQuestionSubmitState(p);
   });
 }

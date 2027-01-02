@@ -168,6 +168,8 @@ module.exports = {
     return {
       ...{ id, projectID, title, request, phase, branch, baseBranch, worktree, unread, plan, setupError, createdAt, closedAt, lastWords },
       open: isOpen(t),
+      // When something last happened in it.
+      at: closedAt || (this.liveTaskSession(t) || {}).lastEvent || createdAt,
       state,
       label: STATE_LABELS[state],
       fromChat: !!t.fromChat,

@@ -1,10 +1,10 @@
 'use strict';
 // The input: text, attachments, commands, and messages that wait for their turn.
-// Mirrors Composer.swift and the composer in ChatView.swift.
+// `p` is the pane it belongs to (pane.js). Mirrors Composer.swift and the composer in ChatView.swift.
 
-function resizeTextarea() {
-  const ta = $('composer');
-  if (!ta || !ta.offsetParent) return; // it has no size while hidden
+function resizeTextarea(p) {
+  const ta = p.els.composer;
+  if (!ta.offsetParent) return; // it has no size while hidden
   ta.style.height = 'auto';
   const cs = getComputedStyle(ta);
   const line = parseFloat(cs.lineHeight) || 20;
@@ -14,20 +14,20 @@ function resizeTextarea() {
   ta.style.overflowY = ta.scrollHeight > maxH ? 'auto' : 'hidden';
 }
 
-function slashSuggestionsNow() {
+function slashSuggestionsNow(p) {
   if (!S) return [];
   try {
-    return pure.slashSuggestions(S.prefs.slashCommands || [], composerDraft);
+    return pure.slashSuggestions(S.prefs.slashCommands || [], p.draft);
   } catch {
     return [];
   }
 }
 
-function renderSlashMenu() {
-  const list = slashSuggestionsNow();
-  $('slash-menu').classList.toggle('hidden', !list.length);
+function renderSlashMenu(p) {
+  const list = slashSuggestionsNow(p);
+  p.els.slash.classList.toggle('hidden', !list.length);
   setHtml(
-    $('slash-menu'),
+    p.els.slash,
     list
       .map(
         (cmd, i) =>
@@ -37,11 +37,11 @@ function renderSlashMenu() {
   );
 }
 
-function renderAttachments() {
-  $('attachments').classList.toggle('hidden', !composerAttachments.length);
+function renderAttachments(p) {
+  p.els.attachments.classList.toggle('hidden', !p.attachments.length);
   setHtml(
-    $('attachments'),
-    composerAttachments
+    p.els.attachments,
+    p.attachments
       .map((a, i) => {
         const inner = a.isImage
           ? `<img class="att-thumb" src="${userImageUrl(a)}" alt="" />`
@@ -76,65 +76,63 @@ function queueHtml(s) {
   return `<div class="queue-head">${head}</div>${rows.join('')}`;
 }
 
-function renderQueue() {
-  const s = shownSession();
+function renderQueue(p) {
+  const s = p.shown;
   const some = !!s && (s.queue || []).length > 0;
-  $('queue').classList.toggle('hidden', !some);
-  setHtml($('queue'), some ? queueHtml(s) : '');
+  p.els.queue.classList.toggle('hidden', !some);
+  setHtml(p.els.queue, some ? queueHtml(s) : '');
 }
 
-function renderComposerState() {
+function renderComposerState(p) {
   if (!S) return;
-  const s = shownSession();
+  const s = p.shown;
   const busy = !!(s && s.busy);
-  const placeholder = $('placeholder');
-  placeholder.classList.toggle('hidden', ui.composing || $('composer').value !== '');
-  setHtml(placeholder, S.isTriage ? 'Tell Triage what you want done' : 'Message…   Shift+Enter new line · / commands');
-  const mode = modeInfo(currentMode());
-  const note = $('mode-note');
+  const { placeholder } = p.els;
+  placeholder.classList.toggle('hidden', p.composing || p.els.composer.value !== '');
+  setHtml(placeholder, p.isTriage ? 'Tell Triage what you want done' : p.kind === 'task' ? 'Message this thread' : 'Message…   Shift+Enter new line · / commands');
+  const mode = modeInfo((s && s.mode) || S.prefs.permMode);
+  const note = p.els.mode;
   note.classList.toggle('hidden', mode.raw !== 'plan');
   setHtml(note, 'Plan only');
   note.title = `${mode.help}\nChange it in the … menu.`;
-  const send = $('send-btn');
+  const { send } = p.els;
   send.title = busy ? 'Send while it works (Enter), or without waiting for the current step (Ctrl+Enter)' : 'Send (Enter)';
-  send.disabled = composerDraft.trim() === '' && composerAttachments.length === 0;
+  send.disabled = p.draft.trim() === '' && !p.attachments.length;
   send.classList.toggle('disabled', send.disabled);
-  $('stop-btn').classList.toggle('hidden', !busy);
-  renderQueue();
-  renderAttachments();
-  renderSlashMenu();
+  p.els.stop.classList.toggle('hidden', !busy);
+  renderRunning(p);
+  renderQueue(p);
+  renderAttachments(p);
+  renderSlashMenu(p);
 }
 
-function wireComposer() {
-  const ta = $('composer');
-  setHtml($('send-btn'), icon('arrowUp', 22));
-  setHtml($('stop-btn'), icon('stop', 24));
-  setHtml($('attach-btn'), icon('paperclip', 16));
+function wireComposer(p) {
+  const ta = p.els.composer;
+  setHtml(p.els.send, icon('arrowUp', 22));
+  setHtml(p.els.stop, icon('stop', 24));
+  setHtml(p.els.attach, icon('paperclip', 16));
 
   function handleInput() {
-    composerDraft = ta.value;
-    if (activeKey) ui.drafts.set(activeKey, composerDraft);
-    resizeTextarea();
-    renderComposerState();
-    if (ui.saveDraftTimer) clearTimeout(ui.saveDraftTimer);
-    ui.saveDraftTimer = setTimeout(() => {
-      if (activeKey) action('setDraft', { key: activeKey, text: composerDraft }).catch(() => {});
-    }, 150);
+    p.draft = ta.value;
+    if (p.key) ui.drafts.set(p.key, p.draft);
+    resizeTextarea(p);
+    renderComposerState(p);
+    p.sendDraftSoon(150);
   }
 
   ta.addEventListener('input', handleInput);
   // Chinese/Japanese IME composition: the placeholder must stay hidden while composed text is
   // on screen, even before the input event carries a committed value.
   ta.addEventListener('compositionstart', () => {
-    ui.composing = true;
-    renderComposerState();
+    p.composing = true;
+    renderComposerState(p);
   });
   ta.addEventListener('compositionupdate', () => {
-    ui.composing = true;
-    renderComposerState();
+    p.composing = true;
+    renderComposerState(p);
   });
   ta.addEventListener('compositionend', () => {
-    ui.composing = false;
+    p.composing = false;
     handleInput();
   });
 
@@ -159,12 +157,11 @@ function wireComposer() {
         return;
       }
       e.preventDefault();
-      sendMessage(e.ctrlKey);
+      sendMessage(p, e.ctrlKey);
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      if (session && session.busy && (session.pending || []).length === 0) {
-        action('interrupt').catch(apiError);
-      }
+      const s = p.shown;
+      if (s && s.busy && !s.pending.length) p.act('interrupt');
     }
   });
 
@@ -179,62 +176,56 @@ function wireComposer() {
         const buf = new Uint8Array(await f.arrayBuffer());
         const b64 = bytesToBase64(buf);
         const att = await normalizeImageAttachment({ name: 'Pasted image', mediaType: f.type || 'image/png', data: b64 });
-        addAttachment(att);
+        addAttachment(p, att);
       } catch {}
     }
   });
 
-  $('attach-btn').addEventListener('click', async () => {
+  p.els.attach.addEventListener('click', async () => {
     try {
       const list = await action('pickFiles', { projectPath: activeProject() ? activeProject().path : '' });
       for (const a of list || []) {
-        if (a.isImage) addAttachment(await normalizeImageAttachment(a));
-        else addAttachment(a);
-        renderComposerState();
+        if (a.isImage) addAttachment(p, await normalizeImageAttachment(a));
+        else addAttachment(p, a);
+        renderComposerState(p);
       }
     } catch (err) {
       apiError(err);
     }
   });
 
-  $('attachments').addEventListener('click', (e) => {
+  p.els.attachments.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-att-remove]');
     if (!btn) return;
     const i = Number(btn.getAttribute('data-att-remove'));
-    composerAttachments.splice(i, 1);
-    if (activeKey) ui.attachments.set(activeKey, composerAttachments.slice());
-    renderComposerState();
+    p.setAttachments(p.attachments.filter((_a, k) => k !== i));
+    renderComposerState(p);
   });
 
-  $('slash-menu').addEventListener('click', (e) => {
+  p.els.slash.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-slash]');
     if (!btn) return;
     const cmd = btn.getAttribute('data-slash');
-    setDraft('/' + cmd + ' ');
+    p.setDraft('/' + cmd + ' ');
     ta.focus();
   });
 
-  const sendBtn = $('send-btn');
-  sendBtn.addEventListener('click', () => {
-    sendMessage();
-  });
-  $('stop-btn').addEventListener('click', () => {
-    action('interrupt').catch(apiError);
-  });
-  $('queue').addEventListener('click', (e) => {
+  p.els.send.addEventListener('click', () => sendMessage(p));
+  p.els.stop.addEventListener('click', () => p.act('interrupt'));
+  p.els.queue.addEventListener('click', (e) => {
     const el = e.target.closest('[data-queue]');
     if (!el) return;
     const a = el.getAttribute('data-queue');
-    if (a === 'remove') action('removeQueued', { id: el.getAttribute('data-queue-remove') }).catch(apiError);
-    else if (a === 'resume') action('resumeQueue').catch(apiError);
-    else if (a === 'clear') action('clearQueue').catch(apiError);
-    else if (a === 'now') act('sendQueuedNow');
+    if (a === 'remove') p.act('removeQueued', { id: el.getAttribute('data-queue-remove') });
+    else if (a === 'resume') p.act('resumeQueue');
+    else if (a === 'clear') p.act('clearQueue');
+    else if (a === 'now') p.act('sendQueuedNow');
   });
 
   // Drop files / images anywhere on the chat column or composer.
-  const chatCol = $('chat-col');
+  const chatCol = p.els.col;
   chatCol.addEventListener('dragover', (e) => {
-    if (ui.dragId) return; // sidebar drag
+    if (ui.dragId) return; // a conversation being moved
     if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
@@ -250,18 +241,13 @@ function wireComposer() {
         try {
           const buf = new Uint8Array(await f.arrayBuffer());
           const att = await normalizeImageAttachment({ name: f.name || 'Dropped image', mediaType: f.type, data: bytesToBase64(buf) });
-          addAttachment(att);
+          addAttachment(p, att);
         } catch {}
       } else {
-        let p = '';
-        try {
-          p = api.getPathForFile(f);
-        } catch {}
-        if (p) {
-          addAttachment({ name: basenameAny(p), isImage: false, path: p });
-        }
+        const file = api.getPathForFile(f);
+        if (file) addAttachment(p, { name: basenameAny(file), isImage: false, path: file });
       }
-      renderComposerState();
+      renderComposerState(p);
     }
   });
 }
@@ -275,11 +261,9 @@ function bytesToBase64(bytes) {
   return btoa(binary);
 }
 
-function addAttachment(att) {
-  const a = { id: uid(), ...att };
-  composerAttachments.push(a);
-  if (activeKey) ui.attachments.set(activeKey, composerAttachments.slice());
-  renderComposerState();
+function addAttachment(p, att) {
+  p.setAttachments([...p.attachments, { id: uid(), ...att }]);
+  renderComposerState(p);
 }
 
 function normalizeImageAttachment({ name, mediaType, data }) {
@@ -316,66 +300,63 @@ function normalizeImageAttachment({ name, mediaType, data }) {
 }
 
 // Text that names a command of the window. True when it was one.
-function runCommand(text) {
+function runCommand(p, text) {
   if (text === '/clear') {
-    setDraft('');
-    act('clearConversation');
+    p.setDraft('');
+    p.act('clearConversation');
     return true;
   }
   if (text === '/btw' || text.startsWith('/btw ')) {
-    setDraft('');
-    openSide(true);
-    if (text.slice(4).trim()) act('askSide', text.slice(4).trim());
+    p.setDraft('');
+    askAside(p, text.slice(4).trim());
     return true;
   }
   return false;
 }
 
 // `now`: also what is queued is read without waiting for the current step.
-async function sendMessage(now = false) {
-  const s = shownSession();
+async function sendMessage(p, now = false) {
+  const s = p.shown;
   if (!s) return;
   // Return with the command list open picks the first one.
-  const first = slashSuggestionsNow()[0];
-  if (first && composerDraft !== '/' + first && first.toLowerCase().startsWith(composerDraft.slice(1).toLowerCase())) {
-    setDraft('/' + first + ' ');
+  const first = slashSuggestionsNow(p)[0];
+  if (first && p.draft !== '/' + first && first.toLowerCase().startsWith(p.draft.slice(1).toLowerCase())) {
+    p.setDraft('/' + first + ' ');
     return;
   }
-  const text = composerDraft.trim();
-  if (runCommand(text)) return;
-  if (!text && !composerAttachments.length) {
-    if (now && s.busy && s.queue.length) act('sendQueuedNow');
+  const text = p.draft.trim();
+  if (runCommand(p, text)) return;
+  if (!text && !p.attachments.length) {
+    if (now && s.busy && s.queue.length) p.act('sendQueuedNow');
     return;
   }
   if (s.loading) return;
-  const attachments = composerAttachments.map((a) =>
+  const attachments = p.attachments.map((a) =>
     a.isImage ? { name: a.name, isImage: true, mediaType: a.mediaType, data: a.data } : { name: a.name, isImage: false, path: a.path }
   );
-  const from = { key: activeKey, draft: composerDraft, attachments: composerAttachments };
-  clearTimeout(ui.saveDraftTimer);
-  composerAttachments = [];
-  ui.attachments.set(activeKey, []);
-  setDraft('', false);
-  $('composer').focus();
+  const from = { key: p.key, draft: p.draft, attachments: p.attachments };
+  clearTimeout(p.draftTimer);
+  p.setAttachments([]);
+  p.setDraft('', false);
+  p.els.composer.focus();
   if (!s.busy) {
-    ui.scrollToBottomPending = true;
-    ui.followBottom = true;
+    p.scrollToBottomPending = true;
+    p.followBottom = true;
   }
   let sent = false;
   try {
-    sent = await action('send', { text, attachments });
+    sent = await action('send', { text, attachments, key: from.key });
   } catch (err) {
     apiError(err);
   }
   if (sent) {
-    if (now && s.busy) act('sendQueuedNow');
+    if (now && s.busy) act('sendQueuedNow', { key: from.key });
     return;
   }
   // A message that did not go out goes back into the input.
-  if (activeKey === from.key && composerDraft === '' && !composerAttachments.length) {
-    composerAttachments = from.attachments;
-    ui.attachments.set(from.key, from.attachments.slice());
-    setDraft(from.draft);
+  if (p.key === from.key && p.draft === '' && !p.attachments.length) {
+    p.setAttachments(from.attachments);
+    p.setDraft(from.draft);
   } else {
     ui.drafts.set(from.key, from.draft);
     ui.attachments.set(from.key, from.attachments);

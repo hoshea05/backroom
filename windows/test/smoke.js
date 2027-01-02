@@ -47,11 +47,11 @@ const flow = `
     throw new Error('timeout: ' + label);
   };
   const out = {};
-  await waitFor(() => document.querySelector('.picker-btn'), 'sidebar');
-  const ta = document.getElementById('composer');
+  await waitFor(() => document.querySelector('.tab.active') && panes.main.shown, 'the project');
+  const { composer: ta, send } = panes.main.els;
   ta.value = 'hello USE_TOOL';
   ta.dispatchEvent(new Event('input', { bubbles: true }));
-  document.getElementById('send-btn').click();
+  send.click();
   const card = await waitFor(() => document.querySelector('.approval-card'), 'approval card');
   out.approvalTitle = card.querySelector('.bold').textContent;
   card.querySelector('[data-card="approval-allow"]').click();
@@ -68,12 +68,13 @@ const flow = `
   if (runLine) { runLine.click(); await waitFor(() => document.querySelector('.step-detail'), 'step detail'); out.detail = document.querySelector('.step-detail').textContent; }
   ta.value = 'ASK_QUESTION';
   ta.dispatchEvent(new Event('input', { bubbles: true }));
-  document.getElementById('send-btn').click();
+  send.click();
   await waitFor(() => document.querySelector('.question-card'), 'question card');
   out.questionText = document.querySelector('.q-text').textContent;
   document.querySelector('.q-option[data-label="Alpha"]').click();
-  await waitFor(() => !document.getElementById('question-submit').disabled, 'submit enabled');
-  document.getElementById('question-submit').click();
+  const submit = () => document.querySelector('[data-card="question-submit"]');
+  await waitFor(() => !submit().disabled, 'submit enabled');
+  submit().click();
   await waitFor(() => [...document.querySelectorAll('.assistant-block .md')].some((x) => x.textContent.includes('Alpha')) && !document.querySelector('.working-row'), 'answer reply');
   await waitFor(() => !document.querySelector('.question-card'), 'question gone');
   openFAQ();
@@ -87,10 +88,10 @@ const flow = `
   out.providerName = document.querySelector('[data-prov-field="name"]').value;
   document.querySelector('[data-modal="close"]').click();
   DO.openBoard({});
-  await waitFor(() => $('board-new'), 'board');
+  await waitFor(() => $('board-new') && $('board-new').offsetParent, 'board');
   await act('addToBoard', { projectId: activeProject().id, title: 'Icons' });
-  await waitFor(() => document.querySelector('[data-menu="boardRow"]'), 'board item');
-  out.board = document.querySelector('[data-menu="boardRow"] .ellipsis').textContent;
+  await waitFor(() => document.querySelector('.board-col.later .board-card'), 'board item');
+  out.board = document.querySelector('.board-col.later .card-title').textContent;
   out.costs = (await act('costs')).records.length;
   await act('openCosts');
   await act('openWeek');

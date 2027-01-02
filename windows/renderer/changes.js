@@ -9,11 +9,11 @@ let changesKey = '';
 
 const LINE_MARK = { added: '+', removed: '−', same: ' ' };
 
+// Only a task has them, and it is always in the panel.
 function showChanges(open) {
   if (!shownTask()) return;
-  ui.showChanges = open;
+  panes.panel.showChanges = open;
   renderAll();
-  if (!open) resizeTextarea();
 }
 
 async function loadChanges(id) {
@@ -21,16 +21,16 @@ async function loadChanges(id) {
   if (changes.id !== id || !data) return;
   const same = changes.data && JSON.stringify(changes.data) === JSON.stringify(data);
   changes.data = data;
-  if (!same) renderChanges();
+  if (!same) renderChanges(panes.panel);
 }
 
-// Reads the changes of the tasks that are shown when they get into another state; while an agent
+// Reads the changes of the task that is shown, and of those that are ready in the list, when they get into another state; while an agent
 // works the numbers follow it.
 function watchChanges() {
   const t = shownTask();
   if (changes.id !== (t ? t.id : null)) changes = { id: t ? t.id : null, data: null, picked: null, line: null, text: '' };
-  const shown = t ? [t] : S.isTriage ? tasksIn(S.selection.projectId, true) : [];
-  const key = shown.map((x) => x.id + (t ? x.state : '')).join();
+  const shown = [...(t ? [t] : []), ...tasksIn(activeProject().id, true).filter((x) => x.state === 'ready' && x !== t)];
+  const key = shown.map((x) => x.id + x.state).join();
   if (key === changesKey) return;
   changesKey = key;
   clearInterval(changesTimer);
@@ -76,11 +76,10 @@ function diffLinesHtml(f, comments) {
     .join('');
 }
 
-function renderChanges() {
-  const box = $('changes');
-  const t = ui.showChanges ? shownTask() : null;
+function renderChanges(p = panes.panel) {
+  const box = p.els.changes;
+  const t = p.showChanges ? p.task : null;
   box.classList.toggle('hidden', !t);
-  $('chat-scroll-wrap').classList.toggle('hidden', !!t);
   if (!t) {
     setHtml(box, '');
     return;
@@ -155,7 +154,7 @@ Object.assign(DO, {
 });
 
 function wireChanges() {
-  const box = $('changes');
+  const box = panes.panel.els.changes;
   box.addEventListener('input', (e) => {
     if (e.target.id === 'comment-text') changes.text = e.target.value;
   });

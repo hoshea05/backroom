@@ -12,7 +12,7 @@ const { AppStore, GENERAL_ID } = require('./src/store');
 const models = require('./src/models');
 const { SessionView } = require('./src/sessionview');
 const { inspect } = require('./src/worktree');
-const { pictureFolder, removeAll } = require('./src/incognito');
+const { removeAll } = require('./src/incognito');
 const { readManual } = require('./src/manual');
 
 let win = null;
@@ -88,6 +88,22 @@ function attachmentFromPath(filePath) {
   return { name: name + (stat.isDirectory() ? '/' : ''), isImage: false, path: filePath };
 }
 
+// A task's picture for the model. Large ones are made smaller: the whole message may not get too big.
+// null = take the file as it is.
+function readPicture(file) {
+  let image = nativeImage.createFromPath(file);
+  if (image.isEmpty()) return null;
+  const { width, height } = image.getSize();
+  const longest = Math.max(width, height);
+  const small = fs.statSync(file).size <= MAX_PICTURE;
+  if (small && longest <= 2000) return null;
+  if (longest > 2000) image = image.resize(width >= height ? { width: 2000 } : { height: 2000 });
+  const png = image.toPNG();
+  if (png.length <= MAX_PICTURE) return { mediaType: 'image/png', data: png.toString('base64') };
+  return { mediaType: 'image/jpeg', data: image.toJPEG(80).toString('base64') };
+}
+const MAX_PICTURE = 3 * 1024 * 1024;
+
 // Opening these runs them (Windows runs even a .js file), so a click in Outputs shows them in the
 // folder instead.
 const RUNNABLE = /\.(exe|com|scr|pif|bat|cmd|ps1|psm1|vbs|vbe|js|jse|mjs|cjs|wsf|wsh|hta|msi|msp|msc|cpl|reg|lnk|url|jar|py|pyw|sh|application|appref-ms|scf|inf|chm)[\s.]*$/i;
@@ -102,8 +118,8 @@ function openPath(p) {
 }
 
 // The end of what a background command printed; the file may be very large.
-async function processOutput(id) {
-  const p = store.withActive((s) => s.processes().find((x) => x.id === id));
+async function processOutput({ id, key }) {
+  const p = store.withActive((s) => s.processes().find((x) => x.id === id), key);
   // Agents write a transcript there, not text for people.
   if (!p || p.name !== 'Bash' || !p.outputPath) return '';
   let h;
@@ -164,14 +180,38 @@ function buildHandlers() {
     deleteSession: ({ session, projectId }) => store.deleteSession(session, projectId),
     moveSession: ({ session, from, to }) => store.move(session, from, to),
     continueClaude: ({ info, projectId }) => store.continueClaude(info, projectId),
-    continueFresh: () => store.continueFreshActive(),
-    send: ({ text, attachments }) => store.sendActive(text, attachments),
-    sendQueuedNow: () => store.withActive((c) => c.sendQueuedNow()),
-    clearConversation: () => store.clearActive(),
-    askSide: (text) => store.askSideActive(text),
-    cancelSide: (id) => store.withActive((c) => c.cancelSide(id)),
-    clearSide: () => store.withActive((c) => c.clearSide()),
-    setThinking: (raw) => store.setThinking(raw),
+    // `key` names the conversation: the project's chat and a thread can both be in view.
+    continueFresh: ({ key }) => store.continueFreshActive(key),
+    send: ({ text, attachments, key }) => store.sendActive(text, attachments, key),
+    sendQueuedNow: ({ key }) => store.withActive((c) => c.sendQueuedNow(), key),
+    clearConversation: ({ key }) => store.clearActive(key),
+    askSide: ({ text, key }) => store.askSideActive(text, key),
+    cancelSide: ({ id, key }) => store.withActive((c) => c.cancelSide(id), key),
+    clearSide: ({ key }) => store.withActive((c) => c.clearSide(), key),
+    setThinking: ({ raw, key }) => store.setThinking(raw, key),
+    setModelChoice: ({ choice, key }) => store.setModelChoice(choice, key),
+    setTaskModel: ({ id, choice }) => store.setTaskModel(id, choice),
+    answerProHold: ({ id, usePro }) => store.answerProHold(id, usePro),
+    stopTask: (id) => store.stopTask(id),
+    tellTask: ({ id, text }) => store.tellTask(id, text),
+    mergeNow: (id) => store.mergeNow(id),
+    moveOnBoard: ({ projectId, id, column }) => store.moveOnBoard(projectId, id, column),
+    finishFromBoard: (id) => store.finishFromBoard(id),
+    setBoardNote: ({ projectId, id, text }) => store.setBoardNote(projectId, id, text),
+    saveProgressNotes: ({ projectId, notes }) => store.saveProgressNotes(projectId, notes),
+    moveProject: ({ id, slot }) => store.moveProject(id, slot),
+    openGeneral: () => store.openGeneral(),
+    togglePanel: () => store.togglePanel(),
+    showThreads: (projectId) => store.showThreads(projectId),
+    closeThread: () => store.closeThread(),
+    setThreadFull: (full) => store.setThreadFull(full),
+    toggleSideChat: (sel) => store.toggleSideChat(sel || undefined),
+    usageWeek: () => store.usageWeek(),
+    popupMenu: ({ label, x, y }) => {
+      const item = Menu.getApplicationMenu().items.find((i) => i.label === label);
+      if (item) return new Promise((done) => item.submenu.popup({ window: win, x: Math.round(x), y: Math.round(y), callback: () => done(true) }));
+      return false;
+    },
     newIncognito: () => store.newIncognito(),
     endIncognito: (token) => store.endIncognito(token),
     startTask: (id) => {
@@ -186,7 +226,7 @@ function buildHandlers() {
     closeTask: (id) => store.discardTask(id, { answered: true }),
     reopenTask: (id) => store.reopenTask(id),
     forgetTask: (id) => store.forgetTask(id),
-    loadChanges: (id) => store.loadChanges(id),
+    loadChanges: async (id) => (await store.loadChanges(id)) || store.taskChanges.get(id) || null,
     setComments: ({ id, comments }) => store.setComments(id, comments),
     sendComments: (id) => store.sendComments(id),
     mergeTask: ({ id, message }) => store.mergeTask(id, message),
@@ -229,18 +269,18 @@ function buildHandlers() {
       if (!r.canceled && r.filePath) fs.writeFileSync(r.filePath, String(text));
     },
     manual: () => ({ zoom: zoom(), pages: (readManual(path.join(__dirname, 'manual')) || { pages: [] }).pages }),
-    removeQueued: ({ id }) => store.removeQueuedActive(id),
-    resumeQueue: () => store.resumeQueueActive(),
-    clearQueue: () => store.clearQueueActive(),
-    compact: () => store.compactActive(),
-    interrupt: () => store.interruptActive(),
-    processOutput: (id) => processOutput(id),
-    stopProcess: (id) => store.stopProcessActive(id),
+    removeQueued: ({ id, key }) => store.removeQueuedActive(id, key),
+    resumeQueue: ({ key }) => store.resumeQueueActive(key),
+    clearQueue: ({ key }) => store.clearQueueActive(key),
+    compact: ({ key }) => store.compactActive(key),
+    interrupt: ({ key }) => store.interruptActive(key),
+    processOutput,
+    stopProcess: ({ id, key }) => store.stopProcessActive(id, key),
     answer: ({ reqId, allow, always }) => store.answerActive(reqId, allow, always),
     answerQuestion: ({ reqId, answers }) => store.answerQuestionActive(reqId, answers),
     skipQuestion: ({ reqId }) => store.skipQuestionActive(reqId),
-    setMode: (raw) => store.setMode(raw),
-    setEffort: (raw) => store.setEffort(raw),
+    setMode: ({ raw, key }) => store.setMode(raw, key),
+    setEffort: ({ raw, key }) => store.setEffort(raw, key),
     setDefaultEffort: (raw) => store.setDefaultEffort(raw),
     setProvider: (id) => store.useProvider(id),
     setPref: ({ key, value }) => store.setPref(key, value),
@@ -251,12 +291,12 @@ function buildHandlers() {
     openExternal: (url) => {
       if (/^https?:\/\//i.test(String(url || ''))) shell.openExternal(String(url));
     },
-    openTempImage: ({ data, mediaType }) => {
+    openTempImage: ({ data, mediaType, key }) => {
       try {
         const ext = mediaType === 'image/jpeg' ? '.jpg' : '.png';
         // Pictures from an incognito session go with it.
-        const secret = store.selection && store.selection.kind === 'incognito';
-        const file = path.join(secret ? pictureFolder() : app.getPath('temp'), 'backroom-' + crypto.randomUUID() + ext);
+        const secret = store.withActive((s) => s.incognito, key);
+        const file = path.join(secret ? secret.pictureFolder() : app.getPath('temp'), 'backroom-' + crypto.randomUUID() + ext);
         fs.writeFileSync(file, Buffer.from(String(data || ''), 'base64'));
         shell.openPath(file);
       } catch {}
@@ -374,7 +414,10 @@ function createTray() {
   }
 }
 
-const background = () => (nativeTheme.shouldUseDarkColors ? '#0D1428' : '#FFFFFF');
+const background = () => (nativeTheme.shouldUseDarkColors ? '#0B0E15' : '#FFFFFF');
+// The window's own title bar (renderer/titlebar.js) with the buttons of Windows over its right end.
+const TITLE_BAR = 34;
+const titleBar = () => ({ color: '#00000000', symbolColor: nativeTheme.shouldUseDarkColors ? '#9BA6BC' : '#4A4A4F', height: TITLE_BAR });
 const WEB = { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false };
 
 // Pages stay ours: links open in the browser.
@@ -431,6 +474,8 @@ function createWindow() {
     center: true,
     title: 'Backroom',
     backgroundColor: background(),
+    titleBarStyle: 'hidden',
+    titleBarOverlay: titleBar(),
     show: false,
     webPreferences: WEB,
   });
@@ -473,17 +518,20 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 }
 
+let menuProjects = null;
+
 function buildMenu() {
+  // Built again only when the projects in it changed.
+  const projects = JSON.stringify(store.allProjects.slice(0, 9).map((p) => [p.id, p.name]));
+  if (projects === menuProjects) return;
+  menuProjects = projects;
   const template = [
     {
       label: 'File',
       submenu: [
         { label: 'New', accelerator: 'CmdOrCtrl+N', click: () => store.startNew(store.page) },
-        { label: 'New General Session', accelerator: 'CmdOrCtrl+Shift+N', click: () => store.newTask(GENERAL_ID) },
-        { label: 'New Incognito Session', accelerator: 'CmdOrCtrl+Alt+N', click: () => store.newIncognito() },
-        { type: 'separator' },
-        { label: 'Switch Project…', accelerator: 'CmdOrCtrl+Shift+P', click: () => sendCommand('switch-project') },
-        { label: 'Add Project…', click: () => sendCommand('add-project') },
+        { label: 'New Session in General', accelerator: 'CmdOrCtrl+Shift+N', click: () => store.newTask(GENERAL_ID) },
+        { label: 'New Incognito Session in General', accelerator: 'CmdOrCtrl+Alt+N', click: () => store.newIncognito() },
         { type: 'separator' },
         {
           label: 'Settings…',
@@ -501,6 +549,19 @@ function buildMenu() {
       ],
     },
     {
+      label: 'Project',
+      submenu: [
+        { label: 'Switch Project…', accelerator: 'CmdOrCtrl+Shift+P', click: () => sendCommand('switch-project') },
+        { label: 'Add a Project Folder…', click: () => sendCommand('add-project') },
+        { type: 'separator' },
+        ...store.allProjects.slice(0, 9).map((p, i) => ({
+          label: p.name.replaceAll('&', '&&'),
+          accelerator: 'CmdOrCtrl+' + (i + 1),
+          click: () => store.openProject(p.id),
+        })),
+      ],
+    },
+    {
       label: 'View',
       submenu: [
         { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: () => setZoom('in') },
@@ -509,7 +570,7 @@ function buildMenu() {
         { type: 'separator' },
         { label: 'Side Chat', accelerator: 'CmdOrCtrl+;', click: () => sendCommand('side-chat') },
         { label: 'Changes', accelerator: 'CmdOrCtrl+Shift+D', click: () => sendCommand('changes') },
-        { label: 'Details', click: () => sendCommand('details') },
+        { label: 'Show or Hide Threads', accelerator: 'CmdOrCtrl+Alt+0', click: () => store.togglePanel() },
         { type: 'separator' },
         { label: 'Weekly Report', click: () => openWeek() },
         { label: 'Costs and Bill', click: () => openCosts() },
@@ -573,21 +634,36 @@ if (!gotLock) {
       },
       claudePath: process.env.BACKROOM_CLAUDE_PATH || null,
       locale: app.getLocale(),
+      readPicture,
     };
     store = new AppStore({ paths, prefs, keyStore, deps });
     const handlers = buildHandlers();
 
     const view = new SessionView({ send: (x) => safeSend('session', x) });
-    store.on('state', (x) => safeSend('state', x));
+    const chatView = new SessionView({ send: (x) => safeSend('chat', x) });
+    store.on('state', (x) => {
+      buildMenu();
+      safeSend('state', x);
+    });
     store.on('session', (x) => view.push(x));
+    store.on('chat', (x) => chatView.push(x));
     store.on('notice', (text) => safeSend('command', { name: 'notice', text }));
     store.on('attention', showAttention);
-    store.turnLog.onChange = () => tellPage('costs', 'turns');
+    store.turnLog.listeners.add(() => tellPage('costs', 'turns'));
+    nativeTheme.on('updated', () => {
+      if (!win || win.isDestroyed()) return;
+      win.setBackgroundColor(background());
+      win.setTitleBarOverlay(titleBar());
+    });
     ipcMain.on('session-resend', () => view.resend());
+    ipcMain.on('chat-resend', () => chatView.resend());
     ipcMain.on('renderer-error', (_e, msg) => crashLog('renderer-error: ' + String(msg || '')));
     ipcMain.handle('action', async (_e, name, payload) => {
       if (!Object.hasOwn(handlers, name)) throw new Error('Unknown action: ' + name);
-      if (name === 'ready') view.resend();
+      if (name === 'ready') {
+        view.resend();
+        chatView.resend();
+      }
       return await handlers[name](payload);
     });
     store.launch();
