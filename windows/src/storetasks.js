@@ -16,6 +16,8 @@ const { STATE_LABELS, isOpen, workdir, taskState, roleLabel } = require('./tasks
 const { lastWords } = require('./storefollow');
 const pictures = require('./taskpictures');
 const { ClaudeSession } = require('./session');
+const { placeOf } = require('./board');
+const { sayFor, sayOf } = require('./say');
 
 // A check may take this long.
 const CHECK_MS = 10 * 60 * 1000;
@@ -72,9 +74,14 @@ module.exports = {
   refreshTaskState(id) {
     const t = this.task(id);
     const now = t ? this.stateOf(t) : undefined;
-    if (this.taskStates.get(id) === now) return;
+    const before = this.taskStates.get(id);
+    if (before === now) return;
     if (now) this.taskStates.set(id, now);
     else this.taskStates.delete(id);
+    // Work began again, from wherever: the card is in Now and stays there when it ends. One being stopped
+    // was at work before.
+    const atWork = ['working', 'settingUp'];
+    if (atWork.includes(now) && !atWork.includes(before) && placeOf(this.board(t.projectID), id)) this.placeCard(t.projectID, id, null);
     this.taskMoved(id);
     this.emitState();
   },
@@ -239,7 +246,7 @@ module.exports = {
     if (model !== 'auto') t.model = model;
     if (commit) t.commit = commit;
     const saved = pictures.savePictures(images, t, this.pictureFolder(project.id));
-    if (saved.length) Object.assign(t, { pictures: saved, request: request + pictures.mention(saved) });
+    if (saved.length) Object.assign(t, { pictures: saved, request: request + pictures.mention(saved, sayFor(request)) });
     this.tasks = [...this.tasks, t];
     this.taskStore.save(this.tasks);
     this.ensureTaskNumber(t);
@@ -353,15 +360,19 @@ module.exports = {
     return s;
   },
 
-  // Continue after a quit or a crash in the middle of a turn.
-  continueTask(id) {
+  // Continue after a quit or a crash in the middle of a turn. `words`: what the owner adds.
+  continueTask(id, words = '') {
     const s = this.taskSession(id);
     if (!s || s.busy || s.loading) return;
     // Nothing reached Claude Code yet: the request itself is still open.
+    const { request } = this.task(id);
     const text = s.sessionID
-      ? 'You were interrupted in the middle of your work. Check the state of your worktree, then continue where you stopped.'
-      : this.task(id).request;
-    s.send(text, [], s.effort, this.activeProvider);
+      ? sayFor(request)(
+          'You were interrupted in the middle of your work. Check the state of your worktree, then continue where you stopped.',
+          '你做到一半被打断了。先看一下 worktree 现在的状态，再从停下的地方接着做。'
+        )
+      : request;
+    s.send(words ? `${text}\n\n${sayFor(words)('The owner adds: ', '用户补充：')}${words}` : text, [], s.effort, this.activeProvider);
   },
 
   renameTask(id, title) {
@@ -389,6 +400,20 @@ module.exports = {
     this.ownerIsHere(t.projectID);
     const now = this.task(id);
     if (now && now.queued && !this.blockers(now).length) this.startNow(id);
+  },
+
+  // Stops a task at work, and keeps one that waits from starting by itself. False when it rests already.
+  pauseTask(id) {
+    const t = this.task(id);
+    const setup = this.taskSetups.get(id);
+    if (t.queued) this.updateTask(id, { paused: true });
+    else if (setup) {
+      // Its copy of the code is still being made: that ends, and is made again when it may go on.
+      setup.stop();
+      this.updateTask(id, { queued: true, paused: true });
+    } else if (['working', 'needsYou'].includes(this.stateOf(t))) this.stopTask(id);
+    else return false;
+    return true;
   },
 
   // Stops what the task's agent or Backroom's own check is doing. What it did so far stays.
@@ -516,7 +541,7 @@ module.exports = {
   sendComments(id) {
     const list = this.taskComments.get(id);
     const s = list && this.taskSession(id);
-    if (!s || s.loading || !s.send(commentMessage(list), [], s.effort, this.activeProvider)) return false;
+    if (!s || s.loading || !s.send(commentMessage(list, sayFor(list.map((c) => c.text))), [], s.effort, this.activeProvider)) return false;
     this.setComments(id, []);
     return true;
   },
@@ -579,9 +604,16 @@ module.exports = {
     const t = this.task(id);
     const s = this.taskSession(id);
     if (!s) return;
-    const text =
-      `Merging this task into ${t.baseBranch} conflicts in:\n${files.map((f) => '- ' + f).join('\n')}\n\n` +
-      `Merge ${t.baseBranch} into your branch, resolve the conflicts so that both sides keep working, check the result and commit.`;
+    const say = sayFor(t.request);
+    const text = [
+      say(`Merging this task into ${t.baseBranch} conflicts in:`, `把这个任务合并进 ${t.baseBranch} 时，这些文件有冲突：`),
+      ...files.map((f) => '- ' + f),
+      '',
+      say(
+        `Merge ${t.baseBranch} into your branch, resolve the conflicts so that both sides keep working, check the result and commit.`,
+        `把 ${t.baseBranch} 合并到你的分支，解决冲突，让两边的改动都能用，检查结果，然后提交。`
+      ),
+    ].join('\n');
     s.sendWhenLoaded(text, this.activeProvider);
   },
 
@@ -617,7 +649,7 @@ module.exports = {
   checkpoint(s) {
     if (s.isThinking || s.effort !== 'natural' || !s.takeLimit()) return;
     const cfg = this.mayGoOn(s) && s.sendConfig();
-    if (cfg) s.send(plans.checkpointMessage(null), [], s.effort, cfg.provider, { stretch: 'next' });
+    if (cfg) s.send(plans.checkpointMessage(null, sayOf(s.items, this.systemSay)), [], s.effort, cfg.provider, { stretch: 'next' });
     else if (!s.queue.length) s.appendNote(`It worked ${this.prefs.get('aloneMinutes')} minutes on its own and waits for you.`);
   },
 
@@ -740,18 +772,19 @@ module.exports = {
       return s.send(text, [], s.effort, cfg.provider, { stretch, depth });
     };
 
+    const say = sayFor(t.request);
     // Too long for one go: Claude looks at its own work before it goes on.
     const cutOff = r.stopped && !['stopped', 'failed'].includes(outcome.kind);
-    if (onTrack && changed && cutOff && reply(plans.checkpointMessage(r.check), 'next')) return;
+    if (onTrack && changed && cutOff && reply(plans.checkpointMessage(r.check, say), 'next')) return;
     // One try to repair it, with more thought, if there is time left.
     const time = this.partLimit(id).used(s.stretchSeconds, s.stretchLines) < 0.8;
     if (looked && !r.stopped && r.check && !r.check.ok && plan.failures === 1 && time) {
-      if (reply(plans.fixMessage(r.check), 'same', {}, 'max')) return;
+      if (reply(plans.fixMessage(r.check, say), 'same', {}, 'max')) return;
     }
     const fine = !r.stopped && (!r.check || r.check.ok);
     if (onTrack && fine && r.outside.length && !plan.explained) {
       plan.explained = true;
-      if (reply(plans.outsideMessage(r.outside), 'same')) return;
+      if (reply(plans.outsideMessage(r.outside, say), 'same')) return;
     }
     if (looked && fine && s.effort === 'natural' && !plans.isLast(plan) && !onTrack && !s.queue.length) {
       r.stopped = `it worked ${this.prefs.get('aloneMinutes')} minutes on its own`;
@@ -779,18 +812,19 @@ module.exports = {
       if (err) this.notice(err.message);
       if (err || (this.task(id) || {}).plan !== plan || s.isThinking) return;
       this.updateTask(id, { plan: plans.begin(plan, index, tree) });
-      const text = plans.partMessage(plan, index, { agents: this.prefs.get('partAgents'), undone: plan.undone });
+      const text = plans.partMessage(plan, index, { agents: this.prefs.get('partAgents'), undone: plan.undone }, sayFor(t.request));
       if (!s.send(text, [], s.effort, provider, { stretch, depth: plan.parts[index].effort })) this.updateTask(id, { plan });
     });
   },
 
   // The part ended early: go on with it, with a new limit.
   resumePart(id) {
-    const { plan } = this.task(id) || {};
+    const { plan, request } = this.task(id) || {};
     if (!plan || plan.state !== 'review' || this.partJobs.has(id)) return;
     const s = this.taskSession(id);
     if (!s || s.isThinking || s.loading) return;
-    const text = `Go on with part ${plan.current + 1} where you stopped. Finish this part only, then stop.`;
+    const n = plan.current + 1;
+    const text = sayFor(request)(`Go on with part ${n} where you stopped. Finish this part only, then stop.`, `从停下的地方接着做第 ${n} 部分。只做完这一部分，然后停下。`);
     s.send(text, [], s.effort, this.activeProvider, { depth: plans.partOf(plan).effort });
   },
 

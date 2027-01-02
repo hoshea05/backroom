@@ -5,6 +5,7 @@
 
 const { WORK_FENCE, NOTHING_NEW, REPORT_PREFIX } = require('./blocks');
 const { canUsePro, proCostRange, mainName, proName } = require('./modelchoice');
+const { ENGLISH } = require('./say');
 const { isIntroduced } = require('./team');
 
 const PC = process.platform === 'win32' ? 'this PC' : 'this machine';
@@ -120,9 +121,15 @@ ${WORK_FENCE}
   out.push(`THE BOARD is the project's list of what is done, under way and still to do. The owner sees it beside this chat, as a list of threads and as columns.
 Tasks are on it by themselves. You keep the rest: things the owner has mentioned but nobody has started. Use the same block:
 "board": [{"title": "3 to 6 words", "note": "one sentence"}] adds something for later;
-{"item": "id or title", ...} changes it, with "done": true when you did it yourself, or "remove": true when it is not wanted any more.
+{"item": "#12", ...} changes it, with "done": true when you did it yourself, or "remove": true when it is not wanted any more.
+It has three lists: Now is being done, Soon comes next, Later can wait. {"item": "#12", "move": "soon"} moves a card when the owner
+asks for that: "soon" and "later" stop a task and set it aside, "now" lets it go on. For a thing nobody has started, "now" is a task
+with the same title instead. A new thing goes to Later, unless the owner wants it soon.
 Every card has a short number in its corner, like #12, stable for its whole life. Name a card by that number
 ("item": "#12", or "after": "#12" for a task) when you mean a card; the owner also uses these numbers.
+- Only the block changes the board. Say that a card is closed, moved or added only when the block in the same answer does it.
+- A card the owner gives you ("Do this from the board now", "现在做看板上的这件事") ends this turn as a task with the same title, as done, or with a
+  changed note that says what it waits for.
 - Add only what the owner said or what the project's own files list as still to do. Do not think up work.
 - When you hand out a task for something on the list, give the task the same title; it takes its place.
 - DATES: the board has a timeline only if the owner has talked about time. Never make up, estimate or suggest a date. When the
@@ -145,10 +152,13 @@ function languageName(locale) {
   }
 }
 
-function reportMessage(reports) {
+function reportMessage(reports, say = ENGLISH) {
   return (
     `${REPORT_PREFIX}\n${reports.map((r) => r.text).join('\n\n')}\n</backroom-report>\n` +
-    'This is from Backroom, not from the owner. Do what your rules say for WHEN BACKROOM TELLS YOU HOW A TASK GOES.'
+    say(
+      'This is from Backroom, not from the owner. Do what your rules say for WHEN BACKROOM TELLS YOU HOW A TASK GOES.',
+      '这是 Backroom 说的，不是用户说的。按你规则里 WHEN BACKROOM TELLS YOU HOW A TASK GOES 那一节做。'
+    )
   );
 }
 

@@ -90,8 +90,8 @@ const flow = `
   DO.openBoard({});
   await waitFor(() => $('board-new') && $('board-new').offsetParent, 'board');
   await act('addToBoard', { projectId: activeProject().id, title: 'Icons' });
-  await waitFor(() => document.querySelector('.board-col.later .board-card'), 'board item');
-  out.board = document.querySelector('.board-col.later .card-title').textContent;
+  await waitFor(() => document.querySelector('.board-col[data-place="later"] .board-card'), 'board item');
+  out.board = document.querySelector('.board-col[data-place="later"] .card-title').textContent;
   out.costs = (await act('costs')).records.length;
   await act('openCosts');
   await act('openWeek');

@@ -12,6 +12,9 @@ const { outlookOf, outlookText } = require('../src/outlook');
 const providers = require('../src/providers');
 const tools = require('../src/tools');
 const sessions = require('../src/sessions');
+const { sayIn, sayFor, sayOf } = require('../src/say');
+const { WorkClock } = require('../src/workclock');
+const { checkpointMessage, outsideMessage, fixMessage } = require('../src/taskplan');
 const { createClaudeImport } = require('../src/claudeimport');
 
 function tmpDir(prefix = 'backroom-test-') {
@@ -121,22 +124,70 @@ test('slash suggestions', () => {
 test('how long the balance lasts, in hours of work', () => {
   const H = 3600000;
   const now = new Date(2026, 11, 17, 12, 0, 0).getTime();
-  const turn = (hoursAgo, cost, minutes = 10) => ({ deepSeek: true, start: now - hoursAgo * H - minutes * 60000, end: now - hoursAgo * H, use: [{ cost }] });
-  assert.equal(outlookOf([turn(5, 1), turn(6, 1)], now), null, 'too little to go by');
-  // Nine ordinary hours and one dear one; what is small, old or not DeepSeek's does not count.
-  const usual = Array.from({ length: 9 }, (_, i) => turn(20.5 + i, 2));
-  const o = outlookOf([...usual, turn(40.5, 12), turn(60.5, 0.01), turn(24 * 20, 9), { ...turn(70.5, 50), deepSeek: false }], now);
-  assert.deepEqual([o.average, o.dearest, o.current], [3, 12, null]);
-  assert.ok(o.busy >= 2 && o.busy <= 12);
+  const round = (x) => Math.round(x * 100) / 100;
+  // `hoursAgo`: when it ended.
+  const turn = (hoursAgo, cost, hours = 1, more = {}) => ({ deepSeek: true, start: now - (hoursAgo + hours) * H, end: now - hoursAgo * H, use: [{ cost }], ...more });
+  assert.equal(outlookOf([turn(5, 1), turn(7, 1)], now), null, 'too little to go by');
+  // Nine ordinary hours and a dear one; what is old or not DeepSeek's does not count.
+  const usual = Array.from({ length: 9 }, (_, i) => turn(10 + 2 * i, 2));
+  const o = outlookOf([...usual, turn(40, 12), turn(24 * 20, 9), { ...turn(70, 50), deepSeek: false }], now);
+  assert.deepEqual([o.average, o.dearest, o.current].map(round), [3, 12, 2]);
+  assert.ok(round(o.busy) >= 2 && o.busy <= 12, o.busy);
   assert.match(outlookText(o, 90).short, /^≈ .*30 h of work$/);
+  assert.match(outlookText(o, 90).note, /Idle time doesn’t count/);
   assert.equal(outlookText(o, 90).low, false);
+  // Waiting for an answer is no work: the same hours with an agent at work for half of them cost double.
+  const waited = outlookOf([...usual, turn(40, 2)].map((r) => ({ ...r, worked: H / 2 })), now);
+  assert.equal(round(waited.average), 4);
+  // Two agents at the same time share the clock.
+  assert.equal(round(outlookOf([...usual, ...usual], now).average), 4);
   assert.equal(outlookText(o, 0), null);
   assert.equal(outlookText(null, 90), null);
   // Money that goes fast right now counts as it goes.
-  const fast = outlookOf([...usual, turn(0.1, 10)], now);
-  assert.equal(fast.current, 20);
+  const fast = outlookOf([...usual, turn(0.1, 10, 0.5)], now);
+  assert.equal(round(fast.current), 20);
   const text = outlookText(fast, 30);
   assert.deepEqual([text.short, text.low], ['≈ 1.5 h at this speed', true]);
+});
+
+test('the clock runs only while an agent is at work', () => {
+  const clock = new WorkClock();
+  clock.ask(5);
+  clock.answer(6);
+  assert.equal(clock.take(false, 9), 0, 'nothing was at work');
+  clock.start(10);
+  clock.start(15);
+  clock.ask(20); // 10 so far
+  clock.start(50); // still waiting
+  clock.answer(100);
+  clock.stop(105);
+  clock.stop(200);
+  assert.equal(clock.take(false, 300), 15);
+  clock.start(300);
+  assert.equal(clock.take(true, 310), 10);
+  assert.equal(clock.take(false, 330), 20, 'it went on');
+});
+
+test('what Backroom adds is in the language the owner writes in', () => {
+  const of = (...texts) => sayFor(...texts)('en', 'zh');
+  assert.equal(of('把 README.md 里的 install 那段改一下'), 'zh');
+  assert.equal(of('Please ask 李 about the export page and the login page'), 'en');
+  assert.equal(of('設定ページを直してください'), 'en', 'Japanese is not Chinese');
+  assert.equal(of('先做登录页', 'ok'), 'zh');
+  assert.equal(of(), 'en');
+  assert.deepEqual(['zh-CN', 'zh-TW', 'en-GB', ''].map((l) => sayIn(l).chinese), [true, true, false, false]);
+  const talk = (...texts) => texts.map((text) => ({ type: 'user', text }));
+  assert.equal(sayOf(talk('做登录页', 'a', 'b', 'c', 'd', 'e'))('en', 'zh'), 'en', 'only the last few count');
+  assert.equal(sayOf([], sayIn('zh'))('en', 'zh'), 'zh');
+  // Backroom's own messages are known in both languages.
+  for (const say of [sayIn('en'), sayIn('zh')]) {
+    const check = { command: 'npm test', ok: false, output: 'boom' };
+    for (const text of [checkpointMessage(check, say), outsideMessage(['a.txt'], say), fixMessage(check, say)]) assert.ok(sessions.isInternal(text), text);
+  }
+});
+
+test("a project folder's name as Claude Code writes it", () => {
+  assert.equal(sessions.slug('C:\\我的 app_1'), 'C-----app-1');
 });
 
 test('session titles survive a pasted image in the first message', () => {

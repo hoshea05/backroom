@@ -1,9 +1,10 @@
 'use strict';
-// A project's board: the same threads in columns, and everything that is still to do. A card that is
-// dragged to another column really moves: the work starts, stops or is merged. The timeline is only
-// there when there are dates, and dates come from the owner alone. Mirrors BoardView.swift.
+// A project's board: everything that is being done and that is still to do, by when it is wanted: Now,
+// Soon and Later, with what is done folded below. A card that is dragged really moves: into Now the work
+// starts, once the owner has said OK, and out of it it stops. The timeline is only there when there are
+// dates, and dates come from the owner alone. Mirrors BoardView.swift.
 
-const { Day, SPANS, COLUMNS, MOVES, moveOf, timeRange, boardRows, isLate } = window.BackroomBoard;
+const { Day, SPANS, PLACES, DAYS_KEPT, MOVES, STARTS, parkedAt, moveOf, timeRange, boardRows, inOrder, newestDone, doneDate, isOld, matches, isLate } = window.BackroomBoard;
 
 const shortDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 const dayText = (day) => shortDay.format(Day.date(day));
@@ -22,51 +23,44 @@ const boardRow = (id) => boardRowsNow().find((r) => r.id === id);
 
 // ---------- Cards ----------
 
-const QUIET_STATES = ['waiting', 'working', 'needsYou', 'done', 'merged'];
+// How it is doing, where its list does not say it. Orange is only for what waits for the owner.
+function cardStatus({ task: t, column }) {
+  if (!t) return column === 'next' ? 'With Triage' : '';
+  if (['done', 'merged'].includes(t.state)) return '';
+  if (t.state === 'waiting') return t.paused ? 'On hold' : 'Starts by itself';
+  if (t.state === 'needsYou') return 'Question for you';
+  const parts = t.plan ? t.plan.parts.length : 0;
+  return t.state === 'working' && parts > 1 ? `Working, part ${Math.min(t.plan.current + 1, parts)} of ${parts}` : t.label;
+}
 
-// What the column does not say already.
 function cardExtras(row) {
-  const { task: t, item } = row;
-  const out = [];
-  if (row.number) out.push(`<span>#${row.number}</span>`);
-  if (t && !QUIET_STATES.includes(t.state)) out.push(`<span class="${t.state === 'setupFailed' ? 'red' : 'needs'}">${esc(t.label)}</span>`);
-  if (!t && row.column === 'next') out.push('<span>With Triage</span>');
-  const parts = t && t.plan ? t.plan.parts.length : 0;
-  if (row.column === 'working' && parts > 1) out.push(`<span>Part ${t.plan.current + 1} of ${parts}</span>`);
-  if (item && item.due) out.push(`<span class="due${isLate(row) ? ' late' : ''}">${icon('calendar', 11)}${esc(daysText(item))}</span>`);
+  const { item, column } = row;
+  const status = cardStatus(row);
+  const out = status ? [`<span class="card-status">${esc(status)}</span>`] : [];
+  if (item && item.due && column !== 'done') out.push(`<span class="due${isLate(row) ? ' late' : ''}">${icon('calendar', 11)}${esc(daysText(item))}</span>`);
   if (item && item.note) out.push(`<span title="${esc(item.note)}">${icon('note', 11)}</span>`);
   return out.join('');
 }
 
 function cardHtml(row) {
   const extras = cardExtras(row);
-  return `<div class="board-card${row.column === 'done' ? ' done' : ''}" role="button" tabindex="0" data-do="cardDetails" data-menu="boardRow" data-id="${esc(row.id)}"><div class="card-title">${esc(row.title)}</div>${extras ? `<div class="card-extras">${extras}</div>` : ''}</div>`;
-}
-
-function columnRows(rows, column) {
-  const list = rows.filter((r) => r.column === column);
-  if (column === 'next') return list.reverse(); // the one that starts first on top
-  return column === 'done' ? list.sort((a, b) => doneDate(b) - doneDate(a)) : list;
-}
-
-function columnHtml(rows, column) {
-  const list = columnRows(rows, column);
-  const all = column !== 'done' || ui.showAllClosed.has(activeProject().id);
-  const shown = all ? list : list.slice(0, 10);
-  const more = list.length > shown.length ? `<button type="button" class="link-btn" data-do="allDone">Show all (${list.length})</button>` : '';
-  return shown.map(cardHtml).join('') + more + (list.length ? '' : '<div class="col-empty">Nothing here</div>');
+  const look = { done: ' done', needsYou: ' needs-owner' }[row.column] || '';
+  return `<div class="board-card${look}" role="button" tabindex="0" data-do="cardDetails" data-menu="boardRow" data-id="${esc(row.id)}"><div class="card-head"><div class="card-title">${esc(row.title)}</div>${row.number ? `<span class="card-number">#${row.number}</span>` : ''}</div>${extras ? `<div class="card-extras">${extras}</div>` : ''}</div>`;
 }
 
 // ---------- The board ----------
 
+const LISTS = { now: 'being done', soon: 'up next', later: 'no hurry' };
+
 const BOARD_FRAME = `<div id="board-head"></div><div id="board-problem"></div><div id="board-time"></div><div id="board-note"></div>
-  <div id="board-cols">${Object.entries(COLUMNS)
+  <div id="board-cols">${Object.entries(LISTS)
     .map(
-      ([id, name]) => `<section class="board-col ${id}" data-column="${id}"><div class="col-head"><span>${name}</span><span class="col-count"></span></div><div class="col-list"></div>${
+      ([id, about]) => `<section class="board-col" data-place="${id}"><div class="col-head"><span>${PLACES[id]}</span><span class="col-about">${about}</span><span class="drop-hint"></span></div><div class="col-list"></div>${
         id === 'later' ? `<div class="board-add">${icon('plus', 12)}<input type="text" id="board-new" placeholder="Add for later" aria-label="Add something for later" /></div>` : ''
       }</section>`
     )
-    .join('')}</div>`;
+    .join('')}</div>
+  <section id="board-done" data-place="done"></section>`;
 
 function boardHeadHtml() {
   const busy = S.chatState === 'working';
@@ -98,10 +92,20 @@ function renderBoard() {
   setHtml($('board-time'), timelineHtml(rows));
   setHtml($('board-note'), rows.length ? '' : '<div class="board-empty">Nothing here yet. Tell Triage what you want done, or add something for later.</div>');
   for (const col of box.querySelectorAll('.board-col')) {
-    const { column } = col.dataset;
-    setHtml(col.querySelector('.col-list'), columnHtml(rows, column));
-    setHtml(col.querySelector('.col-count'), String(rows.filter((r) => r.column === column).length));
+    const list = inOrder(rows, col.dataset.place);
+    setHtml(col.querySelector('.col-list'), list.map(cardHtml).join('') || '<div class="col-empty">Nothing here</div>');
+    setHtml(col.querySelector('.drop-hint'), String(list.length));
   }
+  setHtml($('board-done'), doneHtml(inOrder(rows, 'done')));
+}
+
+// What was finished in the last days, folded into one line that also takes a drop.
+let doneOpen = false;
+
+function doneHtml(done) {
+  const cards = done.length ? `<div class="done-cards">${done.map(cardHtml).join('')}</div>` : `<div class="secondary small">Nothing in the last ${DAYS_KEPT} days</div>`;
+  return `<div class="done-head"><button type="button" class="section-head" data-do="foldDone" aria-expanded="${doneOpen}" title="Finished in the last ${DAYS_KEPT} days">${icon(doneOpen ? 'chevronDown' : 'chevronRight', 12)}<span class="bold">Done · ${done.length}</span></button><span class="drop-hint"></span><span class="spacer"></span>
+    <button type="button" class="link-btn quiet" data-do="openHistory">Older ones are in History</button></div>${doneOpen ? cards : ''}`;
 }
 
 // ---------- The timeline ----------
@@ -111,8 +115,7 @@ const BAR_COLOR = { needsYou: 'accent', working: 'accent', next: 'quiet', later:
 // Bars and deadlines on a scale the owner picks.
 function timelineHtml(rows) {
   const dated = rows.filter((r) => r.item && r.item.due).sort((a, b) => a.item.due.localeCompare(b.item.due) || a.title.localeCompare(b.title));
-  if (!rows.length) return '';
-  if (!dated.length) return '<div class="timeline-head"><h2>Timeline</h2><span class="secondary small">— set dates on cards</span></div>';
+  if (!dated.length) return '';
   const open = S.prefs.timelineOpen !== false;
   const span = SPANS[S.prefs.timelineSpan] ? S.prefs.timelineSpan : 'fit';
   const starts = dated.map((r) => r.item.start || r.item.due).sort();
@@ -153,15 +156,15 @@ function detailsHtml() {
   const row = boardRow(details.id);
   if (!row) return '';
   const { task: t, item } = row;
-  const state = t ? t.label : row.column === 'done' ? 'Done' : row.column === 'next' ? 'With Triage' : 'Later';
+  const state = t ? t.label : PLACES[row.place];
   const part = t && t.plan && t.plan.parts.length > 1 && t.plan.parts[t.plan.current];
   const note = (item && item.note) || '';
   const dates = item && item.due ? `<div class="${isLate(row) ? 'red' : 'secondary'} small">${esc(item.start && item.start !== item.due ? daysText(item) : `Due ${dayText(item.due)}`)}</div>` : '';
-  const move = (label, column) => `<button type="button" class="plain-btn bordered" data-do="moveCard" data-id="${esc(row.id)}" data-column="${column}">${label}</button>`;
-  const set = button('editDates', row.id, 'Set dates…');
+  const move = (place) => `<button type="button" class="plain-btn bordered" data-do="moveCard" data-id="${esc(row.id)}" data-place="${place}">Move to ${PLACES[place]}</button>`;
+  const set = row.column === 'done' ? '' : button('editDates', row.id, 'Set dates…');
   const actions = t
     ? button('openTask', row.id, 'Open thread', { primary: true }) + set
-    : (row.column === 'done' ? move('Move to Later', 'later') : row.column === 'later' ? move('Move to Done', 'done') : '') + set + (row.column === 'next' ? '' : `<button type="button" class="plain-btn danger-text" data-do="removeCard" data-id="${esc(row.id)}">Remove</button>`);
+    : (row.column === 'done' ? move('later') : row.column === 'later' ? move('done') : '') + set + (row.column === 'next' ? '' : `<button type="button" class="plain-btn danger-text" data-do="removeCard" data-id="${esc(row.id)}">Remove</button>`);
   return `<div class="bold details-title">${esc(row.title)}</div>
     <div class="plan-line small">${row.number ? `<span class="tag">#${row.number}</span>` : ''}${t ? roleTag(t.agentRole) : ''}<span class="secondary">${esc(state)}</span></div>${dates}
     ${part ? `<div class="secondary small">Part ${t.plan.current + 1} of ${t.plan.parts.length}: ${esc(part.title)}</div><div class="bar"><span style="width:${((t.plan.current + 1) / t.plan.parts.length) * 100}%"></span></div>` : ''}
@@ -211,22 +214,44 @@ function openDates(id, anchor) {
 
 // ---------- Moving a card ----------
 
-async function moveCard(id, column) {
-  const move = await act('moveOnBoard', { projectId: activeProject().id, id, column });
+async function moveCard(id, place) {
   const row = boardRow(id);
-  if (move === 'tellMore') openModal({ type: 'tell', id, title: row ? row.title : '' });
-  if (move !== 'close') return;
+  if (!row) return;
+  if (place === 'now' && STARTS.includes(moveOf(row, place))) {
+    openStart(row);
+    return;
+  }
+  if ((await act('moveOnBoard', { projectId: activeProject().id, id, place })) !== 'close') return;
   const left = await act('finishFromBoard', id);
   if (left === 'merge') openMerge(id);
   else if (left === 'ask') askDiscard(id);
 }
 
-function tellHtml(m) {
-  return `<div class="modal small-modal wide"><div class="modal-body"><div class="modal-title">What should “${esc(m.title)}” do next?</div><textarea id="tell-text" class="text-input" rows="3" placeholder="For example: also cover the empty list"></textarea></div>
-    <div class="modal-footer"><span class="spacer"></span><button type="button" class="plain-btn" data-modal="close">Cancel</button><button type="button" class="primary-btn" data-do="tellNow">Send</button></div></div>`;
+// Asks before a card that goes into Now starts work. What is in the field goes along; it begins with
+// the card's note.
+const START_ABOUT = { handOver: 'Triage reads this and decides who does it.', goOn: 'It goes on where it stopped.', tryAgain: 'It is set up again and then starts.' };
+let starting = null; // the id of the card
+
+function openStart(row) {
+  const move = moveOf(row, 'now');
+  const note = (row.item && row.item.note) || '';
+  // A note the agent has been given already is not sent twice.
+  const words = row.task && row.task.request.includes(note) ? '' : note;
+  const draw = () => `<div class="bold details-title">${esc(row.title)}</div><div class="secondary small">${START_ABOUT[move] || 'An agent starts on it now.'}</div>
+    <textarea id="start-words" class="text-input" rows="3" placeholder="Anything to add? (optional)" aria-label="Anything to add">${esc(words)}</textarea>
+    <div class="page-buttons"><span class="secondary small">Shift+Enter: new line</span><span class="spacer"></span><button type="button" class="plain-btn bordered" data-do="closePopover">Cancel</button><button type="button" class="primary-btn" data-do="startCard">${MOVES[move]}</button></div>`;
+  closePopover();
+  starting = row.id;
+  openPopover('start', document.querySelector('.board-col[data-place="now"] .col-head'), { width: 340, draw, closed: () => (starting = null) });
+  const field = $('start-words');
+  field.focus();
+  field.setSelectionRange(words.length, words.length);
 }
 
-let cardDrag = null; // { row, card, ghost, x, y, dx, dy, over, timer }
+// ---------- Dragging ----------
+
+let cardDrag = null; // { row, card, ghost, x, y, dx, dy, over }
+const places = () => document.querySelectorAll('#board [data-place]');
 
 function startCardDrag(e) {
   const card = e.target.closest('.board-card');
@@ -247,39 +272,33 @@ function moveCardDrag(e) {
     d.ghost.style.width = d.card.offsetWidth + 'px';
     document.body.append(d.ghost);
     d.card.classList.add('held');
-    for (const col of document.querySelectorAll('.board-col')) {
-      col.classList.toggle('shut', col.dataset.column !== d.row.column && !moveOf(d.row, col.dataset.column));
-      const empty = col.querySelector('.col-empty');
-      if (empty && moveOf(d.row, col.dataset.column)) empty.textContent = 'Drop here';
+    for (const el of places()) {
+      const { place } = el.dataset;
+      const move = moveOf(d.row, place);
+      el.classList.toggle('shut', place !== d.row.place && !move);
+      const empty = el.querySelector('.col-empty');
+      if (empty && move) empty.textContent = 'Drop here';
+      if (place === 'done' && move) el.querySelector('.drop-hint').textContent = 'Drop here to finish it';
     }
-    d.timer = setInterval(scrollColumns, 280);
   }
   d.ghost.style.left = d.x - d.dx + 'px';
   d.ghost.style.top = d.y - d.dy + 'px';
   const at = document.elementFromPoint(d.x, d.y);
-  const col = at && at.closest('.board-col');
-  const over = col && moveOf(d.row, col.dataset.column) ? col : null;
+  const target = at && at.closest('#board [data-place]');
+  const over = target && moveOf(d.row, target.dataset.place) ? target : null;
   if (over === d.over) return;
-  if (d.over) leaveColumn(d.over);
+  if (d.over) leavePlace(d.over);
   d.over = over;
   if (!over) return;
   over.classList.add('over');
-  const pill = over.querySelector('.col-count');
-  d.count = pill.textContent;
-  pill.textContent = MOVES[moveOf(d.row, over.dataset.column)];
+  const hint = over.querySelector('.drop-hint');
+  d.hint = hint.textContent;
+  hint.textContent = MOVES[moveOf(d.row, over.dataset.place)];
 }
 
-function leaveColumn(col) {
-  col.classList.remove('over');
-  col.querySelector('.col-count').textContent = cardDrag.count;
-}
-
-// At an edge the board goes on.
-function scrollColumns() {
-  const box = $('board-cols');
-  const r = box.getBoundingClientRect();
-  const step = cardDrag.x < r.left + 44 ? -1 : cardDrag.x > r.right - 44 ? 1 : 0;
-  if (step) box.scrollBy({ left: step * 170, behavior: 'smooth' });
+function leavePlace(el) {
+  el.classList.remove('over');
+  el.querySelector('.drop-hint').textContent = cardDrag.hint;
 }
 
 function endCardDrag(cancel) {
@@ -289,19 +308,19 @@ function endCardDrag(cancel) {
     cardDrag = null;
     return;
   }
-  clearInterval(d.timer);
-  const to = !cancel && d.over ? d.over.dataset.column : null;
-  if (d.over) leaveColumn(d.over);
+  const to = !cancel && d.over ? d.over.dataset.place : null;
+  if (d.over) leavePlace(d.over);
   d.ghost.remove();
   d.card.classList.remove('held');
-  for (const col of document.querySelectorAll('.board-col')) {
-    col.classList.remove('shut');
-    const empty = col.querySelector('.col-empty');
+  for (const el of places()) {
+    el.classList.remove('shut');
+    const empty = el.querySelector('.col-empty');
     if (empty) empty.textContent = 'Nothing here';
+    if (el.dataset.place === 'done') el.querySelector('.drop-hint').textContent = '';
   }
   cardDrag = null;
-  if (to) moveCard(d.row.id, to);
   renderBoard();
+  if (to) moveCard(d.row.id, to);
 }
 
 // ---------- What can be done ----------
@@ -311,9 +330,13 @@ Object.assign(DO, {
   openBoard: () => select({ kind: 'board', projectId: activeProject().id }),
   refreshBoard: () => act('refreshBoard', activeProject().id),
   foldTimeline: () => act('setPref', { key: 'timelineOpen', value: S.prefs.timelineOpen === false }),
-  allDone: () => {
-    ui.showAllClosed.add(activeProject().id);
+  foldDone: () => {
+    doneOpen = !doneOpen;
     renderBoard();
+  },
+  openHistory: () => {
+    ui.showHistory.add(activeProject().id);
+    DO.showThreads();
   },
   cardDetails: ({ id }, el) => {
     closePopover();
@@ -321,9 +344,16 @@ Object.assign(DO, {
     openPopover('details', el, { width: 380, draw: detailsHtml, closed: saveNote });
   },
   saveNote: () => closePopover(),
-  moveCard: ({ id, column }) => {
+  closePopover: () => closePopover(),
+  moveCard: ({ id, place }) => {
     closePopover();
-    moveCard(id, column);
+    moveCard(id, place);
+  },
+  startCard: () => {
+    const id = starting;
+    const words = $('start-words').value;
+    closePopover();
+    if (id) act('moveOnBoard', { projectId: activeProject().id, id, place: 'now', words });
   },
   removeCard: ({ id }) => {
     details.note = null;
@@ -346,26 +376,22 @@ Object.assign(DO, {
     sendDates(dates.id, null, null);
     closePopover();
   },
-  tellNow: () => {
-    const text = $('tell-text').value.trim();
-    if (!text) return;
-    act('tellTask', { id: ui.modal.id, text });
-    closeModal();
-  },
 });
 
 MENU.boardRow = ({ id }) => {
   const row = boardRow(id);
   if (!row) return null;
   const items = row.task ? [{ label: 'Open', onClick: () => openTask(id) }] : [];
-  for (const [column, name] of Object.entries(COLUMNS)) {
-    const move = moveOf(row, column);
-    if (move) items.push({ label: `Move to ${name} (${MOVES[move]})`, onClick: () => moveCard(id, column) });
+  for (const [place, name] of Object.entries(PLACES)) {
+    const move = moveOf(row, place);
+    if (move) items.push({ label: `Move to ${name}${move === 'put' ? '' : ` (${MOVES[move]})`}`, onClick: () => moveCard(id, place) });
   }
-  if (items.length) items.push({ separator: true });
-  items.push({ label: 'Set dates…', onClick: () => openDates(id, cardOf(id)) });
-  if (row.item && row.item.due) items.push({ label: 'Remove dates', onClick: () => sendDates(id, null, null) });
-  if (!row.task && row.column !== 'next') items.push({ label: 'Remove', danger: true, onClick: () => act('removeFromBoard', { projectId: activeProject().id, id }) });
+  const dates = [];
+  if (row.column !== 'done') dates.push({ label: 'Set dates…', onClick: () => openDates(id, cardOf(id)) });
+  if (row.item && row.item.due) dates.push({ label: 'Remove dates', onClick: () => sendDates(id, null, null) });
+  if (items.length && dates.length) items.push({ separator: true });
+  items.push(...dates);
+  if (!row.task && row.column !== 'next') items.push({ separator: true }, { label: 'Remove', danger: true, onClick: () => act('removeFromBoard', { projectId: activeProject().id, id }) });
   return items;
 };
 
@@ -406,6 +432,7 @@ function wireBoard() {
   pop.addEventListener('keydown', (e) => {
     if (e.isComposing || e.key !== 'Enter') return;
     if (e.target.id === 'card-note' && e.ctrlKey) closePopover();
+    else if (e.target.id === 'start-words' && !e.shiftKey && !e.altKey) DO.startCard();
     else if (popover && popover.name === 'dates' && e.target.tagName !== 'BUTTON') {
       e.target.dispatchEvent(new Event('change', { bubbles: true }));
       DO.saveDates();

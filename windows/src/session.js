@@ -14,6 +14,8 @@ const providers = require('./providers');
 const tools = require('./tools');
 const blocks = require('./blocks');
 const { prefixChars, isInternal } = require('./sessions');
+const { sayFor, systemSay } = require('./say');
+const { WorkClock } = require('./workclock');
 const { UsageMeter, savedTotal } = require('./usagemeter');
 const { crossSpawn, findClaude, killTree, ClaudeFlags } = require('./proc');
 const { isWorktree } = require('./worktree');
@@ -61,7 +63,8 @@ function messageContent(text, attachments) {
   const files = attachments.filter((a) => a && !a.isImage && a.path).map((a) => a.path);
   let prompt = text;
   if (files.length) {
-    prompt += (prompt ? '\n\n' : '') + 'Attached files (read them with the Read tool):\n' + files.map((f) => '- ' + f).join('\n');
+    const say = text ? sayFor(text) : systemSay();
+    prompt += `${prompt ? '\n\n' : ''}${say('Attached files (read them with the Read tool):', '附件（用 Read 工具读）：')}\n${files.map((f) => '- ' + f).join('\n')}`;
   }
   const images = pics.map((p) => ({ mediaType: p.mediaType || 'image/png', data: p.data }));
   if (!images.length) return { content: prompt, images, files };
@@ -88,6 +91,7 @@ class ClaudeSession extends EventEmitter {
     this.imported = imported;
 
     this.items = [];
+    this.clock = new WorkClock(); // how long it was really at work since the last charge
     this.pending = [];
     this.judging = new Set(); // request ids the Auto safety check is still looking at
     this.queue = [];
@@ -228,7 +232,7 @@ class ClaudeSession extends EventEmitter {
     this.workLimit = null; // () => WorkLimit; null = no limit
     this.editGate = null; // (file) => why Auto has to ask before it is edited, or null
     this.agentSetup = null; // () => { prompt, agents }: the project's briefing and sub-agents
-    this.context = null; // () => what Claude has to know with every message, e.g. the open tasks
+    this.context = null; // (message) => what Claude has to know with every message, e.g. the open tasks
 
     if (resume && resume.id) {
       this.sessionID = resume.id;
@@ -249,6 +253,18 @@ class ClaudeSession extends EventEmitter {
         this.replay(this.sessionIndex.history(resume.file));
       }
     }
+  }
+
+  get pending() {
+    return this.asks;
+  }
+
+  // While the owner has to answer, it is not at work.
+  set pending(list) {
+    const before = this.asks ? this.asks.length : 0;
+    this.asks = list;
+    if (!before && list.length) this.clock.ask();
+    else if (before && !list.length) this.clock.answer();
   }
 
   emitChange() {
@@ -623,6 +639,7 @@ class ClaudeSession extends EventEmitter {
     this.messageRequests.clear();
     this.lastAssistantMid = null;
     this.pending = [];
+    this.clock.stop();
     this.judging.clear();
     this.finishRunningTools();
     this.bgTasks = [];
@@ -808,7 +825,7 @@ class ClaudeSession extends EventEmitter {
     if (stretch === 'owner' || depth) this.thinking = this.fixedThinking || depth || models.USUAL;
     this.ensure(effort, provider);
     if (!this.running) return false;
-    const context = !trimmed.startsWith('/') && this.context ? this.context() : null;
+    const context = !trimmed.startsWith('/') && this.context ? this.context(trimmed) : null;
     const blocksOf = (c) => (Array.isArray(c) ? c : [{ type: 'text', text: c }]);
     const full = context ? [{ type: 'text', text: hint(context) }, ...blocksOf(content)] : content;
     if (!this.write({ type: 'user', message: { role: 'user', content: full } })) return false;
@@ -852,6 +869,7 @@ class ClaudeSession extends EventEmitter {
     this.lastAssistantMid = null;
     this.lastUsed = Date.now();
     this.turnStart = Date.now();
+    this.clock.start();
     this.stepIDs = new Set();
     this.turnText = '';
     if (this.onTurnStart) this.onTurnStart();
@@ -1514,7 +1532,7 @@ class ClaudeSession extends EventEmitter {
             reason: '',
           };
           const ask = () => {
-            this.pending.push(request);
+            this.pending = [...this.pending, request];
             this.attention('ask');
           };
           // Not a permission check: the owner must pick an answer, in every mode.
@@ -1632,7 +1650,7 @@ class ClaudeSession extends EventEmitter {
               if (cw > w) w = cw;
             }
             if (w > 0) this.contextWindow = w;
-          }
+          } else if (!this.busy) this.clock.stop();
           let paused = false;
           let compactScheduled = false;
           let switched = false;
@@ -1706,8 +1724,9 @@ class ClaudeSession extends EventEmitter {
     }
     const start = Math.min(this.openSince ?? Infinity, began ?? Infinity, Date.now());
     // A sub-agent that goes on in the background is counted in the next result.
-    this.openSince = this.bgTasks.some((t) => t.role) ? Date.now() : null;
-    const source = { kind: this.incognito ? 'incognito' : 'turn', start, project: this.project.id };
+    const goesOn = this.bgTasks.some((t) => t.role);
+    this.openSince = goesOn ? Date.now() : null;
+    const source = { kind: this.incognito ? 'incognito' : 'turn', start, project: this.project.id, worked: this.clock.take(goesOn || this.busy) };
     if (!this.incognito) source.session = this.sessionID;
     this.costCNY += providers.charge(provider, fresh, source, { turnLog: this.turnLog });
   }

@@ -16,6 +16,8 @@
 //   asked      Backroom sent the last message of this part and waits for the answer
 //   undone     the current part was undone and starts again
 
+const { ENGLISH } = require('./say');
+
 const FRESH = { before: null, result: null, failures: 0, explained: false, asked: false, undone: false };
 
 function newPlan(parts) {
@@ -37,13 +39,16 @@ function begin(plan, index, tree) {
 const partOf = (plan) => plan.parts[plan.current] || null;
 const isLast = (plan) => plan.current >= plan.parts.length - 1;
 
-// What the owner has to look at before it goes on; null = it works, or everything is done.
-function waitsFor(plan) {
-  const no = `Part ${plan.current + 1} of ${plan.parts.length}`;
-  if (plan.state === 'proposed') return plan.current === 0 ? 'Its plan waits for you.' : `${no} waits for you.`;
+// What the owner has to look at before it goes on; null = it works, or everything is done. In words for
+// the owner, and with `say` for Triage in their language.
+function waitsFor(plan, say = ENGLISH) {
+  const no = say(`Part ${plan.current + 1} of ${plan.parts.length}`, `第 ${plan.current + 1} 部分（共 ${plan.parts.length} 部分）`);
+  if (plan.state === 'proposed') {
+    return plan.current === 0 ? say('Its plan waits for you.', '它的计划在等用户看。') : no + say(' waits for you.', '在等用户开始。');
+  }
   if (plan.state !== 'review') return null;
-  if (plan.result && plan.result.stopped) return `${no} stopped: ${plan.result.stopped}`;
-  return isLast(plan) ? null : `${no} is finished, the next one waits for you.`;
+  if (plan.result && plan.result.stopped) return no + say(' stopped: ', '停下了：') + plan.result.stopped;
+  return isLast(plan) ? null : no + say(' is finished, the next one waits for you.', '做完了，下一部分在等用户开始。');
 }
 
 const REGEX_CHARS = /[.+^${}()|\\]/g;
@@ -79,21 +84,38 @@ function objection(plan, file) {
 // MARK: What the agent is told
 
 // The message that starts a part.
-function partMessage(plan, index, { agents, undone }) {
+function partMessage(plan, index, { agents, undone }, say = ENGLISH) {
   const p = plan.parts[index];
-  const out = [`Part ${index + 1} of ${plan.parts.length}: ${p.title}`];
-  if (undone) out.push('The owner undid your last attempt at this part. The files are as they were before it.');
-  if (p.files.length) out.push('Files: ' + p.files.join(', '));
-  if (p.done) out.push('Finished when: ' + p.done);
-  if (agents > 0) {
-    out.push('If this part is risky or over about 60 lines, let a reviewer sub-agent look at its diff with effort "high" before you end.');
+  const out = [say(`Part ${index + 1} of ${plan.parts.length}: ${p.title}`, `第 ${index + 1} 部分，共 ${plan.parts.length} 部分：${p.title}`)];
+  if (undone) {
+    out.push(say('The owner undid your last attempt at this part. The files are as they were before it.', '用户撤销了你上一次做的这一部分，文件已经回到那之前的样子。'));
   }
-  out.push('Do this part only, then stop.');
+  if (p.files.length) out.push(say('Files: ', '文件：') + p.files.join(', '));
+  if (p.done) out.push(say('Finished when: ', '怎样算做完：') + p.done);
+  if (agents > 0) {
+    out.push(
+      say(
+        'If this part is risky or over about 60 lines, let a reviewer sub-agent look at its diff with effort "high" before you end.',
+        '如果这一部分有风险，或者改动超过 60 行左右，结束之前让 reviewer 子智能体看一遍 diff，effort 用 "high"。'
+      )
+    );
+  }
+  out.push(say('Do this part only, then stop.', '只做这一部分，做完就停。'));
   return out.join('\n');
 }
 
 // Asks the agent to look at its own work after a long stretch. `check` = what Backroom ran itself.
-function checkpointMessage(check) {
+function checkpointMessage(check, say = ENGLISH) {
+  if (say.chinese) {
+    const seen = check
+      ? `Backroom 运行了 ${check.command}：${check.ok ? '通过' : `没有通过\n\n${check.output.slice(-2000)}\n\n`}。`
+      : '项目有检查命令就运行它，看真实的输出。';
+    return (
+      `这是 Backroom 的检查点，不是用户说的。读一遍你的 diff，和用户要求的对一对。${seen}` +
+      '\n- 方向对，还没做完：用一行说做到哪了，然后继续。\n- 做完了：说做完了，然后停下。\n' +
+      '- 偏了，或者拿不准方向：不要再改，用 AskUserQuestion 问用户。'
+    );
+  }
   const looked = check
     ? `Backroom ran ${check.command}: ${check.ok ? 'passed' : `failed\n\n${check.output.slice(-2000)}\n\n`}.`
     : "Run the project's check if there is one, and look at its real output.";
@@ -104,12 +126,19 @@ function checkpointMessage(check) {
   );
 }
 
-function outsideMessage(files) {
-  return `You also changed files that are not in the plan for this part: ${files.join(', ')}. If the work needed that, say why in one line. If not, put them back. Then stop.`;
+function outsideMessage(files, say = ENGLISH) {
+  return say(
+    `You also changed files that are not in the plan for this part: ${files.join(', ')}. If the work needed that, say why in one line. If not, put them back. Then stop.`,
+    `你还改了这一部分计划之外的文件：${files.join('、')}。如果确实需要，用一行说明原因；不需要就改回去。然后停下。`
+  );
 }
 
-function fixMessage(check) {
-  return `The check failed: ${check.command}\n\n${check.output.slice(-3000)}\n\nFind the cause and fix it within this part, then stop. If it failed before your change too, say so and change nothing.`;
+function fixMessage(check, say = ENGLISH) {
+  const output = check.output.slice(-3000);
+  return say(
+    `The check failed: ${check.command}\n\n${output}\n\nFind the cause and fix it within this part, then stop. If it failed before your change too, say so and change nothing.`,
+    `检查没有通过：${check.command}\n\n${output}\n\n找出原因，在这一部分里修好，然后停下。如果在你改动之前它就通不过，就说明这一点，什么都不要改。`
+  );
 }
 
 module.exports = { newPlan, propose, begin, partOf, isLast, waitsFor, covers, objection, partMessage, checkpointMessage, outsideMessage, fixMessage };

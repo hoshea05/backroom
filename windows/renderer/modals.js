@@ -76,9 +76,6 @@ function renderModal() {
     root.innerHTML = `<div class="modal-overlay top">${pickerHtml()}</div>`;
     renderPicker();
     $('project-query').focus();
-  } else if (m.type === 'tell') {
-    root.innerHTML = `<div class="modal-overlay">${tellHtml(m)}</div>`;
-    $('tell-text').focus();
   } else if (['discard', 'merge', 'endIncognito'].includes(m.type)) {
     root.innerHTML = `<div class="modal-overlay">${{ merge: mergeHtml, discard: discardHtml, endIncognito: endIncognitoHtml }[m.type](m)}</div>`;
     const field = $('merge-message');

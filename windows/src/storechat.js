@@ -12,11 +12,13 @@ const { waitsFor } = require('./taskplan');
 const { lastWords } = require('./storefollow');
 const { BUILT_IN, ANSWERING, emptyTeam, isIntroduced, agentsJSON, teamPrompt, ownAgents } = require('./team');
 const { coordinatorPrompt, reportMessage } = require('./coordinator');
-const { AGAIN, isBroken } = require('./blocks');
+const { again, isBroken } = require('./blocks');
 const { USUAL } = require('./models');
 const { canUsePro } = require('./modelchoice');
 const { excerpt } = require('./changes');
 const pictures = require('./taskpictures');
+const { shortIdIn, parkedAt, PLACES } = require('./board');
+const { ENGLISH, sayFor, sayOf } = require('./say');
 
 // Tasks from the chat that work at the same time in one project; the next ones wait.
 const AT_ONCE = 2;
@@ -91,19 +93,23 @@ module.exports = {
     return Date.now() - (this.ownerSeen.get(projectId) || 0) > this.aloneLimit() * 1000;
   },
 
-  // What the chat has to know with every message.
-  chatContext(projectId) {
+  // What the chat has to know with every message; `message` is the one being sent.
+  chatContext(projectId, message = '') {
+    const say = this.say(projectId, message);
     const line = (t) => {
       let out = `- ${this.cardLabel(projectId, t.id)}[${shortId(t)}] ${t.title}: ${STATE_LABELS[this.stateOf(t)]}`;
       const c = this.taskChanges.get(t.id);
       if (c && c.files.length) {
         const names = c.files.slice(0, 8).map((f) => path.posix.basename(f.path)).join(', ');
-        out += `, ${c.files.length} files changed, not merged yet (${names}${c.files.length > 8 ? ', …' : ''})`;
+        const all = names + (c.files.length > 8 ? ', …' : '');
+        out += say(`, ${c.files.length} files changed, not merged yet (${all})`, `，改了 ${c.files.length} 个文件，还没合并（${all}）`);
       }
-      if (t.queued && t.paused) out += ', held by the owner';
+      if (t.queued && t.paused) out += say(', held by the owner', '，用户让它先停着');
       const first = this.blockers(t).map((b) => `“${b.title}”`);
-      if (t.queued && first.length) out += `, waits until ${first.join(' and ')} is merged`;
-      if (t.proHold) out += ", waits for the owner's OK to use Pro";
+      if (t.queued && first.length) out += say(`, waits until ${first.join(' and ')} is merged`, `，等 ${first.join('、')} 合并后才开始`);
+      const parked = PLACES[parkedAt(this.board(projectId), t.id, this.stateOf(t))];
+      if (parked) out += say(`, set aside in ${parked}`, `，放在 ${parked} 里等着`);
+      if (t.proHold) out += say(", waits for the owner's OK to use Pro", '，等用户同意用 Pro');
       return out;
     };
     const open = this.tasksIn(projectId, true).map(line);
@@ -112,14 +118,14 @@ module.exports = {
     this.handTrouble.delete(projectId);
     const rules = this.newestNotes(projectId, 1200);
     return [
-      ...(rules.length ? ['Rules and facts of this project that always hold:', ...rules] : []),
+      ...(rules.length ? [say('Rules and facts of this project that always hold:', '这个项目一直有效的规则和事实：'), ...rules] : []),
       ...(this.baseNews.get(projectId) ? [this.baseNews.get(projectId)] : []),
-      ...(trouble.length ? ['This went wrong with what you handed out last:', ...trouble.map((x) => '- ' + x)] : []),
-      'Open tasks now:' + (open.length ? '' : ' none'),
+      ...(trouble.length ? [say('This went wrong with what you handed out last:', '你上次派出去的事里，这些没有成：'), ...trouble.map((x) => '- ' + x)] : []),
+      say('Open tasks now:', '现在开着的任务：') + (open.length ? '' : say(' none', '没有')),
       ...open,
-      ...(closed.length ? ['Closed last:', ...closed] : []),
-      ...this.boardContext(projectId),
-      ...(this.teamDrafts[projectId] ? ['The setup you proposed waits for the owner.'] : []),
+      ...(closed.length ? [say('Closed last:', '最近关掉的：'), ...closed] : []),
+      ...this.boardContext(projectId, say),
+      ...(this.teamDrafts[projectId] ? [say('The setup you proposed waits for the owner.', '你提议的项目设置在等用户确认。')] : []),
     ].join('\n');
   },
 
@@ -138,7 +144,7 @@ module.exports = {
   // Looks up where new work starts and whether another branch is newer.
   async loadBaseNews(projectId) {
     const p = this.project(projectId);
-    const news = await git.baseNews(p.path, p.baseBranch).catch(() => null);
+    const news = await git.baseNews(p.path, p.baseBranch, this.say(projectId)).catch(() => null);
     if (!this.destroyed) this.baseNews.set(projectId, news);
   },
 
@@ -146,15 +152,17 @@ module.exports = {
 
   // The chat has ended a turn: start what it handed out.
   takeWork(projectId, s) {
-    // What it did not make a task of goes back to Later. Not a card whose message it has yet to read.
+    // What it did not make a task of goes back to its list. Not a card whose message it has yet to read.
     const read = this.readCards(projectId, s);
-    const creating = this.handOut(projectId, s);
+    const before = this.board(projectId);
+    const untouched = () => !this.destroyed && this.tellUntouched(read, before, projectId, s);
+    const creating = this.handOut(projectId, s, untouched);
     if (creating) creating.then(() => this.takeBack(projectId, read));
     else this.takeBack(projectId, read);
   },
 
-  // A promise while tasks are being made.
-  handOut(projectId, s) {
+  // A promise while tasks are being made. `untouched` is called when everything is done.
+  handOut(projectId, s, untouched) {
     const alone = this.reportTurns.delete(projectId);
     if (alone) this.spokeUp(projectId, s.turnText);
     // Stopped or failed: the owner did not want it to go on.
@@ -169,7 +177,10 @@ module.exports = {
       return null;
     }
     if (this.askedAgain.delete(projectId) && !work) this.trouble(LOST, projectId, s);
-    if (!work) return null;
+    if (!work) {
+      untouched();
+      return null;
+    }
     for (const note of work.forget) this.dropNote(projectId, note);
     for (const note of work.notes) this.addNote(projectId, note);
     const said = alone ? { words: [], now: [], before: [] } : this.ownerSaid(s);
@@ -182,7 +193,8 @@ module.exports = {
       (tasks.length ? this.createTasks(tasks, projectId, said, s) : Promise.resolve())
         .catch((err) => this.trouble('The work could not be started: ' + err.message, projectId, s))
         // Afterwards: it may set the date of a task that is new.
-        .then(() => work.board.length && !this.destroyed && this.takeBoard(work.board, projectId, s))
+        .then(() => work.board.length && !this.destroyed && this.takeBoard(work.board, projectId, s, { alone }))
+        .then(untouched)
     );
   },
 
@@ -210,17 +222,18 @@ module.exports = {
     // Later: this runs at the very end of its turn.
     this.later(() => {
       if (alone && !s.isThinking) this.reportTurns.add(projectId);
-      s.sendWhenLoaded(AGAIN, cfg.provider, 'same');
+      s.sendWhenLoaded(again(this.say(projectId)), cfg.provider, 'same');
     });
   },
 
   // What the owner wrote last, word for word, for the agent who does not see the chat: { words, now:
   // pictures of the newest message, before: of the ones before it }.
   ownerSaid(s) {
+    const say = sayOf(s.items, this.systemSay);
     const last = s.items.filter((i) => i.type === 'user').slice(-3);
     const images = (list) => list.flatMap((i) => (i.images || []).map((p) => ({ name: 'Picture', isImage: true, ...p })));
     return {
-      words: last.map((i) => (i.text.length > 1500 ? i.text.slice(0, 1500) + ' …' : i.text)).filter(Boolean),
+      words: last.map((i) => this.boardWords(i.text, say)).map((w) => (w.length > 1500 ? w.slice(0, 1500) + ' …' : w)).filter(Boolean),
       now: images(last.slice(-1)),
       before: images(last.slice(0, -1)),
     };
@@ -233,14 +246,7 @@ module.exports = {
       this.trouble(`Not stopped: there is no open task “${name}”.`, projectId, s);
       return;
     }
-    const setup = this.taskSetups.get(t.id);
-    if (t.queued) this.updateTask(t.id, { paused: true });
-    else if (setup) {
-      // Its copy of the code is still being made: that ends, and is made again when it may go on.
-      setup.stop();
-      this.updateTask(t.id, { queued: true, paused: true });
-    } else if (['working', 'needsYou'].includes(this.stateOf(t))) this.stopTask(t.id);
-    else {
+    if (!this.pauseTask(t.id)) {
       this.trouble(`“${t.title}” is not at work, so there was nothing to stop.`, projectId, s);
       return;
     }
@@ -278,11 +284,16 @@ module.exports = {
       // Only what comes before it can hold it up, so two tasks cannot wait for each other.
       const after = item.after.map((name) => this.openTask(name, projectId)).filter(Boolean).map((t) => t.id);
       const { effort, fixedThinking: thinking } = s;
+      const say = sayFor(item.request);
+      const lead = say(
+        "The owner's last messages in the chat, word for word. They may also be about other things; your part is what is asked above.",
+        '用户最近在对话里说的原话。里面可能也有别的事，你要做的是上面写的部分。'
+      );
       const words = said.words.length
-        ? "\n\nThe owner's last messages in the chat, word for word. They may also be about other things; your part is what is asked above.\n" +
+        ? `\n\n${lead}\n` +
           said.words.map((w) => '> ' + w.replace(/\n/g, '\n> ')).join('\n\n')
         : '';
-      const request = item.request + this.aboutTask(item.about, projectId) + words;
+      const request = item.request + this.aboutTask(item.about, projectId, say) + words;
       const images = [...said.now, ...said.before.slice().reverse()].slice(0, pictures.MOST);
       const task = { ...item, request, role: role ? role.name : 'coder', effort, thinking, base, after, taken: repo.branches, images };
       task.proHold = this.holdsForPro(item.model);
@@ -294,32 +305,42 @@ module.exports = {
   },
 
   // Where to find the work of the open task `name`, for the one that looks at it.
-  aboutTask(name, projectId) {
+  aboutTask(name, projectId, say = ENGLISH) {
     const t = name && this.openTask(name, projectId);
     if (!t || t.phase !== 'active') return '';
     const at = `git -C "${t.worktree}"`;
-    return `
+    return say(
+      `
 
 The work to look at is “${t.title}”, not merged yet. It is in another folder, where you change nothing: ${t.worktree}
 See it with: ${at} diff ${t.baseCommit}
 Files that are new and not committed: ${at} status --short
-It was asked: ${t.request}`;
+It was asked: ${t.request}`,
+      `
+
+要看的是“${t.title}”，还没有合并。它在另一个文件夹里，那里什么都不要改：${t.worktree}
+这样看改动：${at} diff ${t.baseCommit}
+新建、还没提交的文件：${at} status --short
+它的任务是：${t.request}`
+    );
   },
 
   // An open task by its card's number (#12), its short id or its title; the newest when two have the
   // same.
   openTask(name, projectId) {
     const key = String(name).replace(/^[[\] #]+|[[\] #]+$/g, '').toLowerCase();
+    const id = shortIdIn(name);
     const open = this.tasksIn(projectId, true);
-    return this.numberedTask(name, open) || open.find((t) => shortId(t) === key || t.id.toLowerCase() === key) || open.find((t) => t.title.toLowerCase() === key) || null;
+    return this.numberedTask(name, open) || open.find((t) => shortId(t) === id || t.id.toLowerCase() === id) || open.find((t) => t.title.toLowerCase() === key) || null;
   },
 
   passOn(m, projectId, { alone, images }, s) {
     const t = this.openTask(m.task, projectId);
+    const say = sayFor(m.text);
     // Not at work yet: it starts with the addition.
     if (t && t.phase === 'setup') {
       const saved = pictures.savePictures(images, t, this.pictureFolder(projectId));
-      const request = `${t.request}\n\nAdded later: ${m.text}${pictures.mention(saved)}`;
+      const request = `${t.request}\n\n${say('Added later: ', '后来补充：')}${m.text}${pictures.mention(saved, say)}`;
       this.updateTask(t.id, { request, pictures: [...(t.pictures || []), ...saved], paused: false });
       this.startWaiting(projectId);
       return;
@@ -336,7 +357,9 @@ It was asked: ${t.request}`;
       return;
     }
     this.updateTask(t.id, { sentBack: alone ? sentBack + 1 : 0 });
-    const from = alone ? "From the project's chat, after a look at your work: " : "From the owner, through the project's chat: ";
+    const from = alone
+      ? say("From the project's chat, after a look at your work: ", '项目对话看过你做的之后说：')
+      : say("From the owner, through the project's chat: ", '用户通过项目对话说：');
     work.sendWhenLoaded(from + m.text, cfg.provider, alone ? 'next' : 'owner', this.canSee(t.model, cfg.provider) ? images : []);
   },
 
@@ -418,32 +441,58 @@ It was asked: ${t.request}`;
     const changed = !!changes && changes.files.length > 0;
     const answers = ANSWERING.has(t.role);
     const failed = state === 'ready' && live && live.turnOutcome.kind === 'failed';
-    const text = [`Task [${shortId(t)}] “${t.title}” has ended: ${STATE_LABELS[state]}.`, 'It was asked: ' + t.request];
-    if (t.role) text.push('Who did it: ' + t.role);
-    if (state === 'interrupted') text.push('It was stopped in the middle of its work. The owner can let it go on with Continue on its card.');
+    const say = this.say(t.projectID);
+    const text = [
+      say(`Task [${shortId(t)}] “${t.title}” has ended: ${STATE_LABELS[state]}.`, `任务 [${shortId(t)}] “${t.title}”已结束：${STATE_LABELS[state]}。`),
+      say('It was asked: ', '它的任务是：') + t.request,
+    ];
+    if (t.role) text.push(say('Who did it: ', '谁做的：') + t.role);
+    if (state === 'interrupted') {
+      text.push(
+        say(
+          'It was stopped in the middle of its work. The owner can let it go on with Continue on its card.',
+          '它做到一半停下了。用户可以点卡片上的 Continue 让它接着做。'
+        )
+      );
+    }
     if (failed) {
       const why = live.items.filter((i) => i.type === 'note').pop();
-      text.push(`Its last turn failed, so the work is probably not finished. ${why ? why.text : ''}`);
+      text.push(say('Its last turn failed, so the work is probably not finished. ', '它最后一轮出错了，所以很可能没做完。') + (why ? why.text : ''));
     }
-    const waits = t.plan && waitsFor(t.plan);
-    if (waits) text.push(`It is not finished. ${waits} The owner decides that on the task's own page; do not send it on.`);
-    if (t.setupError) text.push('Its copy of the code could not be prepared: ' + t.setupError);
+    const waits = t.plan && waitsFor(t.plan, say);
+    if (waits) {
+      text.push(
+        say(
+          `It is not finished. ${waits} The owner decides that on the task's own page; do not send it on.`,
+          `它还没做完。${waits}这由用户在任务自己的页面上决定，不要让它接着做。`
+        )
+      );
+    }
+    if (t.setupError) text.push(say('Its copy of the code could not be prepared: ', '它那份代码副本没准备好：') + t.setupError);
     if (changed) {
       const at = `git -C "${t.worktree}"`;
+      const lines = `+${changes.added} -${changes.deleted}`;
+      const seen = `${at} diff ${t.baseCommit}`;
+      const fresh = `${at} status --short`;
       text.push(
-        `${changes.files.length} files changed, +${changes.added} -${changes.deleted}. See them with: ${at} diff ${t.baseCommit}` +
-          ` (new files that are not committed: ${at} status --short)`
+        say(
+          `${changes.files.length} files changed, ${lines}. See them with: ${seen} (new files that are not committed: ${fresh})`,
+          `改了 ${changes.files.length} 个文件，${lines}。这样看改动：${seen}（新建、还没提交的文件：${fresh}）`
+        )
       );
-      text.push('The changes:\n' + excerpt(changes));
-    } else if (state === 'ready') text.push('It changed no files.');
+      text.push(say('The changes:', '改动：') + '\n' + excerpt(changes, { say }));
+    } else if (state === 'ready') text.push(say('It changed no files.', '它没有改任何文件。'));
     const result = t.plan && t.plan.result;
-    if (result && result.check) text.push(`Backroom ran ${result.check.command}: ${result.check.ok ? 'passed' : 'failed'}`);
-    if (words) text.push('Its last words:\n' + words.slice(answers ? -6000 : -1500));
+    if (result && result.check) {
+      const { command, ok } = result.check;
+      text.push(say(`Backroom ran ${command}: ${ok ? 'passed' : 'failed'}`, `Backroom 运行了 ${command}：${ok ? '通过' : '没有通过'}`));
+    }
+    if (words) text.push(say('Its last words:', '它最后说的：') + '\n' + words.slice(answers ? -6000 : -1500));
     const images = pictures.namedPictures(words, t, (f) => this.paths.isBlocked(f));
-    if (images.length) text.push('The pictures with this message are in this order: ' + images.join(', '));
+    if (images.length) text.push(say('The pictures with this message are in this order: ', '随这条消息的图片依次是：') + images.join(', '));
     const others = this.tasksIn(t.projectID, true).filter((x) => x.id !== id && x.fromChat);
     if (!others.some((x) => ['working', 'settingUp', 'needsYou', 'proHold', 'waiting'].includes(this.stateOf(x)))) {
-      text.push('No other task is at work or waiting to start.');
+      text.push(say('No other task is at work or waiting to start.', '没有别的任务在做，也没有在等着开始的。'));
     }
     this.addReport(t.projectID, { id, kind: 'ended', text: text.join('\n'), pictures: images });
     // Its answer is all there is, and Triage passes that on.
@@ -470,7 +519,7 @@ It was asked: ${t.request}`;
     const files = this.canSee(s.modelChoice, this.activeProvider) ? news.flatMap((r) => r.pictures || []) : [];
     const images = pictures.loadPictures(files, this.readPicture);
     const how = { stretch: 'next', depth: USUAL };
-    if (!s.send(reportMessage(news), images, s.effort, this.activeProvider, how)) this.reportTurns.delete(projectId);
+    if (!s.send(reportMessage(news, this.say(projectId)), images, s.effort, this.activeProvider, how)) this.reportTurns.delete(projectId);
   },
 
   // MARK: Setup and notes
@@ -533,6 +582,16 @@ It was asked: ${t.request}`;
     const { baseBranch } = this.setup(projectId);
     this.dropDraft(projectId);
     this.saveSetup(projectId, { ...team, baseBranch: team.baseBranch || baseBranch });
+  },
+
+  // Asks Triage for a setup that can be read.
+  rewriteDraft(projectId) {
+    const { error = '' } = this.teamDrafts[projectId] || {};
+    const say = this.say(projectId);
+    this.openChat(
+      projectId,
+      say('Backroom could not read the setup you wrote. Write the whole file again. The error: ', '你写的项目设置 Backroom 读不出来。请把整个文件重写一遍。错误：') + error
+    );
   },
 
   dropDraft(projectId) {

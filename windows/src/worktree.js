@@ -12,6 +12,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { parseChanges } = require('./changes');
+const { ENGLISH } = require('./say');
 
 const isWin = process.platform === 'win32';
 const COPY_FILES = ['.env', '.env.local', 'CLAUDE.local.md'];
@@ -133,7 +134,7 @@ function isWorktree(worktree) {
 }
 
 // Where new work starts, and which other branches have something newer. null without a repository.
-async function baseNews(dir, base) {
+async function baseNews(dir, base, say = ENGLISH) {
   const fields = ['refname', 'refname:short', 'committerdate:unix', 'committerdate:short', 'subject'].map((f) => `%(${f})`).join('%09');
   const list = await run(['for-each-ref', '--sort=-committerdate', '--format=' + fields, 'refs/heads', 'refs/remotes'], dir);
   if (!list.ok) return null;
@@ -149,9 +150,13 @@ async function baseNews(dir, base) {
   for (const r of refs.slice(0, 12)) {
     if (newer.length >= 3 || r === start || r.time <= start.time || r.name.startsWith('backroom/') || r.ref.endsWith('/HEAD')) continue;
     const more = Number(await line(['rev-list', '--count', `${start.ref}..${r.ref}`], dir)) || 0;
-    if (more) newer.push(`${r.name} (${r.day}, ${more} commits that are not in ${start.name})`);
+    if (more) newer.push(say(`${r.name} (${r.day}, ${more} commits that are not in ${start.name})`, `${r.name}（${r.day}，有 ${more} 个提交不在 ${start.name} 里）`));
   }
-  return `New work starts from ${start.name}, last commit ${start.day}: ${start.subject.slice(0, 100)}.${newer.length ? ` Newer branches: ${newer.join('; ')}.` : ''}`;
+  const subject = start.subject.slice(0, 100);
+  return (
+    say(`New work starts from ${start.name}, last commit ${start.day}: ${subject}.`, `新任务从 ${start.name} 开始，最后一次提交 ${start.day}：${subject}。`) +
+    (newer.length ? say(` Newer branches: ${newer.join('; ')}.`, `更新的分支：${newer.join('；')}。`) : '')
+  );
 }
 
 // MARK: Creating

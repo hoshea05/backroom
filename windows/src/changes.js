@@ -2,6 +2,8 @@
 // What a task changed, file by file, compared with the branch it goes back to.
 // Mirrors GitChanges.swift.
 
+const { ENGLISH } = require('./say');
+
 // Only the first lines of a file are kept.
 const LINE_LIMIT = 3000;
 
@@ -63,7 +65,7 @@ function parseChanges(numstat, patch) {
 const SIGNS = { same: '  ', added: '+ ', removed: '- ' };
 
 // The changes as text, for Triage: every file with its lines, cut where it gets long.
-function excerpt(changes, { perFile = 4000, total = 14000 } = {}) {
+function excerpt(changes, { perFile = 4000, total = 14000, say = ENGLISH } = {}) {
   let out = '';
   const left = [];
   for (const f of changes.files) {
@@ -82,20 +84,21 @@ function excerpt(changes, { perFile = 4000, total = 14000 } = {}) {
       }
       body += line + '\n';
     }
-    out += `=== ${f.path} (${f.status}, +${f.added} -${f.deleted})\n${body}${cut ? '(cut here; read the rest yourself)\n' : ''}`;
+    out += `=== ${f.path} (${f.status}, +${f.added} -${f.deleted})\n${body}${cut ? say('(cut here; read the rest yourself)', '（到这里截断，其余的自己读）') + '\n' : ''}`;
   }
-  return out + (left.length ? 'Not shown, read them yourself: ' + left.join(', ') : '');
+  return out + (left.length ? say('Not shown, read them yourself: ', '没有列出、需要自己读的：') + left.join(', ') : '');
 }
 
 // The owner's remarks on single lines, as one message for the agent.
 // A remark is { path, line, removed, code, text }; removed = the line is in the old version only.
-function commentMessage(comments) {
+function commentMessage(comments, say = ENGLISH) {
   return (
-    'Review comments on your changes. Address each one:\n\n' +
+    say('Review comments on your changes. Address each one:', '对你改动的批注，每一条都要处理：') +
+    '\n\n' +
     comments
       .map(
         (c) =>
-          `- ${c.path}:${c.line}${c.removed ? ' (removed line)' : ''} \`${c.code.trim().slice(0, 120)}\`\n  ` + c.text.replace(/\n/g, '\n  ')
+          `- ${c.path}:${c.line}${c.removed ? say(' (removed line)', '（已删除的行）') : ''} \`${c.code.trim().slice(0, 120)}\`\n  ` + c.text.replace(/\n/g, '\n  ')
       )
       .join('\n')
   );

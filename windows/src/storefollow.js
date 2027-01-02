@@ -18,9 +18,10 @@ const FOLLOW_PACE = {
 };
 
 // A question or a permission in words.
-function wording(ask) {
+function wording(ask, say) {
   if (ask.toolName !== 'AskUserQuestion') {
-    return `It wants to use ${ask.toolName}: ${ask.detail.slice(0, 400)}${ask.reason ? '\nWhy Backroom asks: ' + ask.reason : ''}`;
+    const why = ask.reason ? '\n' + say('Why Backroom asks: ', 'Backroom 为什么要问：') + ask.reason : '';
+    return say(`It wants to use ${ask.toolName}: `, `它想用 ${ask.toolName}：`) + ask.detail.slice(0, 400) + why;
   }
   return parseAskQuestions(ask.input)
     .map((q) => [q.text, ...q.options.map((o) => `- ${o.label}${o.detail ? ': ' + o.detail : ''}`)].join('\n'))
@@ -72,11 +73,14 @@ const followActions = {
     if (f.question !== ask.id) Object.assign(f, { question: ask.id, askedAt: now, toldQuestion: false });
     if (f.toldQuestion || now - f.askedAt < this.followPace.question) return;
     Object.assign(f, { toldQuestion: true, told: now });
-    this.tell(t, 'stuck', 'waits for an answer of the owner, who sees the question below the chat:\n' + wording(ask));
+    const say = this.say(t.projectID);
+    const text = say('waits for an answer of the owner, who sees the question below the chat:', '在等用户回答，问题就显示在对话下面：');
+    this.tell(t, 'stuck', `${text}\n${wording(ask, say)}`);
   },
 
   followWork(t, s, f, part, now) {
     const pace = this.followPace;
+    const say = this.say(t.projectID);
     const silent = now - Math.max(s.lastEvent, s.turnStart || 0);
     f.question = null;
     if (silent < pace.quiet) f.toldQuiet = false;
@@ -86,7 +90,11 @@ const followActions = {
       Object.assign(f, { toldQuiet: true, told: now });
       const runs = s.processes().map((p) => `${p.name} ${p.summary}`).join('; ').slice(0, 300);
       const minutes = Math.floor(silent / 60000);
-      this.tell(t, 'stuck', `has shown no sign of life for ${minutes} minutes.${runs ? ` Running since then: ${runs}` : ''} The owner can stop it on the task's own page.`);
+      const text =
+        say(`has shown no sign of life for ${minutes} minutes.`, `已经 ${minutes} 分钟没有动静了。`) +
+        (runs ? say(` Running since then: ${runs}`, `这段时间在运行：${runs}`) : '') +
+        say(" The owner can stop it on the task's own page.", ' 用户可以在任务自己的页面上停掉它。');
+      this.tell(t, 'stuck', text);
       return;
     }
     const words = lastWords(s);
@@ -96,17 +104,22 @@ const followActions = {
     if (!news || this.ownerIsAway(t.projectID)) return;
     Object.assign(f, { told: now, words, part });
     if (words) this.updateTask(t.id, { lastWords: words.slice(0, 1500) });
-    let text = 'is at work and has made progress.';
+    let text = say('is at work and has made progress.', '正在做，有了进展。');
     const { plan } = t;
-    if (plan && plan.parts.length > 1 && partOf(plan)) text += ` It is at part ${plan.current + 1} of ${plan.parts.length}: ${partOf(plan).title}.`;
-    if (words) text += '\nIts last words:\n' + words.slice(-1200);
+    if (plan && plan.parts.length > 1 && partOf(plan)) {
+      const { title } = partOf(plan);
+      const [n, all] = [plan.current + 1, plan.parts.length];
+      text += say(` It is at part ${n} of ${all}: ${title}.`, `做到第 ${n} 部分，共 ${all} 部分：${title}。`);
+    }
+    if (words) text += `\n${say('Its last words:', '它最后说的：')}\n${words.slice(-1200)}`;
     this.tell(t, 'progress', text);
   },
 
   tell(t, kind, text) {
     // The owner is looking at the task itself.
     if (this.isShown({ kind: 'task', projectId: t.projectID, id: t.id })) return;
-    this.addReport(t.projectID, { id: t.id, kind, text: `Task [${shortId(t)}] “${t.title}” ${text}`, state: this.stateOf(t) });
+    const start = this.say(t.projectID)(`Task [${shortId(t)}] “${t.title}” `, `任务 [${shortId(t)}] “${t.title}”`);
+    this.addReport(t.projectID, { id: t.id, kind, text: start + text, state: this.stateOf(t) });
   },
 
   // A report is { id (of the task), kind 'progress' | 'stuck' | 'ended', text, pictures, state }. Only
