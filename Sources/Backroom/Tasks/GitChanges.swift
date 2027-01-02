@@ -29,6 +29,30 @@ struct TaskChanges: Equatable {
     var added: Int { files.reduce(0) { $0 + $1.added } }
     var deleted: Int { files.reduce(0) { $0 + $1.deleted } }
 
+    /// The changes as text, for Triage: every file with its lines, cut where it gets long.
+    func excerpt(perFile: Int = 4000, total: Int = 14000) -> String {
+        var out = "", left: [String] = []
+        for f in files {
+            let head = "=== \(f.path) (\(f.status.rawValue), +\(f.added) -\(f.deleted))\n"
+            guard out.count < total else { left.append(f.path); continue }
+            let room = min(perFile, total - out.count)
+            var body = "", cut = f.cut
+            for l in f.lines {
+                let line: String
+                switch l.kind {
+                case .same: line = "  " + l.text
+                case .added: line = "+ " + l.text
+                case .removed: line = "- " + l.text
+                case .gap: line = "  …"
+                }
+                guard body.count + line.count < room else { cut = true; break }
+                body += line + "\n"
+            }
+            out += head + body + (cut ? "(cut here; read the rest yourself)\n" : "")
+        }
+        return out + (left.isEmpty ? "" : "Not shown, read them yourself: " + left.joined(separator: ", "))
+    }
+
     /// `numstat` is the output of `git diff --numstat -z`, `patch` of `git diff`; both list the
     /// files in the same order, and only the first one has their exact names.
     static func parse(numstat: String, patch: String) -> TaskChanges {

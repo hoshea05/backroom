@@ -281,7 +281,7 @@ struct MergeSheet: View {
         .padding(20)
         .frame(width: 460)
         .interactiveDismissDisabled(working)
-        .onAppear { message = task.title }
+        .onAppear { message = task.commit ?? task.title }
     }
 
     private func merge() {

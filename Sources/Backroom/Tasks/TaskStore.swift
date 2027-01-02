@@ -88,6 +88,11 @@ struct WorkTask: Identifiable, Codable, Equatable {
     var answered: Bool?
     /// The last thing the agent said.
     var lastWords: String?
+    /// The owner's pictures that came with the request, and the line for the history when it is merged.
+    var pictures: [String]?
+    var commit: String?
+    /// The owner wants it to wait although it could start.
+    var paused: Bool?
 
     /// Where the agent works.
     var workdir: String { subdir.isEmpty ? worktree : worktree + "/" + subdir }
@@ -222,6 +227,9 @@ struct TaskContext: Equatable {
         - Stay on your branch. You may commit there. Do not merge into \(baseBranch), push, delete or move branches,
           or use git stash or git worktree: the repository is shared, and the owner decides when to merge.
         - Files that git ignores (dependencies, build output, local settings) may be missing here; set them up in this folder.
+        - When your work changes something that can be seen, look at the result before you say it is done: run it or draw the view, save a
+          picture in /tmp, open it with Read, and compare it with what was asked and with the owner's pictures. Do not take over the owner's
+          screen, mouse or windows for that. Name the picture's full path in your last message. If you could not look at it, say so first.
         - When you finish the task, end your last message with a short summary of what you did; Backroom records it in the project's Progress.
         """
     }

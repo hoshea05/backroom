@@ -173,6 +173,7 @@ extension AppStore {
         switch state {
         case .waiting:
             let before = blockers(t).map { "“\($0.title)”" }
+            if t.paused == true { return "On hold, as you asked. Start it here, or tell Triage to go on." }
             if !before.isEmpty { return "Starts after \(before.joined(separator: " and ")) is merged." }
             return ownerIsAway(t.projectID) ? "Waits for you: nobody was here for a while." : "Starts when another thread has ended."
         case .settingUp: return "Preparing its own copy of the code."
@@ -306,7 +307,8 @@ extension AppStore {
     /// turn instead, and the chat stays open. Returns why it could not.
     func createTask(in project: Project, repo: GitWorktree.Repo, request: String, base: String, effort: Effort, thinking: Thinking? = nil,
                     model: ModelChoice = .auto, role: WorkTask.Role = .coder, taken: Set<String>, fromChat: Bool = false,
-                    title: String? = nil, after: [UUID] = [], holdForPro: Bool = false) -> String? {
+                    title: String? = nil, after: [UUID] = [], holdForPro: Bool = false, commit: String? = nil,
+                    pictures: [Attachment] = []) -> String? {
         guard usableProvider() != nil else { return noKeyMessage }
         let folder = TaskStore.folder(for: project)
         let used = Set(allTasks.map(\.branch)).union(taken)
@@ -320,6 +322,12 @@ extension AppStore {
         t.thinking = thinking
         t.modelChoice = model
         if let title { t.title = title; t.draftTitle = false }
+        t.commit = commit
+        if !pictures.isEmpty {
+            let saved = TaskPictures.save(pictures, task: t)
+            t.pictures = saved
+            t.request += TaskPictures.mention(saved)
+        }
         if fromChat {
             t.fromChat = true
             t.queued = true
@@ -371,6 +379,8 @@ extension AppStore {
 
     private func finishSetup(_ id: UUID, _ setup: TaskSetup, _ result: Result<(commit: String, skipped: [String]), Error>) {
         taskSetups[id] = nil
+        // Stopped, and told to go on before it had ended.
+        if setup.isStopped, let t = task(id), t.queued == true { startWaiting(t.projectID) }
         guard !setup.isStopped, let t = task(id), t.phase == .setup else { return }
         switch result {
         case .failure(let error):
@@ -385,7 +395,9 @@ extension AppStore {
             if !done.skipped.isEmpty {
                 s.items.append(.note(text: "Not copied because git does not ignore them: \(done.skipped.joined(separator: ", "))"))
             }
-            if !s.send(t.request, effort: s.effort, provider: activeProvider) { s.draft = t.request }
+            // The Pro model sees no pictures; their paths are in the request.
+            let pictures = t.modelChoice == .pro || !TaskPictures.seen(by: activeProvider) ? [] : TaskPictures.load(t.pictures ?? [])
+            if !s.send(t.request, images: pictures, effort: s.effort, provider: activeProvider) { s.draft = t.request }
         }
     }
 
@@ -597,6 +609,7 @@ extension AppStore {
             try GitWorktree.merge(t.worktree, into: t.baseBranch, message: message, repo: t.repo, path: path)
         }.value
         guard case .merged(let commit) = outcome else { return outcome }
+        TaskPictures.remove(t.pictures ?? [])
         updateTask(id) {
             $0.phase = .merged
             $0.mergedCommit = commit
@@ -635,7 +648,7 @@ extension AppStore {
     func mergeNow(_ id: UUID) async {
         guard let t = task(id) else { return }
         do {
-            switch try await mergeTask(id, message: t.title) {
+            switch try await mergeTask(id, message: t.commit ?? t.title) {
             case .merged: break
             case .nothing: notice = "\(t.baseBranch) already has everything “\(t.title)” changed. You can discard it."
             case .conflicts(let files): resolveConflicts(id, files: files)
