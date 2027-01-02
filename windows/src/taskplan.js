@@ -4,7 +4,8 @@
 // Mirrors TaskPlan.swift; reading a proposal is in blocks.js.
 //
 // A plan is a plain object, saved with its task and never changed in place:
-//   parts      [{ title, files, done, effort }]; empty files = the agent did not say
+//   parts      [{ title, files, done, effort, summary }]; empty files = the agent did not say;
+//              summary = what it said it did when the part ended
 //   state      'proposed' (waits for the owner to start the current part), 'working' or
 //              'review' (the current part has ended and waits for the owner)
 //   before     the files before the current part, as a git tree: what Undo goes back to
@@ -28,7 +29,9 @@ function propose(plan, next) {
 }
 
 function begin(plan, index, tree) {
-  return { ...plan, ...FRESH, current: index, before: tree, state: 'working' };
+  // A part that runs again writes a new summary.
+  const parts = plan.parts.map((p, i) => (i === index ? { ...p, summary: undefined } : p));
+  return { ...plan, ...FRESH, parts, current: index, before: tree, state: 'working' };
 }
 
 const partOf = (plan) => plan.parts[plan.current] || null;

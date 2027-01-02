@@ -9,6 +9,7 @@ const os = require('os');
 const { EventEmitter } = require('events');
 const { StringDecoder } = require('string_decoder');
 const models = require('./models');
+const switching = require('./modelchoice');
 const providers = require('./providers');
 const tools = require('./tools');
 const blocks = require('./blocks');
@@ -46,6 +47,14 @@ function editedFile(tool, input) {
   return (models.EDIT_TOOLS.has(tool) && input && (input.file_path || input.notebook_path)) || null;
 }
 
+// A summary alone keeps the code and loses the owner: 250-400K tokens become about 10K. So it is told
+// what must not get lost. One line, as a command is.
+const COMPACT =
+  '/compact Keep as completely as you can, before anything about code: every request, decision, rule and preference ' +
+  'of the owner, in their own words and with the reason they gave; what was promised to them; what is done, still open or waiting for ' +
+  'them; names and numbers of tasks and cards with their state; what was tried and did not work. Newer words of the owner replace older ' +
+  'ones. Leave out tool output, file contents and details that can be read again from the files.';
+
 // A message the way Claude Code takes it: pictures inline, other files by path.
 function messageContent(text, attachments) {
   const pics = attachments.filter((a) => a && (a.isImage || a.data));
@@ -62,19 +71,21 @@ function messageContent(text, attachments) {
 }
 
 class ClaudeSession extends EventEmitter {
-  constructor({ project, resume = null, background = false, paths, prefs, keyStore, sessionIndex, usageLog, turnLog, deps = {} }) {
+  constructor({ project, resume = null, imported = false, background = false, paths, prefs, keyStore, sessionIndex, turnLog, deps = {} }) {
     super();
     this.paths = paths;
     this.prefs = prefs;
     this.keyStore = keyStore;
     this.sessionIndex = sessionIndex;
-    this.usageLog = usageLog;
     this.turnLog = turnLog;
     this.fetchImpl = deps.fetchImpl || globalThis.fetch;
     this.spawnImpl = deps.spawnImpl || crossSpawn;
     this.flags = deps.flags || new ClaudeFlags();
     this.claudePathOverride = deps.claudePath || null;
     this.project = project;
+    // A Claude Code conversation shown read-only until the owner continues it. It never starts a
+    // process and never turns into a Backroom conversation by itself.
+    this.imported = imported;
 
     this.items = [];
     this.pending = [];
@@ -100,9 +111,19 @@ class ClaudeSession extends EventEmitter {
     // When it hands back to the owner (saved per session; new sessions start from Settings).
     this.effort = 'natural';
     // Thinking depth right now, and the owner's choice for this conversation (null = automatic).
-    this.thinking = 'low';
+    this.thinking = models.USUAL;
     this.fixedThinking = null;
     this.startedThinking = null;
+    // The owner's choice of model ('auto', 'main' or 'pro', see modelchoice.js), the one in use
+    // ('main' or 'pro'), and the one an agent asked for with a mark (null = the choice decides).
+    this.modelChoice = 'auto';
+    this.modelTier = 'main';
+    this.startedTier = null;
+    this.agentTier = null;
+    // Per message of this turn: the mark in it and whether it also called a tool. Only the last
+    // message, without a tool call, can switch the model.
+    this.messageRequests = new Map();
+    this.lastAssistantMid = null;
     // Counts the owner's messages, so a late answer about an old one is ignored.
     this.ownerTurn = 0;
 
@@ -137,11 +158,19 @@ class ClaudeSession extends EventEmitter {
     this.turnOutcome = { kind: 'finished' };
     // What Claude wrote in the current or last turn.
     this.turnText = '';
+    // First item of the running turn, so its answer never comes from an earlier one.
+    this.turnFirstItem = 0;
+    // Claude Code started the turn itself (background work that ended); no message did.
+    this.turnSelfStarted = false;
+    // Triage's answers about tasks by themselves: row -> short ids of those tasks.
+    this.about = {};
+    this.aboutNext = null;
     // Files the owner allowed although `editGate` asked.
     this.allowedEdits = new Set();
 
     // Side chat: questions about this conversation that do not become part of it.
     this.side = []; // { id, question, answer, error }
+    this.saveSide = null; // keeps the finished answers; null = they are not kept
 
     // Live tools: tool call -> { name, main, startedAt, agent, background }.
     this.liveTools = new Map();
@@ -186,7 +215,10 @@ class ClaudeSession extends EventEmitter {
     // Set by the store.
     this.onSessionID = null;
     this.onTurnStart = null; // a turn was handed to Claude Code; its end calls onTurnEnd
+    // ({ completed: it ended normally, selfStarted, answer: the last text of that turn alone }).
     this.onTurnEnd = null;
+    this.onUnqueued = null; // (text) a waiting message was taken out before Claude read it
+    this.onModelChoiceChange = null;
     this.onIdle = null; // its last sub-agent ended while no turn was running
     this.onModeChange = null;
     this.onEffortChange = null;
@@ -265,6 +297,12 @@ class ClaudeSession extends EventEmitter {
               .map((b) => ({ mediaType: b.source.media_type || 'image/png', data: b.source.data }));
           }
           text = String(text || '').trim();
+          if (text) {
+            this.markAnswer();
+            this.noteReport(text);
+          }
+          // Pictures with Backroom's own messages are not the owner's either.
+          if (isInternal(text)) pics = [];
           if (text.startsWith('This session is being continued from a previous conversation')) {
             this.items.push({ type: 'note', id: uuid(), text: 'Conversation compacted (earlier part summarized)' });
           } else if ((text && !isInternal(text)) || pics.length > 0) {
@@ -280,9 +318,24 @@ class ClaudeSession extends EventEmitter {
         this.handle(o);
       }
     } finally {
+      this.markAnswer();
       this.replaying = false;
       this.places = null;
     }
+  }
+
+  // A report on tasks goes to Triage; its answer is about those.
+  noteReport(text) {
+    const tasks = blocks.reportTasks(text);
+    this.aboutNext = tasks.length ? { tasks, from: this.items.length } : null;
+  }
+
+  // The answer to the report is there.
+  markAnswer() {
+    const next = this.aboutNext;
+    this.aboutNext = null;
+    const item = next && this.items.slice(next.from).filter((i) => i.type === 'assistant' && blocks.visibleText(i.text)).pop();
+    if (item) this.about = { ...this.about, [item.id]: next.tasks };
   }
 
   resolveClaude() {
@@ -327,12 +380,16 @@ class ClaudeSession extends EventEmitter {
       '--settings', providers.settingsJSON(provider),
     ];
     // A resumed conversation keeps its old model name otherwise.
-    if (provider.mainModel) args.push('--model', provider.mainModel);
-    // The project's chat has rules of its own, not the ones for changing code.
+    const worker = switching.workerModel(provider, this.modelTier);
+    if (worker) args.push('--model', worker);
+    // The project's chat has rules of its own, not the ones for changing code. An incognito session
+    // cannot be restarted, so it gets no rule about switching the model.
+    const pro = !this.incognito && this.modelChoice === 'pro';
+    const limit = this.workLimit ? this.workLimit() : undefined;
     const rules =
       this.role === 'triage'
         ? null
-        : models.protocolText(effort, { inTask: !!this.task, limit: this.workLimit ? this.workLimit() : undefined });
+        : models.protocolText(effort, { inTask: !!this.task, limit, provider: pro ? provider : null, tier: this.modelTier });
     const extra = [rules, this.task && taskPrompt(this.task), setup.prompt].filter(Boolean).join('\n\n');
     if (extra && this.paths.isWin) args.push('--append-system-prompt-file', this.tempFile('prompt', extra));
     else if (extra) args.push('--append-system-prompt', extra);
@@ -378,7 +435,8 @@ class ClaudeSession extends EventEmitter {
   }
 
   start(effort, provider, resume) {
-    if (this.process) return;
+    if (this.process || this.imported) return;
+    if (!switching.canUsePro(provider)) this.modelTier = 'main';
     const claude = this.resolveClaude();
     const why = this.refusal(claude);
     if (why) {
@@ -414,6 +472,7 @@ class ClaudeSession extends EventEmitter {
     this.toldProvider = false;
     this.startedEffort = effort;
     this.startedThinking = this.thinking;
+    this.startedTier = this.modelTier;
     this.startedSetup = JSON.stringify(setup);
     this.startedProvider = { ...provider };
     this.provider = { ...provider };
@@ -561,6 +620,8 @@ class ClaudeSession extends EventEmitter {
     this.turnStart = null;
     this.streamMid = null;
     this.streamBlocks.clear();
+    this.messageRequests.clear();
+    this.lastAssistantMid = null;
     this.pending = [];
     this.judging.clear();
     this.finishRunningTools();
@@ -623,10 +684,14 @@ class ClaudeSession extends EventEmitter {
       }
       return;
     }
+    const routed = switching.tierOf(this.modelChoice, provider);
+    const wanted = switching.canUsePro(provider) ? this.agentTier || routed : 'main';
     if (
       this.running &&
       same &&
       effort === this.startedEffort &&
+      this.modelTier === this.startedTier &&
+      this.modelTier === wanted &&
       JSON.stringify(this.setup()) === this.startedSetup &&
       this.applyThinking()
     ) {
@@ -634,8 +699,59 @@ class ClaudeSession extends EventEmitter {
     }
     // A new start would end the sub-agents that are at work.
     if (this.running && same && this.isThinking && this.applyThinking()) return;
+    // A restart the agent did not ask for goes back to where the conversation's choice starts.
+    this.agentTier = null;
+    this.modelTier = routed;
     this.stop();
     this.start(effort, provider, this.sessionID);
+  }
+
+  // MARK: Model
+
+  // The model this conversation uses right now, or will start on with its next turn.
+  shownTier(provider) {
+    if (!this.running || !this.startedTier) return switching.tierOf(this.modelChoice, provider);
+    return switching.canUsePro(provider) ? this.startedTier : 'main';
+  }
+
+  // The owner changed the choice: the next turn starts on the newly chosen model. An idle process is
+  // left alone until then, so a side question or a background command is not cut off.
+  setModelChoice(choice, provider) {
+    if (!switching.asModelChoice(choice) || choice === this.modelChoice) return;
+    this.modelChoice = choice;
+    this.agentTier = null;
+    if (this.onModelChoiceChange) this.onModelChoiceChange(choice);
+    if (!this.running) this.modelTier = switching.tierOf(choice, provider);
+    this.emitChange();
+  }
+
+  // The model the last message of the turn asked for. One that called a tool cannot switch.
+  requestedModel() {
+    const last = this.messageRequests.get(this.lastAssistantMid);
+    return last && !last.tool ? last.tier : null;
+  }
+
+  // Goes on with the same conversation on the model the agent asked for, without the owner. False
+  // when that could not be done.
+  switchModel(tier, effort, provider) {
+    if (this.incognito || !this.sessionID || (tier === 'pro' && !switching.canUsePro(provider))) return false;
+    const before = this.modelTier;
+    this.stop();
+    this.agentTier = tier;
+    this.modelTier = tier;
+    this.start(effort, provider, this.sessionID);
+    if (!this.running) {
+      this.agentTier = null;
+      this.modelTier = before;
+      return false;
+    }
+    this.note(tier === 'pro' ? `Switched to ${switching.proName(provider)} for a hard step` : `Back to the main model (${switching.mainName(provider)})`);
+    if (!this.write({ type: 'user', message: { role: 'user', content: switching.switchedMessage(provider, tier) } })) {
+      this.note('Could not continue after switching models.');
+      return false;
+    }
+    this.beginTurn();
+    return true;
   }
 
   control(request) {
@@ -656,7 +772,7 @@ class ClaudeSession extends EventEmitter {
     if (value === this.fixedThinking) return;
     this.fixedThinking = value;
     if (this.onThinkingChange) this.onThinkingChange(value);
-    this.useDepth(value || 'low');
+    this.useDepth(value || models.USUAL);
     this.emitChange();
   }
 
@@ -689,15 +805,18 @@ class ClaudeSession extends EventEmitter {
     const trimmed = String(text || '').trim();
     const { content, images, files } = messageContent(trimmed, attachments);
     if (!trimmed && !images.length && !files.length) return false;
-    if (stretch === 'owner' || depth) this.thinking = this.fixedThinking || depth || 'low';
+    if (stretch === 'owner' || depth) this.thinking = this.fixedThinking || depth || models.USUAL;
     this.ensure(effort, provider);
     if (!this.running) return false;
     const context = !trimmed.startsWith('/') && this.context ? this.context() : null;
     const blocksOf = (c) => (Array.isArray(c) ? c : [{ type: 'text', text: c }]);
     const full = context ? [{ type: 'text', text: hint(context) }, ...blocksOf(content)] : content;
     if (!this.write({ type: 'user', message: { role: 'user', content: full } })) return false;
-    if (!isInternal(trimmed)) this.items.push({ type: 'user', id: uuid(), text: trimmed, images, files });
-    if (trimmed === '/compact') {
+    this.noteReport(trimmed);
+    // What a summary has to keep is not the owner's text.
+    const shown = trimmed === COMPACT ? '/compact' : trimmed;
+    if (!isInternal(trimmed)) this.items.push({ type: 'user', id: uuid(), text: shown, images, files });
+    if (/^\/compact(\s|$)/.test(trimmed)) {
       this.compacting = true;
       this.compactTurn = true;
     } else {
@@ -713,26 +832,37 @@ class ClaudeSession extends EventEmitter {
 
   // Asked while Claude already works on the message.
   async judge(text, turn) {
-    const depth = await this.judgeDepth(text).catch(() => 'low');
-    if (this.ownerTurn !== turn || !this.busy || depth === 'low') return;
+    const depth = await this.judgeDepth(text).catch(() => models.USUAL);
+    if (this.ownerTurn !== turn || !this.busy || depth === models.USUAL) return;
     this.useDepth(depth);
     this.emitChange();
   }
 
   // For Backroom's own messages: an old conversation is read from disk first.
-  async sendWhenLoaded(text, provider, stretch = 'owner') {
+  async sendWhenLoaded(text, provider, stretch = 'owner', attachments = []) {
     while (this.loading && !this.destroyed) await sleep(100);
-    if (!this.destroyed) this.send(text, [], this.effort, provider, { stretch });
+    if (!this.destroyed) this.send(text, attachments, this.effort, provider, { stretch });
   }
 
-  beginTurn() {
+  beginTurn(selfStarted = false) {
     this.busy = true;
+    this.turnSelfStarted = selfStarted;
+    this.turnFirstItem = this.items.length;
+    this.messageRequests.clear();
+    this.lastAssistantMid = null;
     this.lastUsed = Date.now();
     this.turnStart = Date.now();
     this.stepIDs = new Set();
     this.turnText = '';
     if (this.onTurnStart) this.onTurnStart();
     this.watchLimit();
+  }
+
+  // The last reply of the turn that just ended, without Backroom's own blocks. Never an earlier turn's,
+  // and never an earlier message of the same turn.
+  answerInTurn() {
+    const last = this.items.slice(this.turnFirstItem).filter((i) => i.type === 'assistant').pop();
+    return last ? blocks.visibleText(last.text).trim() : '';
   }
 
   // The plan in the last turn's text, handed out once.
@@ -808,7 +938,7 @@ class ClaudeSession extends EventEmitter {
     }
     if (used < 1 || now - this.wrapUpAt < this.limitGrace) return;
     this.wrapUpAt = now;
-    const reason = limit.reason(this.stretchSeconds);
+    const reason = limit.reason(this.stretchSeconds, this.stretchLines);
     if (!this.limitReason) this.note('Stopped by Backroom: ' + reason);
     this.limitReason = reason;
     for (const t of this.bgTasks) if (t.role) this.stopProcess('bg-' + t.id);
@@ -822,12 +952,17 @@ class ClaudeSession extends EventEmitter {
   // from what is already in the conversation; it uses no tools.
   askSide(text, provider) {
     const question = String(text || '').trim();
-    if (!question || !this.sessionID) return;
+    // A read-only Claude Code conversation has to be continued first.
+    if (!question || !this.sessionID || this.imported) return;
     const history = this.side.filter((q) => q.answer).map((q) => ({ question: q.question, response: q.answer })).slice(-20);
     const id = uuid();
     this.side = [...this.side, { id, question, answer: null, error: null }];
     // A new process would know nothing of an incognito session.
-    if (!this.running && !this.incognito) this.start(this.effort, provider, this.sessionID);
+    if (!this.running && !this.incognito) {
+      this.agentTier = null;
+      this.modelTier = switching.tierOf(this.modelChoice, provider);
+      this.start(this.effort, provider, this.sessionID);
+    }
     this.openSince ??= Date.now(); // counted in the next result
     const sent =
       this.running && this.write({ type: 'control_request', request_id: id, request: { subtype: 'side_question', question, history } });
@@ -843,11 +978,13 @@ class ClaudeSession extends EventEmitter {
 
   clearSide() {
     this.side = this.side.filter((q) => !q.answer && !q.error);
+    if (this.saveSide) this.saveSide(this.side);
     this.emitChange();
   }
 
   answerSide(id, answer, error) {
     this.side = this.side.map((q) => (q.id === id ? { ...q, answer: answer || null, error: answer ? null : error || 'No answer.' } : q));
+    if (answer && this.saveSide) this.saveSide(this.side);
   }
 
   // MARK: Queue
@@ -922,14 +1059,21 @@ class ClaudeSession extends EventEmitter {
   removeQueued(id) {
     // Claude Code may be reading it right now; its answer ("cancelled") removes the row.
     if (this.queue.some((q) => q.id === id && q.handedOver)) this.takeBack(id);
-    else this.queue = this.queue.filter((q) => q.id !== id);
+    else this.unqueue((q) => q.id === id);
     this.emitChange();
   }
 
   clearQueue() {
     for (const q of this.queue) if (q.handedOver) this.takeBack(q.id);
-    this.queue = this.queue.filter((q) => q.handedOver);
+    this.unqueue((q) => !q.handedOver);
     this.emitChange();
+  }
+
+  // Takes messages out that Claude never read.
+  unqueue(which) {
+    const gone = this.queue.filter(which);
+    this.queue = this.queue.filter((q) => !gone.includes(q));
+    if (this.onUnqueued) for (const q of gone) this.onUnqueued(q.text);
   }
 
   // Send the next queued message now (used after a turn that paused the queue: Stop or an
@@ -986,7 +1130,7 @@ class ClaudeSession extends EventEmitter {
 
   compact(effortRaw, provider) {
     if (this.busy) return;
-    this.send('/compact', [], effortRaw, provider);
+    this.send(COMPACT, [], effortRaw, provider);
   }
 
   interrupt() {
@@ -1190,7 +1334,8 @@ class ClaudeSession extends EventEmitter {
       const type = b.kind === 'text' ? 'assistant' : 'thinking';
       const idx = this.itemIndex(b.mid, type);
       if (idx < 0) continue;
-      this.items[idx] = { ...this.items[idx], text: b.base + b.text };
+      const text = b.base + b.text;
+      this.items[idx] = { ...this.items[idx], text: b.kind === 'text' ? switching.withoutMarks(text) : text };
     }
   }
 
@@ -1222,12 +1367,13 @@ class ClaudeSession extends EventEmitter {
           break;
         }
         case 'command_lifecycle': {
-          if (o.state === 'cancelled') this.queue = this.queue.filter((q) => q.id !== o.command_uuid);
+          if (o.state === 'cancelled') this.unqueue((q) => q.id === o.command_uuid);
           break;
         }
         case 'system': {
           // A turn Claude Code starts itself: a message it still had, or background work that ended.
-          if (o.subtype === 'init' && !this.busy && !this.replaying) this.beginTurn();
+          // Only a handed-over message is the owner's; otherwise it is a background turn.
+          if (o.subtype === 'init' && !this.busy && !this.replaying) this.beginTurn(!this.queue.some((q) => q.handedOver));
           this.taskEvent(o.subtype, o);
           if (o.subtype === 'init' && typeof o.session_id === 'string') {
             this.sessionID = o.session_id;
@@ -1256,6 +1402,13 @@ class ClaudeSession extends EventEmitter {
           const mid = typeof msg.id === 'string' && msg.id ? msg.id : uuid();
           const isSub = typeof o.parent_tool_use_id === 'string';
           if (!this.replaying && !isSub && !this.stepIDs.has(mid)) this.stepIDs.add(mid);
+          if (!isSub && !this.replaying) {
+            const entry = this.messageRequests.get(mid) || { tier: null, tool: false };
+            entry.tool = entry.tool || msg.content.some((b) => b && b.type === 'tool_use');
+            entry.tier = switching.requestIn(msg.content.map((b) => (b && b.type === 'text' ? b.text : '')).join('')) || entry.tier;
+            this.messageRequests.set(mid, entry);
+            this.lastAssistantMid = mid;
+          }
           if (!isSub && msg.usage && typeof msg.usage === 'object') {
             const u = msg.usage;
             const used =
@@ -1275,7 +1428,8 @@ class ClaudeSession extends EventEmitter {
               const base = sb ? sb.base : old ? old.text + '\n\n' : '';
               this.upsertItem({ type: 'thinking', id: mid, text: base + t, seconds: (old ? old.seconds : 0) + secs });
             } else if (block.type === 'text') {
-              const t = String(block.text || '');
+              // Model marks are instructions for Backroom, not chat text.
+              const t = switching.withoutMarks(block.text);
               if (!t || isSub) continue;
               if (!this.replaying) this.turnText += t + '\n';
               const sb = this.takeStreamBlock(mid, 'text');
@@ -1350,7 +1504,7 @@ class ClaudeSession extends EventEmitter {
           if (!this.running || typeof rid !== 'string' || !req || req.subtype !== 'can_use_tool') return;
           const name = typeof req.tool_name === 'string' ? req.tool_name : 'tool';
           const input = req.input !== undefined && req.input !== null ? req.input : {};
-          const detail = ClaudeSession.detail(name, input && typeof input === 'object' ? input : {}, this.paths.home);
+          const detail = ClaudeSession.approvalDetail(name, input);
           const request = {
             id: rid,
             toolName: name,
@@ -1388,12 +1542,13 @@ class ClaudeSession extends EventEmitter {
                   input: dict,
                   project: projPath,
                   provider: prov,
-                  home: this.paths.home,
+                  paths: this.paths,
                   keyStore: this.keyStore,
                   task: this.task,
                   allowedFile: this.allowedFile,
+                  given: this.items.flatMap((i) => (i.type === 'user' ? i.files || [] : [])),
                 },
-                { fetchImpl: this.fetchImpl, usageLog: this.usageLog, turnLog: this.turnLog }
+                { fetchImpl: this.fetchImpl, turnLog: this.turnLog }
               )
               .catch(() => ({ allow: false, reason: 'safety check unavailable' }))
               .then((v) => {
@@ -1443,6 +1598,8 @@ class ClaudeSession extends EventEmitter {
           const wasCompacting = this.compacting || this.compactTurn;
           this.compacting = false;
           this.compactTurn = false;
+          this.markAnswer();
+          const requested = this.requestedModel();
           this.finishRunningTools();
           if (!wasCompacting && this.stepIDs.size > 0) {
             this.stepsPerTurn = this.stepsPerTurn * 0.6 + this.stepIDs.size * 0.4;
@@ -1464,7 +1621,8 @@ class ClaudeSession extends EventEmitter {
             // Asked to wrap up: it ended by itself, but only because of that.
             else this.turnOutcome = { kind: this.wrapUpAt === null ? 'finished' : 'wrappedUp' };
           }
-          if (this.onTurnEnd) this.onTurnEnd();
+          const completed = !wasCompacting && !redirected && o.is_error !== true && this.turnOutcome.kind === 'finished';
+          if (this.onTurnEnd) this.onTurnEnd({ completed, selfStarted: this.turnSelfStarted, answer: completed ? this.answerInTurn() : '' });
           this.attention('done');
           if (o.modelUsage && typeof o.modelUsage === 'object') {
             this.addCost(o, began);
@@ -1477,6 +1635,11 @@ class ClaudeSession extends EventEmitter {
           }
           let paused = false;
           let compactScheduled = false;
+          let switched = false;
+          // Only where nothing would be cut off, and to Pro only where the owner chose it.
+          const maySwitch = () =>
+            !wasCompacting && !this.pending.length && !this.bgTasks.length && this.role !== 'triage' && !this.incognito && !!this.startedEffort &&
+            !!this.startedProvider && !!requested && requested !== this.modelTier && (requested === 'main' || this.modelChoice === 'pro');
           if (wasInterrupted) {
             // Interrupted on purpose (Stop); a queued message waits instead of running
             // straight away. Approvals of the stopped turn are void and would block the queue.
@@ -1493,6 +1656,8 @@ class ClaudeSession extends EventEmitter {
               text: 'Error: ' + (r ? String(r) : (Array.isArray(o.errors) && o.errors.filter(Boolean).join('\n')) || 'unknown'),
             });
             paused = true;
+          } else if (maySwitch() && this.switchModel(requested, this.startedEffort, this.startedProvider)) {
+            switched = true;
           } else {
             const limit = this.autoCompactLimit();
             if (
@@ -1515,7 +1680,7 @@ class ClaudeSession extends EventEmitter {
               }, 0);
             }
           }
-          if (!paused && !compactScheduled && this.queue.length) this.drainQueue();
+          if (!paused && !compactScheduled && !switched && this.queue.length) this.drainQueue();
           break;
         }
         default:
@@ -1544,7 +1709,7 @@ class ClaudeSession extends EventEmitter {
     this.openSince = this.bgTasks.some((t) => t.role) ? Date.now() : null;
     const source = { kind: this.incognito ? 'incognito' : 'turn', start, project: this.project.id };
     if (!this.incognito) source.session = this.sessionID;
-    this.costCNY += providers.charge(provider, fresh, source, { usageLog: this.usageLog, turnLog: this.turnLog });
+    this.costCNY += providers.charge(provider, fresh, source, { turnLog: this.turnLog });
   }
 
   // MARK: Processes
@@ -1724,6 +1889,10 @@ class ClaudeSession extends EventEmitter {
       stretchLines: this.stretchLines,
       thinking: this.thinking,
       fixedThinking: this.fixedThinking,
+      modelChoice: this.modelChoice,
+      tier: this.startedTier && this.running ? this.startedTier : null,
+      about: this.about,
+      imported: this.imported,
       isThinking: this.isThinking,
       incognito: !!this.incognito,
       side: this.side,
@@ -1772,6 +1941,35 @@ class ClaudeSession extends EventEmitter {
       if (s) lines.push(prefixChars(s, 3000));
     }
     return lines.join('\n');
+  }
+
+  // Everything the owner says yes to. Only something enormous is cut, and then that is said first.
+  static approvalDetail(name, input, limit = 50000) {
+    const d = input && typeof input === 'object' ? input : {};
+    if (name === 'ExitPlanMode' && typeof d.plan === 'string') return d.plan;
+    const isText = (key) => typeof d[key] === 'string';
+    const everywhere = '(everywhere in the file)';
+    const marked = (text, sign) => `${sign} ${text.replace(/\n/g, `\n${sign} `)}`;
+    const change = (c) => [
+      ...(typeof c.old_string === 'string' ? [marked(c.old_string, '-')] : []),
+      ...(typeof c.new_string === 'string' ? [marked(c.new_string, '+')] : []),
+      ...(c.replace_all === true ? [everywhere] : []),
+    ];
+    const edits = Array.isArray(d.edits) && d.edits.every((e) => e && typeof e === 'object') ? d.edits : null;
+    const lines = [
+      ...(isText('command') ? ['$ ' + d.command] : []),
+      ...['description', 'file_path', 'notebook_path'].filter(isText).map((k) => d[k]),
+      ...change(d),
+      ...(edits || []).flatMap(change),
+      ...['content', 'new_source'].filter(isText).map((k) => d[k]),
+    ];
+    // Whatever else belongs to it, such as the cell of a notebook or a command in the background.
+    const texts = ['command', 'description', 'file_path', 'notebook_path', 'old_string', 'new_string', 'content', 'new_source'];
+    const isShown = (k) => (texts.includes(k) ? isText(k) : k === 'edits' ? !!edits : k === 'replace_all' && typeof d[k] === 'boolean');
+    const rest = Object.fromEntries(Object.entries(d).filter(([k]) => !isShown(k)));
+    if (Object.keys(rest).length) lines.push(JSON.stringify(rest, null, 2));
+    const text = lines.join('\n');
+    return text.length > limit ? `NOT SHOWN IN FULL: the first ${limit} of ${text.length} characters.\n\n${text.slice(0, limit)}` : text;
   }
 
   static textOf(content) {

@@ -38,7 +38,8 @@ function createPaths({ home = os.homedir(), configDir } = {}) {
 
   const blockedFile = path.join(cfg, 'blocked-paths.txt');
 
-  function blockedRoots() {
+  // The folders in the blocked list, without `~`.
+  function blockedFolders() {
     let text;
     try {
       text = fs.readFileSync(blockedFile, 'utf8');
@@ -62,7 +63,7 @@ function createPaths({ home = os.homedir(), configDir } = {}) {
     if (!p) return false;
     const rp = resolvePath(p);
     const plain = path.resolve(expand(p));
-    return blockedRoots().some((root) => {
+    return blockedFolders().some((root) => {
       if (sameOrInside(rp, root) || sameOrInside(plain, root)) return true;
       try {
         return sameOrInside(rp, fs.realpathSync.native(root));
@@ -81,7 +82,7 @@ function createPaths({ home = os.homedir(), configDir } = {}) {
     expand,
     resolvePath,
     sameOrInside,
-    blockedRoots,
+    blockedFolders,
     isBlocked,
   };
 }

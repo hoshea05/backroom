@@ -109,7 +109,7 @@ const followActions = {
     this.addReport(t.projectID, { id: t.id, kind, text: `Task [${shortId(t)}] “${t.title}” ${text}`, state: this.stateOf(t) });
   },
 
-  // A report is { id (of the task), kind 'progress' | 'stuck' | 'ended', text, changed, state }. Only
+  // A report is { id (of the task), kind 'progress' | 'stuck' | 'ended', text, pictures, state }. Only
   // the latest news about a task waits for Triage to be free.
   addReport(projectId, report) {
     const list = (this.reports.get(projectId) || []).filter((r) => r.id !== report.id || (r.kind === 'ended' && report.kind !== 'ended'));
@@ -120,7 +120,8 @@ const followActions = {
   // Triage has said something the owner did not ask for.
   spokeUp(projectId, text) {
     if (!visibleText(text)) return;
-    if (this.page === projectId && this.isTriage(this.selection)) return;
+    // Its chat is on screen on every page of the project, unless a thread has the whole window.
+    if (this.page === projectId && !this.threadFull) return;
     this.triageUnread.add(projectId);
     this.emitState();
   },

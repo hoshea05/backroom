@@ -12,6 +12,7 @@ const MOST_ITEMS = 12;
 const MOST_COMMITS = 8;
 const STATES_ZH = {
   waiting: '还没开始',
+  proHold: '等你选模型',
   working: '正在做',
   settingUp: '正在做',
   needsYou: '等你回答',

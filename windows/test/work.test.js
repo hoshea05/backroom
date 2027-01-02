@@ -160,7 +160,7 @@ test('auto mode: git commands that reach other tasks need the owner', async () =
   for (const c of risky) assert.ok(git.sharedRepoRisk(c), c);
   for (const c of fine) assert.equal(git.sharedRepoRisk(c), null, c);
   const task = { branch: 'backroom/x', repo: '/repo' };
-  const base = { project: '/repo', provider: providers.ollama(), home: '/home/me', keyStore: null };
+  const base = { project: '/repo', provider: providers.ollama(), paths: createPaths({ home: '/home/me' }), keyStore: null };
   assert.equal((await providers.autoJudge({ ...base, tool: 'Bash', input: { command: 'git stash' }, task })).allow, false);
   // The project's chat may write its setup and nothing else.
   const allowedFile = path.resolve('/x/draft.json');
@@ -179,7 +179,7 @@ test('thinking depth: a clear "high" counts, everything else is low', async () =
     },
   };
   const judge = (text) => providers.judgeDepth(text, providers.ollama(), null, deps);
-  assert.equal(await judge('why does it crash?'), 'high');
+  assert.equal(await judge('why does it crash?'), 'max');
   answer = 'no idea';
   assert.equal(await judge('why does it crash?'), 'low');
   assert.equal(await judge('ok'), 'low');
@@ -197,13 +197,13 @@ test('changes: comments become one message', () => {
 
 test('blocks: plans and handed out work are read and hidden', () => {
   const plan = 'I will do it.\n```backroom-plan\n{"parts":[{"title":" A ","files":["src/a.js"],"effort":"max"},{"title":""}]}\n```\nDone.';
-  assert.deepEqual(blocks.parsePlan(plan), [{ title: 'A', files: ['src/a.js'], done: '', effort: 'high' }]);
+  assert.deepEqual(blocks.parsePlan(plan), [{ title: 'A', files: ['src/a.js'], done: '', effort: 'max' }]);
   assert.equal(blocks.visibleText(plan), 'I will do it.\n\nDone.');
   assert.equal(blocks.visibleText('Text\n```backroom-plan\n{"parts":[{"ti'), 'Text');
   assert.equal(blocks.visibleText('```backroom-plan\nnot json\n```'), '```backroom-plan\nnot json\n```');
   const work = 'On it.\n```backroom-work\n{"tasks":[{"request":"Fix ```x``` now\\nplease","after":"B"},{"title":"no request"}],"messages":[{"task":"ab12cd","text":"hi"}],"notes":[" n "]}\n```';
   const w = blocks.parseWork(work);
-  assert.deepEqual(w.tasks, [{ title: 'Fix ```x``` now', request: 'Fix ```x``` now\nplease', role: null, about: null, after: ['B'] }]);
+  assert.deepEqual(w.tasks, [{ title: 'Fix ```x``` now', request: 'Fix ```x``` now\nplease', role: null, about: null, after: ['B'], model: 'auto', commit: null }]);
   assert.deepEqual([w.messages, w.notes], [[{ task: 'ab12cd', text: 'hi' }], ['n']]);
   assert.equal(blocks.visibleText(work), 'On it.');
   assert.equal(blocks.parseWork('nothing here'), null);

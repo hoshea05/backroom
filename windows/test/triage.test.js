@@ -8,7 +8,7 @@ const os = require('os');
 const path = require('path');
 
 const blocks = require('../src/blocks');
-const { selKey } = require('../src/store');
+const { GENERAL_ID, selKey } = require('../src/store');
 const { Day, applyChange, setDates, isSaid, timeRange, newItem, boardRows, shortItemId } = require('../src/board');
 const { open, waitFor, work, plan, PROJECT } = require('./fixtures/workspace');
 
@@ -44,10 +44,12 @@ test('board: only dates the owner has said', () => {
   applyChange(b, { item: '导出', remove: true }, null, HEARD);
   applyChange(b, { item: 'x1', done: true }, null, HEARD);
   assert.equal(b.items.length, 1, 'an unknown id adds nothing');
-  // A task is there by itself; it cannot be removed and only gets an entry for a date.
+  // A task is there by itself; it cannot be removed and only gets an entry for a date or a note.
   const task = { id: 'T1', title: 'Page' };
-  assert.equal(applyChange(b, { item: 'Page', note: 'x' }, task, HEARD), true);
+  assert.equal(applyChange(b, { item: 'Page', title: 'Page' }, task, HEARD), true);
   assert.equal(b.items.length, 1);
+  assert.equal(applyChange(b, { item: 'Page', note: 'x', due: '2027-01-01', said: '月底' }, task, HEARD), false);
+  assert.deepEqual([b.items[1].note, b.items[1].due], ['x', undefined], 'the note stays without the date');
   applyChange(b, { item: 'Page', due: '2027-01-01', said: '下周五前' }, task, HEARD);
   applyChange(b, { item: 'Page', remove: true }, task, HEARD);
   assert.equal(b.items[1].task, 'T1');
@@ -132,11 +134,14 @@ test('Triage gives out the work, speaks up by itself and keeps the board', async
   assert.equal(inChat('Left out last time'), 1);
   assert.equal(store.boardRefused.size, 0);
   await waitFor(() => inChat('waits for an answer') === 1 && inChat('Which direction?\n- Alpha: first way') === 1, 'the question');
+  // The chat stays in view beside the board, but not behind another project.
   store.select({ kind: 'board', projectId: PROJECT });
+  assert.equal(store.chatBeside().projectId, PROJECT);
+  store.newTask(GENERAL_ID);
   store.followPace.quiet = 1000;
   await waitFor(() => inChat('no sign of life') === 1, 'silence');
   await waitFor(() => store.triageUnread.has(PROJECT) && !chat.isThinking, 'something new');
-  assert.deepEqual([store.serializeState().triageUnread, store.projectState(PROJECT).state], [true, 'needsYou']);
+  assert.equal(store.projectState(PROJECT).state, 'needsYou');
   const column = Object.fromEntries(
     boardRows(store.board(PROJECT), store.serializeState().tasks).map((r) => [r.title, r.column])
   );

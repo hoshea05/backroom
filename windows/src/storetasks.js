@@ -10,14 +10,31 @@ const git = require('./worktree');
 const plans = require('./taskplan');
 const { commentMessage } = require('./changes');
 const { Job } = require('./proc');
-const { WorkLimit, asEffort, raisedThinking } = require('./models');
-const { STATE_LABELS, isOpen, workdir, taskState } = require('./taskstore');
+const { WorkLimit, asEffort } = require('./models');
+const { canUsePro, proCostRange, mainName, proName } = require('./modelchoice');
+const { STATE_LABELS, isOpen, workdir, taskState, roleLabel } = require('./taskstore');
+const { lastWords } = require('./storefollow');
+const pictures = require('./taskpictures');
 const { ClaudeSession } = require('./session');
 
 // A check may take this long.
 const CHECK_MS = 10 * 60 * 1000;
 
 const taskSel = (t) => ({ kind: 'task', projectId: t.projectID, id: t.id });
+
+// The first real line of a text, without Markdown marks. Code blocks are skipped.
+function oneLine(text, limit = 140) {
+  let fenced = false;
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    if (/^(```|~~~)/.test(raw.replace(/^[\s>]+/, ''))) {
+      fenced = !fenced;
+      continue;
+    }
+    const line = fenced ? '' : raw.replace(/^[\s#*>•`_-]+/, '').replace(/\*\*|__|[*`]/g, '').trim();
+    if (line) return line.length > limit ? line.slice(0, limit).trim() + '…' : line;
+  }
+  return '';
+}
 
 module.exports = {
   task(id) {
@@ -66,6 +83,83 @@ module.exports = {
     return !!this.selection && this.selKey(this.selection) === this.selKey(sel);
   },
 
+  planWaits(t) {
+    return t.plan ? plans.waitsFor(t.plan) : null;
+  },
+
+  // The latest thing the agent said, as one plain line; '' when there is none yet.
+  progressLine(t) {
+    const live = this.liveTaskSession(t);
+    const entry = this.progressOf(t.projectID).entries.find((e) => e.taskID === t.id);
+    for (const text of [live && lastWords(live), entry && entry.what, t.lastWords]) {
+      const line = oneLine(text);
+      if (line) return line;
+    }
+    const part = t.plan && t.plan.parts.length > 1 && plans.partOf(t.plan);
+    return part ? `Part ${t.plan.current + 1} of ${t.plan.parts.length}: ${oneLine(part.title)}` : '';
+  },
+
+  // How far a task at work is: its part, when it has several, and the latest it said.
+  rowLine(t) {
+    const line = this.progressLine(t);
+    const { plan } = t;
+    if (!plan || plan.parts.length < 2 || !plans.partOf(plan) || line.startsWith('Part ')) return line;
+    return `Part ${plan.current + 1} of ${plan.parts.length}${line ? ' · ' + line : ''}`;
+  },
+
+  // The line under a thread's title in the list: what it asks of the owner first, else how far it is.
+  threadLine(t, state) {
+    const line = () => this.progressLine(t);
+    switch (state) {
+      case 'waiting': {
+        const before = this.blockers(t).map((b) => `“${b.title}”`);
+        if (t.paused) return 'On hold, as you asked. Start it here, or tell Triage to go on.';
+        if (before.length) return `Starts after ${before.join(' and ')} is merged.`;
+        return this.ownerIsAway(t.projectID) ? 'Waits for you: nobody was here for a while.' : 'Starts when another thread has ended.';
+      }
+      case 'settingUp':
+        return 'Preparing its own copy of the code.';
+      case 'working': {
+        const role = this.activeRole(t);
+        const now = this.rowLine(t);
+        if (role !== (t.role || 'coder')) return `${roleLabel(role)} is looking at it${now ? ' · ' + now : '.'}`;
+        return now || 'Just started.';
+      }
+      case 'merged':
+        return `Merged into ${t.baseBranch}`;
+      case 'done':
+        return 'No files changed';
+      case 'discarded':
+        return 'Discarded';
+      case 'ready': {
+        // The buttons under it say how much changed.
+        const changes = this.taskChanges.get(t.id);
+        return this.planWaits(t) || line() || (changes && !changes.files.length ? 'No files changed.' : 'Its work is ready for you.');
+      }
+      case 'needsYou':
+        return 'It has a question for you.';
+      case 'proHold': {
+        const p = this.activeProvider;
+        const cost = proCostRange(p) ? `about ${proCostRange(p)} the cost of` : 'much dearer than';
+        return `Triage chose the Pro model (${proName(p)}), ${cost} ${mainName(p)}. Start it on Main, or allow Pro.`;
+      }
+      case 'interrupted':
+        return 'It was stopped in the middle of its work.';
+      case 'setupFailed':
+        return String(t.setupError || '').trim() || 'Setting it up failed.';
+      default:
+        return line();
+    }
+  },
+
+  // Whether the task is on the Pro model now or is pinned to it, which costs more.
+  onPro(t) {
+    const p = this.activeProvider;
+    if (!canUsePro(p)) return false;
+    const s = this.liveTaskSession(t);
+    return t.model === 'pro' || (!!s && s.shownTier(p) === 'pro');
+  },
+
   // What the window shows of a task.
   taskView(t) {
     const state = this.stateOf(t);
@@ -79,7 +173,13 @@ module.exports = {
       fromChat: !!t.fromChat,
       answered: !!t.answered,
       waitsFor: this.blockers(t).map((b) => b.title),
-      planWaits: plan ? plans.waitsFor(plan) : null,
+      planWaits: this.planWaits(t),
+      line: this.threadLine(t, state),
+      pending: state === 'needsYou' ? (this.liveTaskSession(t) || {}).pending || [] : [],
+      model: t.model || 'auto',
+      pro: this.onPro(t),
+      paused: !!t.paused,
+      commit: t.commit || '',
       role: this.activeRole(t),
       agentRole: t.role || 'coder',
       mergedCommit: t.mergedCommit || '',
@@ -96,7 +196,7 @@ module.exports = {
   // MARK: Creating
 
   // Records a task from the project's chat; it waits for its turn. Returns why it could not.
-  createTask(project, repo, { title, request, role, effort, thinking, base, after, taken }) {
+  createTask(project, repo, { title, request, role, effort, thinking, base, after, taken, model = 'auto', proHold = false, commit = null, images = [] }) {
     const noKey = this.missingKey();
     if (noKey) return noKey;
     const folder = this.taskStore.folder(project);
@@ -132,9 +232,15 @@ module.exports = {
       queued: true,
       after,
       turns: 0,
+      proHold,
     };
+    if (model !== 'auto') t.model = model;
+    if (commit) t.commit = commit;
+    const saved = pictures.savePictures(images, t, this.pictureFolder(project.id));
+    if (saved.length) Object.assign(t, { pictures: saved, request: request + pictures.mention(saved) });
     this.tasks = [...this.tasks, t];
     this.taskStore.save(this.tasks);
+    this.ensureTaskNumber(t);
     this.refreshTaskState(t.id);
     return null;
   },
@@ -170,6 +276,8 @@ module.exports = {
       .then((finish) => {
         this.taskSetups.delete(id);
         const now = this.task(id);
+        // Stopped, and told to go on before it had ended.
+        if (job.stopped && now && now.queued) this.startWaiting(now.projectID);
         if (!job.stopped && !this.destroyed && now && now.phase === 'setup') finish();
       });
   },
@@ -180,8 +288,10 @@ module.exports = {
     const s = this.taskSession(id);
     if (!s) return;
     if (skipped.length) s.note('Not copied because git does not ignore them: ' + skipped.join(', '));
-    const { request } = this.task(id);
-    if (!s.send(request, [], s.effort, this.activeProvider)) s.draft = request;
+    const t = this.task(id);
+    // Where they cannot be seen, their paths are still in the request.
+    const images = this.canSee(t.model, this.activeProvider) ? pictures.loadPictures(t.pictures, this.readPicture) : [];
+    if (!s.send(t.request, images, s.effort, this.activeProvider)) s.draft = t.request;
   },
 
   // The app is quitting: setup commands and checks must not go on without it.
@@ -207,6 +317,7 @@ module.exports = {
     s.role = t.role || 'coder';
     this.wire(s);
     s.effort = asEffort(last && this.sessionIndex.efforts()[last.id]) || asEffort(t.effort) || this.effort;
+    s.modelChoice = t.model || 'auto';
     // Chosen for a task that has no conversation yet.
     if (!last) s.restoreThinking(t.thinking || null);
     s.agentSetup = () => this.agentSetup(t.projectID, s.role);
@@ -219,6 +330,7 @@ module.exports = {
     s.onSessionID = (sid) => {
       this.sessionIndex.setEffort(sid, s.effort);
       this.sessionIndex.setThinking(sid, s.fixedThinking);
+      this.sessionIndex.setModelChoice(sid, s.modelChoice);
       if (this.task(id).conversations.some((c) => c.id === sid)) return;
       this.updateTask(id, (x) => ({ conversations: [...x.conversations, { id: sid, role: s.role, startedAt: Date.now() }] }));
     };
@@ -226,12 +338,15 @@ module.exports = {
       this.partTurnStarted(id);
       this.updateTask(id, (x) => ({ wasRunning: true, unread: false, turns: (x.turns || 0) + 1 }));
     };
-    s.onTurnEnd = () => {
+    s.onTurnEnd = ({ completed, selfStarted, answer }) => {
       this.updateTask(id, (x) => ({ wasRunning: false, unread: !this.isShown(taskSel(x)) }));
+      // Only its own last words of a turn that ended well, not those of a background turn.
+      if (completed && !selfStarted && answer) this.recordProgress(this.task(id), answer);
       this.refreshBalance();
       // After the session is done with the turn: a waiting message may start the next one.
       this.later(() => this.settlePart(id));
     };
+    this.attachSide(s, this.sideKeyOf.task(id));
     this.attach(s, taskSel(t));
     return s;
   },
@@ -248,7 +363,43 @@ module.exports = {
   },
 
   renameTask(id, title) {
-    if (String(title || '').trim()) this.updateTask(id, { title: title.trim() });
+    if (!String(title || '').trim()) return;
+    this.updateTask(id, { title: title.trim() });
+    if (this.task(id)) this.renameProgress(this.task(id));
+  },
+
+  // The task's model: a conversation at rest picks it up when it starts again, a turn that runs
+  // keeps its model.
+  setTaskModel(id, choice) {
+    const t = this.task(id);
+    if (!t || !isOpen(t) || (t.model || 'auto') === choice) return;
+    this.updateTask(id, { model: choice === 'auto' ? undefined : choice });
+    const s = this.liveTaskSession(t);
+    if (s) s.setModelChoice(choice, this.activeProvider);
+  },
+
+  // The owner answered Triage's wish to run a task on Pro. One that waits for another task starts when
+  // that is merged.
+  answerProHold(id, usePro) {
+    const t = this.task(id);
+    if (!t || !t.proHold) return;
+    this.updateTask(id, { proHold: false, ...(usePro ? {} : { model: 'main' }) });
+    this.ownerIsHere(t.projectID);
+    const now = this.task(id);
+    if (now && now.queued && !this.blockers(now).length) this.startNow(id);
+  },
+
+  // Stops what the task's agent or Backroom's own check is doing. What it did so far stays.
+  stopTask(id) {
+    const t = this.task(id);
+    const s = t && this.liveTaskSession(t);
+    if (s && s.isThinking) {
+      // Only helpers in the background are left: there is no turn to interrupt.
+      if (s.busy) s.interrupt();
+      else s.stop();
+    }
+    const job = this.partJobs.get(id);
+    if (job) job.stop();
   },
 
   // MARK: Closing and reopening
@@ -291,7 +442,8 @@ module.exports = {
       try {
         const branch = await git.close(t.worktree, { branch: t.branch, message: 'Unfinished work: ' + t.title, repo: t.repo });
         this.forgetWork(t);
-        this.updateTask(id, { phase: 'discarded', answered, branch, closedAt: Date.now(), wasRunning: false, unread: false, queued: false });
+        const closed = { closedAt: Date.now(), wasRunning: false, unread: false, queued: false, paused: false, proHold: false };
+        this.updateTask(id, { phase: 'discarded', answered, branch, ...closed });
         if (byOwner) this.ownerIsHere(t.projectID);
         else this.startWaiting(t.projectID);
       } catch (err) {
@@ -321,10 +473,13 @@ module.exports = {
     });
   },
 
-  // Takes a closed task off the list. Its branch and transcript stay.
+  // Takes a closed task off the list. Its transcript stays, and the branch of one that was not merged.
   forgetTask(id) {
     const t = this.task(id);
     if (!t || isOpen(t) || this.taskBusy.has(id)) return;
+    // What it did stays in the project's progress, under the title it has now.
+    this.renameProgress(t);
+    this.removeSides([this.sideKeyOf.task(id)]);
     this.tasks = this.tasks.filter((x) => x.id !== id);
     this.taskStates.delete(id);
     this.taskStore.save(this.tasks);
@@ -334,13 +489,14 @@ module.exports = {
 
   // MARK: Changes and merging
 
-  // Reads what the task changed. While the agent writes this can fail; the last answer stays.
+  // Reads what the task changed. null when git could not read it, e.g. while the agent writes; what
+  // was known stays.
   async loadChanges(id) {
     const t = this.task(id);
     if (!t || t.phase !== 'active' || !git.isWorktree(t.worktree)) return null;
     const now = await git.changes(t.worktree, { baseBranch: t.baseBranch, baseCommit: t.baseCommit }).catch(() => null);
     const still = this.task(id);
-    if (!now || !still || !isOpen(still)) return this.taskChanges.get(id) || null;
+    if (!now || !still || !isOpen(still)) return null;
     const before = this.taskChanges.get(id);
     this.taskChanges.set(id, now);
     const sum = (c) => c && [c.files.length, c.added, c.deleted].join();
@@ -363,8 +519,8 @@ module.exports = {
     return true;
   },
 
-  // Puts the task's work on its base branch as one commit and closes the task. The task's branch
-  // stays. Resolves with { merged }, { nothing }, { conflicts } or, when git cannot do it and both
+  // Puts the task's work on its base branch as one commit, closes the task and removes its folder and
+  // branch. A branch that may hold more stays, and the owner is told. Resolves with { merged }, { nothing }, { conflicts } or, when git cannot do it and both
   // sides were left alone, { error }.
   async mergeTask(id, message) {
     const t = this.task(id);
@@ -381,13 +537,39 @@ module.exports = {
       }
       if (!outcome.merged) return outcome;
       this.forgetWork(t);
+      pictures.removePictures(t.pictures);
       this.updateTask(id, { phase: 'merged', mergedCommit: outcome.merged, closedAt: Date.now(), wasRunning: false, unread: false });
       this.ownerIsHere(t.projectID);
-      await git.close(t.worktree, { branch: t.branch, message, repo: t.repo }).catch((err) => {
+      try {
+        await this.dropBranches(t, await git.close(t.worktree, { branch: t.branch, message, repo: t.repo }));
+      } catch (err) {
         this.notice(`The task is merged, but its folder could not be removed: ${t.worktree}\n\n${err.message}`);
-      });
+      }
       return outcome;
     });
+  },
+
+  // After a merge: the task's own branch goes, and the one `close` made for work that was on no branch.
+  // Any other branch the agent switched to is not the task's to delete.
+  async dropBranches(t, kept) {
+    const own = new Set([t.branch, ...(kept.startsWith(t.branch + '-saved-') ? [kept] : [])]);
+    const problems = [];
+    for (const branch of own) {
+      if (this.tasks.some((x) => isOpen(x) && x.baseBranch === branch) || !(await git.branchExists(branch, t.repo))) continue;
+      await git.deleteBranch(branch, t.baseBranch, t.repo).catch((err) => problems.push(`${branch}: ${err.message}`));
+    }
+    if (problems.length) this.notice('The task is merged, but its branch was kept.\n\n' + problems.join('\n\n'));
+  },
+
+  // One click: merges under the task's title. A conflict goes back to the agent, which combines both
+  // sides.
+  async mergeNow(id) {
+    const t = this.task(id);
+    if (!t) return;
+    const { error, nothing, conflicts } = await this.mergeTask(id, t.commit || t.title);
+    if (error) this.notice(error);
+    if (nothing) this.notice(`${t.baseBranch} already has everything “${t.title}” changed. You can discard it.`);
+    if (conflicts) this.resolveConflicts(id, conflicts);
   },
 
   // Lets the agent combine both sides on the task's own branch; the owner merges again afterwards.
@@ -413,7 +595,8 @@ module.exports = {
   },
 
   chatLimit() {
-    return new WorkLimit({ minutes: this.prefs.get('partMinutes'), lines: this.prefs.get('partLines'), agents: this.prefs.get('partAgents') });
+    const [minutes, lines, quietMinutes, agents] = ['partMinutes', 'partLines', 'aloneMinutes', 'partAgents'].map((k) => this.prefs.get(k));
+    return new WorkLimit({ minutes, lines, quietMinutes, agents });
   },
 
   // With a stop after every part, only a small change is fine without a plan.
@@ -541,6 +724,9 @@ module.exports = {
     else if (outcome.kind === 'wrappedUp') r.stopped = 'it got close to the limit';
     else if (looked) r.stopped = null;
     const plan = { ...before, asked: false, result: r, state: 'review' };
+    // What the agent said about the work stays with the part.
+    const summary = looked && lastWords(s).slice(0, 1200);
+    if (summary) plan.parts = plan.parts.map((p, i) => (i === plan.current ? { ...p, summary } : p));
     if (looked && r.check) plan.failures = r.check.ok ? 0 : plan.failures + 1;
 
     const onTrack = looked && plan.failures < 2 && this.mayGoOn(s);
@@ -558,7 +744,7 @@ module.exports = {
     // One try to repair it, with more thought, if there is time left.
     const time = this.partLimit(id).used(s.stretchSeconds, s.stretchLines) < 0.8;
     if (looked && !r.stopped && r.check && !r.check.ok && plan.failures === 1 && time) {
-      if (reply(plans.fixMessage(r.check), 'same', {}, raisedThinking(plans.partOf(plan).effort))) return;
+      if (reply(plans.fixMessage(r.check), 'same', {}, 'max')) return;
     }
     const fine = !r.stopped && (!r.check || r.check.ok);
     if (onTrack && fine && r.outside.length && !plan.explained) {

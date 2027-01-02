@@ -84,7 +84,7 @@ test('costs: every charge is one record', (t) => {
   const dir = folder(t);
   const log = new TurnLog(dir);
   let changes = 0;
-  log.onChange = () => (changes += 1);
+  log.listeners.add(() => (changes += 1));
   assert.equal(log.began(), null);
   const usage = { 'deepseek-flash[1m]': { inputTokens: 1000000, cacheReadInputTokens: 0, outputTokens: 0 } };
   const deepSeek = providers.deepSeek();

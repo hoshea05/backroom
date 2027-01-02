@@ -3,16 +3,16 @@
 // slash commands. Mirrors Sources/Backroom/Models.swift, AutoCompact.swift, Composer.swift.
 
 const { planRules } = require('./blocks');
+const { switchingRules } = require('./modelchoice');
 
 // How deep the model thinks. DeepSeek knows these three; it takes "medium" for "high".
 const THINKING = ['low', 'high', 'max'];
+// What work gets unless it is judged hard, which gets "max". High is only for who picks it: in a small
+// test (2027-01-01) it cost more than Low and solved no more.
+const USUAL = 'low';
 
 function asThinking(v) {
   return THINKING.includes(v) ? v : null;
-}
-
-function raisedThinking(v) {
-  return v === 'low' ? 'high' : 'max';
 }
 
 // When Claude hands back to the owner. How deep it thinks is a separate choice, automatic by default.
@@ -43,9 +43,11 @@ function getEffort(raw) {
 
 // How long one stretch of work may get before Claude has to hand back.
 class WorkLimit {
-  constructor({ minutes = 8, lines = 150, agents = 1, wrapUp } = {}) {
+  constructor({ minutes = 8, lines = 400, quietMinutes = 30, agents = 1, wrapUp } = {}) {
     this.minutes = minutes;
     this.lines = lines;
+    // How long it may read, build or test without changing a file: there is nothing to check yet.
+    this.quietMinutes = quietMinutes;
     // Sub-agents it may start; each one reads the files again and costs accordingly.
     this.agents = agents;
     // What Claude is told shortly before the limit.
@@ -54,18 +56,23 @@ class WorkLimit {
       'Time for a stop, set by Backroom. Finish the step you are in, leave the code in a working state, and end your turn with at most 4 lines: what you did, what is left, what you are unsure about. Do not start anything new.';
   }
 
-  // Time or lines used, as a share of what is allowed.
-  used(seconds, lines) {
-    return Math.max(seconds / (this.minutes * 60), lines / this.lines);
+  time(lines) {
+    return lines === 0 ? Math.max(this.minutes, this.quietMinutes) : this.minutes;
   }
 
-  reason(seconds) {
-    return seconds >= this.minutes * 60 ? `it took longer than ${this.minutes} minutes` : `it changed more than ${this.lines} lines`;
+  // Time or lines used, as a share of what is allowed.
+  used(seconds, lines) {
+    return Math.max(seconds / (this.time(lines) * 60), lines / this.lines);
+  }
+
+  reason(seconds, lines) {
+    return seconds >= this.time(lines) * 60 ? `it took longer than ${this.time(lines)} minutes` : `it changed more than ${this.lines} lines`;
   }
 }
 
-// Appended to Claude Code's system prompt. Subagents default to the fast model.
-function protocolText(effort, { inTask = false, limit = new WorkLimit() } = {}) {
+// Appended to Claude Code's system prompt. Subagents default to the fast model. With `provider`
+// (only when the owner chose Pro) the agent also learns how to move between the two models.
+function protocolText(effort, { inTask = false, limit = new WorkLimit(), provider = null, tier = 'main' } = {}) {
   const natural = getEffort(effort).raw === 'natural';
   const asking = natural
     ? `HOW YOU WORK (set by the owner in the Backroom app). Be like a capable colleague:
@@ -74,7 +81,7 @@ function protocolText(effort, { inTask = false, limit = new WorkLimit() } = {}) 
 - Ask when the answer changes the result and you cannot find it yourself: approaches with really different outcomes, an
   unclear goal, or something very complex or hard to take back. Ask once, with the AskUserQuestion tool: 2-4 concrete
   options, recommended first, each with its trade-off.
-- Do not run in the wrong direction for long. After about ${limit.minutes} minutes or ${limit.lines} changed lines Backroom asks you
+- Do not run in the wrong direction for long. After about ${limit.minutes} minutes of changing files, or ${limit.lines} changed lines, Backroom asks you
   to stop and check yourself. If you notice earlier that something does not fit, stop and say so.`
     : `HOW YOU WORK (set by the owner in the Backroom app). The owner wants to see every part before the next one:
 - Work in small parts of at most ${limit.minutes} minutes and ${limit.lines} changed lines. After a part, stop and hand back.
@@ -95,10 +102,12 @@ function protocolText(effort, { inTask = false, limit = new WorkLimit() } = {}) 
   reading and searching yourself. They default to the fast model. The owner asks you to start one with effort "high" for a
   single hard question, such as a bug whose cause is unclear. Reviewer subagents get the diff and the relevant rules
   and report only concrete problems, each with file and line.`;
-  if (inTask) return common + '\n\n' + planRules(!natural);
+  const switching = provider ? switchingRules(provider, tier) : '';
+  const full = switching ? common + '\n\n' + switching : common;
+  if (inTask) return full + '\n\n' + planRules(!natural);
   return natural
-    ? common
-    : common +
+    ? full
+    : full +
         `
 
 - For work that needs more than one part, first list the parts and wait for the owner's go. Then do one part at a time.
@@ -274,8 +283,8 @@ const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 
 module.exports = {
   THINKING,
+  USUAL,
   asThinking,
-  raisedThinking,
   WorkLimit,
   protocolText,
   asEffort,

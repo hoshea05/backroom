@@ -60,6 +60,33 @@ function parseChanges(numstat, patch) {
   return { files, added: sum('added'), deleted: sum('deleted') };
 }
 
+const SIGNS = { same: '  ', added: '+ ', removed: '- ' };
+
+// The changes as text, for Triage: every file with its lines, cut where it gets long.
+function excerpt(changes, { perFile = 4000, total = 14000 } = {}) {
+  let out = '';
+  const left = [];
+  for (const f of changes.files) {
+    if (out.length >= total) {
+      left.push(f.path);
+      continue;
+    }
+    const room = Math.min(perFile, total - out.length);
+    let body = '';
+    let { cut } = f;
+    for (const l of f.lines) {
+      const line = l.kind === 'gap' ? '  …' : SIGNS[l.kind] + l.text;
+      if (body.length + line.length >= room) {
+        cut = true;
+        break;
+      }
+      body += line + '\n';
+    }
+    out += `=== ${f.path} (${f.status}, +${f.added} -${f.deleted})\n${body}${cut ? '(cut here; read the rest yourself)\n' : ''}`;
+  }
+  return out + (left.length ? 'Not shown, read them yourself: ' + left.join(', ') : '');
+}
+
 // The owner's remarks on single lines, as one message for the agent.
 // A remark is { path, line, removed, code, text }; removed = the line is in the old version only.
 function commentMessage(comments) {
@@ -74,4 +101,4 @@ function commentMessage(comments) {
   );
 }
 
-module.exports = { LINE_LIMIT, parseChanges, commentMessage };
+module.exports = { LINE_LIMIT, parseChanges, excerpt, commentMessage };

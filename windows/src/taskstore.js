@@ -13,15 +13,20 @@
 //   and for tasks the project's chat handed out: fromChat, queued (not started yet), after (ids
 //   that have to be closed first), turns, reported (the turn the chat was last told about),
 //   sentBack (by the chat, without the owner), lastWords, answered (closed with an answer instead
-//   of changes: nothing was thrown away).
+//   of changes: nothing was thrown away), model ('main' or 'pro' when it is not Auto), proHold
+//   (Triage chose Pro, which waits for the owner's yes), pictures (the owner's, that came with the
+//   request), commit (the line for the history when it is merged), paused (the owner wants it to
+//   wait although it could start).
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { readJson, writeJson } = require('./jsonfile');
 
 const STATE_LABELS = {
   waiting: 'Next',
+  proHold: 'Allow Pro?',
   settingUp: 'Setting up',
   setupFailed: 'Setup failed',
   working: 'Working',
@@ -31,6 +36,13 @@ const STATE_LABELS = {
   discarded: 'Discarded',
   done: 'Done',
   merged: 'Merged',
+};
+
+// How open tasks are grouped in the list of threads, on the board and on the project's page. A
+// finished task has no lane.
+const LANE_OF = {
+  ...{ needsYou: 'needsYou', proHold: 'needsYou', interrupted: 'needsYou', setupFailed: 'needsYou', ready: 'needsYou' },
+  ...{ working: 'working', settingUp: 'working', waiting: 'next' },
 };
 
 const isOpen = (t) => t.phase === 'setup' || t.phase === 'active';
@@ -49,11 +61,11 @@ function roleLabel(role) {
   return words.slice(0, 1).toUpperCase() + words.slice(1);
 }
 
-// What the sidebar and the task header show. Derived from the record and the live conversation.
+// What the list of threads and the task header show. Derived from the record and the live conversation.
 function taskState(t, { working, waiting }) {
   if (t.phase === 'discarded') return t.answered ? 'done' : 'discarded';
   if (t.phase === 'merged') return 'merged';
-  if (t.phase === 'setup') return t.queued ? 'waiting' : t.setupError ? 'setupFailed' : 'settingUp';
+  if (t.phase === 'setup') return t.proHold ? 'proHold' : t.queued ? 'waiting' : t.setupError ? 'setupFailed' : 'settingUp';
   if (waiting) return 'needsYou';
   if (working) return 'working';
   return t.wasRunning ? 'interrupted' : 'ready';
@@ -111,7 +123,11 @@ function taskPrompt(t) {
 - The owner's own checkout is ${t.repo}. Do not change anything in it.
 - Stay on your branch. You may commit there. Do not merge into ${t.baseBranch}, push, delete or move branches,
   or use git stash or git worktree: the repository is shared, and the owner decides when to merge.
-- Files that git ignores (dependencies, build output, local settings) may be missing here; set them up in this folder.`;
+- Files that git ignores (dependencies, build output, local settings) may be missing here; set them up in this folder.
+- When your work changes something that can be seen, look at the result before you say it is done: run it or draw the view, save a
+  picture in ${os.tmpdir()}, open it with Read, and compare it with what was asked and with the owner's pictures. Do not take over the owner's
+  screen, mouse or windows for that. Name the picture's full path in your last message. If you could not look at it, say so first.
+- When you finish the task, end your last message with a short summary of what you did; Backroom records it in the project's Progress.`;
 }
 
-module.exports = { TaskStore, STATE_LABELS, isOpen, workdir, shortId, slugName, roleLabel, taskState, taskPrompt };
+module.exports = { TaskStore, STATE_LABELS, LANE_OF, isOpen, workdir, shortId, slugName, roleLabel, taskState, taskPrompt };

@@ -24,11 +24,13 @@ function record(obj) {
 }
 
 // FAKE_REPLIES names a JSON file with [{ match, write: { file: text }, say, wait, events, then }]:
-// the first rule whose `match` is in the message answers it. `then` goes on after `ms`, or once the
+// the first rule whose `match` is in the message answers it, apart from what Backroom tells the agent
+// and the owner's words it passes on. `then` goes on after `ms`, or once the
 // file `until` exists: { ms, until, say, write, then }.
 function rule(text) {
   if (!process.env.FAKE_REPLIES) return null;
-  return JSON.parse(fs.readFileSync(process.env.FAKE_REPLIES, 'utf8')).find((r) => text.includes(r.match)) || null;
+  const own = text.replace(/<backroom-hint>[\s\S]*?<\/backroom-hint>/g, '').replace(/^> .*$/gm, '');
+  return JSON.parse(fs.readFileSync(process.env.FAKE_REPLIES, 'utf8')).find((r) => own.includes(r.match)) || null;
 }
 const resumed = process.argv[process.argv.indexOf('--resume') + 1];
 let sessionId = process.env.FAKE_SESSION_ID === 'random' ? (process.argv.includes('--resume') ? resumed : require('crypto').randomUUID()) : process.env.FAKE_SESSION_ID || '11111111-2222-3333-4444-555555555555';
@@ -50,7 +52,7 @@ function handleUser(content) {
       JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), text, envKey: process.env.ANTHROPIC_API_KEY || '' }) + '\n'
     );
   }
-  if (text === '/compact') {
+  if (/^\/compact(\s|$)/.test(text)) {
     out({ type: 'system', subtype: 'compact_boundary', compact_metadata: { pre_tokens: 120000, post_tokens: 20000 } });
     out({ type: 'result', subtype: 'success', is_error: false, modelUsage: { 'deepseek-flash[1m]': { inputTokens: 100, cacheReadInputTokens: 200, outputTokens: 50, contextWindow: 1000000 } } });
     return;

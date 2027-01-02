@@ -4,7 +4,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { Month, isHelper } = require('./turnlog');
+const { Month, isHelper, costOf } = require('./turnlog');
 const { readExport, loadBill, saveBill, keysOf, checkBill } = require('./bill');
 const { weekReport, weekOf } = require('./weekreport');
 const { Day } = require('./board');
@@ -42,6 +42,39 @@ module.exports = {
       const title = titles.get(r.session) || 'Deleted conversation';
       return project ? `${project}: ${title}` : title;
     };
+  },
+
+  // What the last seven days cost, and the threads that cost the most: { total, top: [{ title,
+  // project, place, cost }] }. `place` is a selection, { chat: project id }, or null when it cannot be
+  // opened.
+  usageWeek(most = 5) {
+    const now = Date.now();
+    const tasks = new Map(this.tasks.flatMap((t) => t.conversations.map((c) => [c.id, t])));
+    const items = new Map();
+    let total = 0;
+    for (const r of this.turnLog.between(now - 7 * 86400000, now + 60000)) {
+      const cost = costOf(r);
+      const item = this.chargedTo(r, tasks.get(r.session));
+      if (!items.has(item.id)) items.set(item.id, { ...item, cost: 0 });
+      items.get(item.id).cost += cost;
+      total += cost;
+    }
+    const top = [...items.values()].filter((i) => i.cost > 0).sort((a, b) => b.cost - a.cost || (a.id < b.id ? -1 : 1));
+    return { total, top: top.slice(0, most) };
+  },
+
+  chargedTo(r, task) {
+    if (r.kind === 'incognito') return { id: 'incognito', title: 'Incognito sessions', project: null, place: null };
+    const p = this.project(r.project);
+    const project = p && p.name;
+    if (task) return { id: task.id, title: task.title, project, place: { kind: 'task', projectId: task.projectID, id: task.id } };
+    if (!r.session) return { id: 'other', title: 'Backroom’s own small calls', project: null, place: null };
+    const owner = this.projects.find((x) => x.triageSession === r.session);
+    if (owner) return { id: 'triage' + owner.id, title: `Triage, ${owner.name}`, project: owner.name, place: { chat: owner.id } };
+    const s = p && (this.sessionLists[p.id] || []).find((x) => x.id === r.session);
+    if (s) return { id: s.id, title: s.title, project, place: { kind: 'session', projectId: p.id, id: s.id } };
+    // Gone: together, by project.
+    return { id: 'past' + (p ? p.id : ''), title: p ? `Other conversations, ${project}` : 'Other conversations', project, place: null };
   },
 
   // Returns the months the export is about; throws the reason when it cannot be used.

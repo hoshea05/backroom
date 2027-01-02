@@ -15,28 +15,39 @@ function readJson(file, fallback) {
   }
 }
 
-// The same for lists that are written back as a whole: a file that cannot be read is kept aside
-// first, or the next save would replace it.
+// The same for files that are written back as a whole: one that cannot be read is kept aside first,
+// or the next save would replace it.
 function readSaved(file, fallback) {
+  return readChecked(file, (d) => Array.isArray(d) === Array.isArray(fallback)).data || fallback;
+}
+
+// { data }, or { data: null, unreadable: { path: where the file is now, moved } } when there is one
+// that cannot be read; { data: null } without a file. `fits` says whether the data can be used.
+function readChecked(file, fits = () => true) {
   let text;
   try {
     text = fs.readFileSync(file, 'utf8');
   } catch (err) {
-    if (err.code !== 'ENOENT') setAside(file);
-    return fallback;
+    return err.code === 'ENOENT' ? { data: null } : { data: null, unreadable: setAside(file) };
   }
   try {
-    const d = JSON.parse(text);
-    if (d && typeof d === 'object' && Array.isArray(d) === Array.isArray(fallback)) return d;
+    const data = JSON.parse(text.replace(/^\uFEFF/, ''));
+    if (data && typeof data === 'object' && fits(data)) return { data };
   } catch {}
-  setAside(file);
-  return fallback;
+  return { data: null, unreadable: setAside(file) };
 }
 
+// Moves a file out of the way, under a name that is not taken yet.
 function setAside(file) {
+  const stem = `${file}.unreadable-${Math.floor(Date.now() / 1000)}`;
+  let backup = stem;
+  for (let n = 1; fs.existsSync(backup); n += 1) backup = `${stem}-${n}`;
   try {
-    fs.renameSync(file, `${file}.unreadable-${Math.floor(Date.now() / 1000)}`);
-  } catch {}
+    fs.renameSync(file, backup);
+    return { path: backup, moved: true };
+  } catch {
+    return { path: file, moved: false };
+  }
 }
 
 // True when the file was written.
@@ -64,4 +75,4 @@ function writeJson(file, data, { indent, mode } = {}) {
   }
 }
 
-module.exports = { readSaved, readJson, writeJson };
+module.exports = { readSaved, readChecked, readJson, writeJson };
