@@ -168,9 +168,11 @@ extension ClaudeSession {
         }
         let start = [openSince, began].compactMap { $0 }.min() ?? Date()
         // A sub-agent that goes on in the background is counted in the next result.
-        openSince = bgTasks.contains { $0.role != nil } ? Date() : nil
+        let goesOn = bgTasks.contains { $0.role != nil }
+        openSince = goesOn ? Date() : nil
+        let worked = clock.take(goesOn: goesOn || busy)
         costCNY += provider.charge(new, for: ChargeSource(kind: incognito == nil ? .turn : .incognito, start: start,
-                                                          project: project.id, session: incognito == nil ? sessionID : nil))
+                                                          project: project.id, session: incognito == nil ? sessionID : nil, worked: worked))
         for delta in new.values {
             tokensIn += (delta["inputTokens"] as? Double) ?? 0
             tokensCached += (delta["cacheReadInputTokens"] as? Double) ?? 0

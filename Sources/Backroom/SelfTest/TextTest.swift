@@ -84,16 +84,28 @@ extension SelfTest {
             return TurnRecord(start: end.addingTimeInterval(-minutes * 60), end: end, kind: .turn, provider: "x", deepSeek: deepSeek,
                               use: [.init(model: "m", out: 1, cost: cost)])
         }
-        let quiet = (1...9).map { spent(1, hoursAgo: Double($0) * 5 + 0.5) } + [spent(11, hoursAgo: 60.5)]
+        // Ten hours of work at ¥2 an hour, in pieces of 10 minutes that are 5 hours apart.
+        let quiet = (1...60).map { spent(1.0 / 3, hoursAgo: Double($0) * 5) }
         let calm = Outlook(quiet, now: now)
-        check("the balance counts hours of work", calm?.average == 2 && calm?.dearest == 11 && calm?.current == nil, "\(String(describing: calm))")
-        check("as a range from busy to average", calm?.text(balance: 40)?.short == "≈ 20–40 h of work" || calm?.text(balance: 40)?.short == "≈ 20 h of work",
-              calm?.text(balance: 40)?.short ?? "nil")
-        let burst = Outlook(quiet + [spent(10, hoursAgo: 0.1)], now: now)
+        check("only time at work counts, however it is spread", abs((calm?.average ?? 0) - 2) < 0.001 && abs((calm?.dearest ?? 0) - 2) < 0.001
+              && calm?.text(balance: 40)?.short == "≈ 20 h of work", "\(String(describing: calm))")
+        let later = Outlook(quiet, now: now.addingTimeInterval(86400))
+        check("a day without work changes nothing", later == calm && later != nil, "\(String(describing: later))")
+        let burst = Outlook(quiet + [spent(10, hoursAgo: 0.1, minutes: 30)], now: now)
         check("a burst counts by its own speed", abs((burst?.current ?? 0) - 20) < 0.001 && burst?.text(balance: 30)?.short == "≈ 1.5 h at this speed"
               && burst?.text(balance: 30)?.low == true && burst?.text(balance: 10)?.short == "≈ 30 min at this speed", "\(String(describing: burst))")
-        let spread = Outlook((1...5).map { spent(3, hoursAgo: Double($0) * 10, minutes: 180) }, now: now)
-        check("a long turn is spread over its hours", abs((spread?.average ?? 0) - 1) < 0.35 && spread?.current == nil, "\(String(describing: spread))")
+        let rested = Outlook(quiet + [spent(10, hoursAgo: 4, minutes: 30)], now: now)
+        check("and keeps it while nothing is at work", abs((rested?.current ?? 0) - 20) < 0.001, "\(String(describing: rested))")
+        let busy = Outlook(quiet + [spent(11, hoursAgo: 48.5, minutes: 60)], now: now)
+        check("one dear hour is the dearest, not the usual", (busy?.dearest ?? 0) > 5 && (busy?.average ?? 9) < 3.2, "\(String(describing: busy))")
+        let both = Outlook((1...4).flatMap { [spent(3, hoursAgo: Double($0) * 10, minutes: 60), spent(3, hoursAgo: Double($0) * 10, minutes: 60)] }, now: now)
+        check("agents at work together share the clock", abs((both?.average ?? 0) - 6) < 0.001, "\(String(describing: both))")
+        var clock = WorkClock()
+        func at(_ s: Double) -> Date { now.addingTimeInterval(s) }
+        clock.start(at(0)); clock.ask(at(60)); clock.answer(at(4000)); clock.stop(at(4030)); clock.start(at(90_000))
+        check("waiting for an answer and being stopped do not count", clock.take(goesOn: false, at(90_010)) == 100 && clock.take(goesOn: false, at(99_000)) == 0)
+        let waited = TurnRecord(start: at(-7200), end: now, kind: .turn, provider: "x", deepSeek: true, use: [], worked: 90)
+        check("the record says so", waited.working == 90 && spent(1, hoursAgo: 1).working == 600)
         check("other providers and single turns say nothing", Outlook([spent(5, hoursAgo: 3)], now: now) == nil
               && Outlook((1...9).map { spent(1, hoursAgo: Double($0) * 5, deepSeek: false) }, now: now) == nil
               && calm?.text(balance: 0) == nil)

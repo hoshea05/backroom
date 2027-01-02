@@ -5,6 +5,10 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Fixed
+- How long the balance lasts counts only the time an agent is really at work. An hour with five minutes of work used to count as a whole hour,
+  and a pause after a dear stretch made the speed drop, so it promised too much. Waiting for your answer does not count either. A click on
+  the balance says what the number means.
 
 ## [0.5.5] - 2027-01-02
 ### Changed

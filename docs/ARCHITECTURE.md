@@ -63,7 +63,7 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   re-joins `parentUuid` links over dropped lines, and replaces block types the DeepSeek
   endpoint rejects (e.g. `tool_reference`) with a text note.
 - `SettingsView.swift`: General and Providers tabs.
-- `Outlook.swift`: how long the balance lasts, in hours of work, from `TurnLog`'s last 14 days: a range from a busy hour to an average one, or the speed of the last 30 minutes when that is faster. `OutlookModel.shared.text(balance:)` is what views show.
+- `Outlook.swift`: how long the balance lasts, in hours of work, from `TurnLog`'s last 14 days: a range from a busy hour to an average one, or the speed of the last 30 minutes of work when that is faster. Only time at work counts (`TurnRecord.worked`, measured by `WorkClock`), so idle time changes nothing; turns at the same time share the clock. `OutlookModel.shared.text(balance:)` is what views show.
 - `TurnLog.swift`: every charge as one line in `~/.claude-ds/backroom-turns/<month>.jsonl`: time, kind, project and session id,
   tokens per model, cost; no text. `Bill.swift`: reads DeepSeek's export (`amount-*.csv` and `cost-*.csv`, one row per hour, model
   and key; no single requests), keeps it as `bill-<month>.json` beside it, and `BillCheck` compares both. A turn's `start` to

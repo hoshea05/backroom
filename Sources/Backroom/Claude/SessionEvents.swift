@@ -299,6 +299,8 @@ extension ClaudeSession {
             addCost(o, began: began)
             let w = mu.values.compactMap { $0["contextWindow"] as? Int }.max() ?? 0
             if w > 0 { contextWindow = w }
+        } else if !busy {
+            clock.stop()
         }
         Self.markDock("✓")
         var paused = false

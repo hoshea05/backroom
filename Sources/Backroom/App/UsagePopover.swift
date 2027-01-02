@@ -38,6 +38,9 @@ struct UsagePopover: View {
                                 .help(left.detail)
                         }
                     }
+                    if let left {
+                        Text(left.note).ui(11).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).help(left.detail)
+                    }
                 }
             }
             if let session = store.usageSession {

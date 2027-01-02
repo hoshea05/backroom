@@ -30,7 +30,14 @@ struct TurnRecord: Codable, Identifiable, Equatable {
     let provider: String
     let deepSeek: Bool
     let use: [Use]
+    /// Seconds an agent was really at work in it, without waiting for the owner; nil in older records.
+    var worked: Double?
 
+    /// The same for `Outlook`, never nothing: dividing by it has to work.
+    var working: Double {
+        let length = max(end.timeIntervalSince(start), 0)
+        return max(min(worked ?? length, length), 1)
+    }
     var cost: Double { use.reduce(0) { $0 + $1.cost } }
     var tokens: Double { use.reduce(0) { $0 + $1.tokens } }
 }
@@ -41,6 +48,8 @@ struct ChargeSource {
     var start = Date()
     var project: UUID?
     var session: String?
+    /// See `TurnRecord.worked`.
+    var worked: Double?
 }
 
 /// Every charge on a line of its own, one file per month of DeepSeek's bill (Beijing time).
