@@ -310,7 +310,7 @@ extension SelfTest {
             let now = Date()
             func spent(_ cost: Double, _ session: String?, hoursAgo: Double, kind: TurnRecord.Kind = .turn) -> TurnRecord {
                 let end = now.addingTimeInterval(-hoursAgo * 3600)
-                return TurnRecord(start: end.addingTimeInterval(-600), end: end, kind: kind, project: id, session: session, provider: "DeepSeek", deepSeek: true,
+                return TurnRecord(start: end.addingTimeInterval(-2400), end: end, kind: kind, project: id, session: session, provider: "DeepSeek", deepSeek: true,
                                   use: [.init(model: "deepseek-flash", miss: 40_000, hit: 900_000, out: 12_000, cost: cost)])
             }
             @MainActor func conversation(_ title: String) -> String? { named(title)?.conversations.last?.id }

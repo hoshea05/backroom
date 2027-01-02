@@ -78,7 +78,7 @@ struct Provider: Identifiable, Codable, Hashable {
         }.filter { $0.tokens > 0 }
         let deepSeek = baseURL.contains("api.deepseek.com")
         let record = TurnRecord(start: min(source.start, now), end: now, kind: source.kind, project: source.project,
-                                session: source.session, provider: name, deepSeek: deepSeek, use: use)
+                                session: source.session, provider: name, deepSeek: deepSeek, use: use, worked: source.worked)
         TurnLog.add(record)
         return record.cost
     }

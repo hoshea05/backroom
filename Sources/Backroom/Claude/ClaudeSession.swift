@@ -69,7 +69,13 @@ final class ClaudeSession: ObservableObject {
     }
     /// Fires after `items` changed (the chat uses it to follow a streaming reply).
     let itemsDidChange = PassthroughSubject<Void, Never>()
-    @Published var pending: [PermissionRequest] = []
+    @Published var pending: [PermissionRequest] = [] {
+        didSet {
+            if oldValue.isEmpty, !pending.isEmpty { clock.ask() } else if !oldValue.isEmpty, pending.isEmpty { clock.answer() }
+        }
+    }
+    /// How long it was really at work since the last charge.
+    var clock = WorkClock()
     @Published var queue: [QueuedMessage] = []
     /// A waiting message was taken out before Claude read it.
     var onUnqueued: ((String) -> Void)?
@@ -544,6 +550,7 @@ final class ClaudeSession: ObservableObject {
         openSince = openSince ?? turnStart
         turnStart = nil
         pending.removeAll()
+        clock.stop()
         judging.removeAll()
         flushStreamItems()
         streamMid = nil
@@ -764,6 +771,7 @@ final class ClaudeSession: ObservableObject {
         busy = true
         turnSelfStarted = selfStarted
         turnStart = Date()
+        clock.start()
         turnFirstItem = items.count
         lastUsed = Date()
         stepIDs = []
