@@ -48,23 +48,29 @@ windows/
     jsonfile.js      read/write small JSON files (through a temp file; unreadable ones are kept aside)
     prefs.js         settings of the app
     models.js        effort, permission modes, prices, auto-compact, questions, slash commands
-    providers.js     ProviderStore, KeyStore, Balance, small provider calls (titles, Auto checks, depth, hand-off)
+    modelchoice.js   which model a conversation runs on: main, or Pro where the owner chose it, and switching on the way
+    autojudge.js     Auto mode: what runs without asking; keys, blocked folders and `.git` always go to the owner
+    layout.js        widths of the chat and the panel, and where a dragged tab lands (also loaded by the window)
+    providers.js     ProviderStore, KeyStore, Balance, small provider calls (titles, depth, hand-off)
     proc.js          starting claude and other programs, ending them with their children; what this Claude Code can do
     sessions.js      SessionIndex (list, replay history, excerpt/tail, rename, trash)
     claudeimport.js  ClaudeImport (config links/junctions, conversation assignment, copyForResume)
     session.js       ClaudeSession: one `claude` process over stream-json, approvals, waiting messages, side chat
     sessionview.js   paces session pushes to the window; sends only the changed tail of the items
     coordinator.js   what Triage is told: its prompt, and how news about a task is worded
-    board.js         the board: items, dates the owner has said, timeline, rows (also loaded by the window)
+    board.js         the board: items, dates the owner has said, timeline, columns, card numbers (also loaded by the window)
     incognito.js     conversations that leave nothing behind
     tools.js         tool rows, headlines, grouping (also loaded by the window, so no Node modules in it)
     blocks.js        the blocks the chat and the agents answer with: work, plan, setup (also loaded by the window)
     worktree.js      git: a task's own copy, merging, undo
     changes.js       a task's changes as files and lines
     team.js          the project's setup and the instructions of each role
+    setupdiff.js     what a suggested setup changes in the one in use (also loaded by the window)
     taskplan.js      a task's plan, part by part
     taskstore.js     tasks on disk and their states
-    usage.js, usagemeter.js   spend per day, what one turn cost
+    taskpictures.js  the owner's pictures on their way to a task, and a task's on their way to Triage
+    usage.js, usagemeter.js   how amounts are written, what one turn cost
+    outlook.js       how long the balance lasts, in hours of work, from the last 14 days of the record
     turnlog.js       every charge as one line in `~/.claude-ds/backroom-turns/<month>.jsonl` (Beijing's months): time, kind,
                      project and session id, tokens per model, cost; no text. The same file format as on the Mac
     bill.js, zip.js  reads DeepSeek's export (one row per hour, model and key; no single requests), keeps it as
@@ -76,10 +82,15 @@ windows/
     storetasks.js    AppStore: tasks from start to merge
     storechat.js     AppStore: Triage (the project's chat, role `triage`), handing out work and hearing back
     storefollow.js   AppStore: looks at the tasks every 20 seconds, without a model, and tells Triage what the owner should hear
-    storeboard.js    AppStore: the board in `~/.backroom/projects/<id>/board.json`, the same file format as on the Mac
+    storeboard.js    AppStore: the board in `~/.backroom/projects/<id>/board.json`, the same file format as on the Mac, and what
+                     a card dropped on another column does
+    storeprogress.js AppStore: a project's notes and what each task did, in `progress.json` beside the board
+    storesides.js    AppStore: side chats, one per conversation and task, in `~/.claude-ds/backroom-side-chats.json`
     storereports.js  AppStore: what the windows for costs and the weekly report show; changed drafts are in `~/.claude-ds/backroom-weeks`
   renderer/          index.html, styles.css (light and dark); classic scripts that share one scope, in the order
-                     index.html loads them: base (state, menus, patching), one file per part of the window, app (start).
+                     index.html loads them: base (state, menus, patching), pane (a conversation on screen; the window has two:
+                     the chat on the left and a thread in the panel), one file per part of the window, app (layout and start).
+                     layout.css has the look of the newer parts; colours are variables in styles.css.
                      manual, costs and week are windows of their own
   manual/            the manual in Windows wording (the source is docs/manual on the Mac line)
   test/              node --test suites + fake claude + Electron smoke test

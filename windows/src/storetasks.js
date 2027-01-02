@@ -522,8 +522,8 @@ module.exports = {
   },
 
   // Puts the task's work on its base branch as one commit, closes the task and removes its folder and
-  // branch. A branch that may hold more stays, and the owner is told. Resolves with { merged }, { nothing }, { conflicts } or, when git cannot do it and both
-  // sides were left alone, { error }.
+  // branch. A branch that may hold more stays, and the owner is told. Resolves with { merged },
+  // { nothing }, { conflicts } or, when git cannot do it and both sides were left alone, { error }.
   async mergeTask(id, message) {
     const t = this.task(id);
     if (!t || t.phase !== 'active' || this.taskBusy.has(id)) return { error: 'The task is not open.' };

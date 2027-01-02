@@ -47,6 +47,7 @@ test('board: what each column takes', () => {
 test('board: cards are moved, noted and handed to Triage', async (t) => {
   const c = open(t, {
     replies: [
+      { match: 'has ended', say: 'It is done.' },
       { match: 'Do this from the board now: Icons', say: work({ tasks: [{ title: 'Icons', request: 'DRAW icons' }] }) },
       { match: 'DRAW', say: 'Drawn.', write: { 'icon.txt': 'x' } },
       { match: 'LOOK', say: 'Nothing to change.' },
@@ -81,7 +82,8 @@ test('board: cards are moved, noted and handed to Triage', async (t) => {
   assert.equal(store.moveOnBoard(PROJECT, task.id, 'done'), 'close');
   assert.equal(await store.finishFromBoard(task.id), 'merge', 'there is something to merge, so the window asks');
   assert.equal(c.state('Icons'), 'ready');
-  assert.ok((await store.mergeTask(task.id, 'Draw icons')).merged);
+  const merged = await store.mergeTask(task.id, 'Draw icons');
+  assert.ok(merged.merged, JSON.stringify(merged));
   assert.equal(c.state('Icons'), 'merged');
   assert.equal(sh(c.dir, 'branch', '--list', 'backroom/*'), '', 'its branch is gone');
   assert.ok(fs.existsSync(c.dir + '/icon.txt'));

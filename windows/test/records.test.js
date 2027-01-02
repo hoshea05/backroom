@@ -39,7 +39,7 @@ test('progress: the last words of each task, and the notes of the owner', async 
 });
 
 test('side chat: each task keeps its own, until it is gone', async (t) => {
-  const c = open(t, { replies: [{ match: 'go', say: work({ tasks: [{ title: 'One', request: 'DO it' }] }) }, { match: 'DO', say: 'Done.', write: { 'x.txt': 'x' } }] });
+  const c = open(t, { replies: [{ match: 'go', say: work({ tasks: [{ title: 'One', request: 'DO it' }] }) }, { match: 'has ended', say: 'It is done.' }, { match: 'DO', say: 'Done.', write: { 'x.txt': 'x' } }] });
   const { store } = c;
   store.openChat(PROJECT, 'go');
   await waitFor(() => c.state('One') === 'ready', 'the task');

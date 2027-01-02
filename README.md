@@ -12,23 +12,24 @@ Backroom reuses it instead of reinventing it.
 
 ## Features
 The Mac app does the same.
-- **Projects are pages:** pick a project in the top left corner and the whole window shows it: Triage,
-  its board, its page and its tasks. Old conversations are folded away.
+- **Projects are tabs:** pick one at the top and the whole window shows it: Triage on the left, and a panel beside it with the
+  project's threads, its board and its page. The panel folds away.
 - **Triage is the only one you talk to:** say what you want done. It splits the work into tasks, decides who does each
   (coder, researcher, reviewer, tester, or the project's own specialists), and speaks up by itself when there is
   progress, when something is stuck, and when it is finished. You answer when it matters and click **Merge**.
-- **Board:** each project's list of what needs you, is under way, comes next, was left for later, and is done. Triage keeps it
-  from the work and your conversation. A timeline appears only for dates you have named yourself.
+- **Board:** the same threads in columns: what needs you, is under way, comes next, was left for later, and is done. Drag a card and the
+  work starts, stops or is merged. Triage keeps the rest from your conversation. A timeline appears only for dates you have named yourself.
 - **Tasks:** an agent works in its own git worktree and branch; your project folder stays as it is.
   **Changes** shows the result file by file, a click on a line leaves a comment for the agent, and
   **Merge** puts it on your branch as one commit (needs git 2.38 or later; nothing is pushed).
-- **Asks only when it matters:** small decisions are its own. After 8 minutes or 150 changed lines
+- **Asks only when it matters:** small decisions are its own. After 8 minutes or 400 changed lines
   it compares its work with your request before it goes on, and after 30 minutes without you it waits. Larger tasks
   run in parts, and Backroom runs the project's check after each. **Stops → After every part** waits for you instead.
-- **Effort** is how deep the model thinks: **Auto** rates each message and part, or pick Low, High or Max.
+- **Effort** is how deep the model thinks: **Auto** rates each message and part, or pick Low, High or Max. **Model** is the main one, or Pro
+  where you choose it.
 - **Incognito:** a conversation in General that is not saved and uses no memory. Files it changes
   stay changed, and its cost counts as usual.
-- **Side chat:** ask about a conversation without adding to it.
+- **Side chat:** ask about a conversation without adding to it. It is kept with the conversation.
 - **Messages while it works** are read after the current step; **Send now** does not wait.
 - **Conversations:** move them between projects, get short AI titles, and
   continue the ones you started in Claude Code (the original is never changed).
@@ -36,8 +37,8 @@ The Mac app does the same.
   the project and anything unclear are asked), **Plan**, and **Bypass** (turned on in Settings).
 - **Streaming replies** that fold tool calls into one line, with approval and question cards.
 - **Attachments:** paste, drop or pick images, files and folders.
-- **Info panel:** balance and when it runs out, tokens, cache hits, cost, context with **Compact**,
-  running commands with a stop button, and changed files.
+- **Balance** in the title bar, with the hours of work it lasts. A click shows the conversation's length with **Compact**, its cost, and the
+  threads that cost the most.
 - **Costs and Bill:** every turn with its tokens and cost. Import DeepSeek's monthly export to see which hours agree with
   the bill, and why the others may not.
 - **Weekly Report:** a draft of a project's week on one page, from its tasks and git. No model writes it.
