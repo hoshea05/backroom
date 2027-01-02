@@ -31,8 +31,9 @@ enum TaskPictures {
     static func remove(_ paths: [String]) { paths.forEach { try? FileManager.default.removeItem(atPath: $0) } }
 
     /// For the end of a request.
-    static func mention(_ paths: [String]) -> String {
-        paths.isEmpty ? "" : "\n\nThe owner's pictures from the chat, newest message first, come with this; they are also here:\n"
+    static func mention(_ paths: [String], _ say: Say) -> String {
+        paths.isEmpty ? "" : "\n\n" + say("The owner's pictures from the chat, newest message first, come with this; they are also here:",
+                                             "用户在对话里发的图片随这条消息一起，最新的在前；文件也在这里：") + "\n"
             + paths.map { "- " + $0 }.joined(separator: "\n")
     }
 

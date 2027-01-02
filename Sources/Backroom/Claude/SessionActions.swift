@@ -79,7 +79,7 @@ extension AppStore {
         try? FileManager.default.createDirectory(atPath: TeamStore.folder(project.id), withIntermediateDirectories: true)
         // Without git there are no tasks, and the chat does the work itself.
         if GitWorktree.isRepository(project.path) { s.allowedFile = TeamStore.draftFile(project.id) }
-        s.context = { [weak self] in self?.chatContext(project.id) }
+        s.context = { [weak self] message in self?.chatContext(project.id, with: message) }
     }
 
     /// What every kind of conversation gets from the settings.

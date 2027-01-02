@@ -57,13 +57,18 @@ struct Dispatch: Equatable {
     static func isBroken(_ text: String) -> Bool { blocks(text).contains { read($0) == nil } }
 
     /// What Triage is told then. It starts like Backroom's own messages, so it is not shown.
-    static let again = """
+    static func again(_ say: Say = .english) -> String { say("""
     <backroom-again>
     This is from Backroom, not from the owner. A backroom-work block in your last answer is not valid JSON, so nothing in that answer has
     been started or passed on. Write all of it once more in one block, and nothing else: one JSON object, quotes inside a text as \\", line breaks as
     \\n, no other backslashes, nothing after the last }.
     </backroom-again>
-    """
+    """, """
+    <backroom-again>
+    这是 Backroom 说的，不是用户说的。你上一条回答里的 backroom-work 块不是有效的 JSON，所以那条回答里的事都没有开始，也没有转达。
+    把它们全部重新写进一个块，不要写别的：一个 JSON 对象，文字里的引号写成 \\"，换行写成 \\n，没有其他反斜杠，最后一个 } 之后什么都不写。
+    </backroom-again>
+    """) }
 
     /// The tasks in an order in which each comes after the ones it waits for. The model may name a
     /// task that it lists later. Two that wait for each other keep their place.
@@ -122,7 +127,8 @@ struct Dispatch: Equatable {
         d.board = (o["board"] as? [[String: Any]] ?? []).compactMap { b in
             let c = Board.Change(item: some(b["item"]), title: some(b["title"]), note: (b["note"] as? String).map { text($0) },
                                  start: some(b["start"]), due: some(b["due"]), said: some(b["said"]),
-                                 done: b["done"] as? Bool, remove: b["remove"] as? Bool ?? false)
+                                 done: b["done"] as? Bool, remove: b["remove"] as? Bool ?? false,
+                                 move: some(b["move"]))
             return c.item == nil && c.title == nil ? nil : c
         }
         return d
@@ -289,9 +295,15 @@ enum Coordinator {
         THE BOARD is the project's list of what is done, under way and still to do. The owner sees it beside this chat, as a list of threads and as columns.
         Tasks are on it by themselves. You keep the rest: things the owner has mentioned but nobody has started. Use the same block:
         "board": [{"title": "3 to 6 words", "note": "one sentence"}] adds something for later;
-        {"item": "id or title", ...} changes it, with "done": true when you did it yourself, or "remove": true when it is not wanted any more.
+        {"item": "#12", ...} changes it, with "done": true when you did it yourself, or "remove": true when it is not wanted any more.
+        It has three lists: Now is being done, Soon comes next, Later can wait. {"item": "#12", "move": "soon"} moves a card when the owner
+        asks for that: "soon" and "later" stop a task and set it aside, "now" lets it go on. For a thing nobody has started, "now" is a task
+        with the same title instead. A new thing goes to Later, unless the owner wants it soon.
         Every card has a short number in its corner, like #12, stable for its whole life. Name a card by that number
         ("item": "#12", or "after": "#12" for a task) when you mean a card; the owner also uses these numbers.
+        - Only the block changes the board. Say that a card is closed, moved or added only when the block in the same answer does it.
+        - A card the owner gives you ("Do this from the board now", "现在做看板上的这件事") ends this turn as a task with the same title, as done, or with a
+          changed note that says what it waits for.
         - Add only what the owner said or what the project's own files list as still to do. Do not think up work.
         - When you hand out a task for something on the list, give the task the same title; it takes its place.
         - DATES: the board has a timeline only if the owner has talked about time. Never make up, estimate or suggest a date. When the
@@ -353,15 +365,17 @@ struct TaskReport {
     /// The short ids of the tasks a report is about, each once.
     static func tasks(in message: String) -> [String] {
         var out: [String] = []
-        for line in message.split(separator: "\n") where line.hasPrefix("Task [") {
-            let id = String(line.dropFirst(6).prefix { $0 != "]" })
+        for line in message.split(separator: "\n") {
+            guard let start = ["Task [", "任务 ["].first(where: line.hasPrefix) else { continue }
+            let id = String(line.dropFirst(start.count).prefix { $0 != "]" })
             if !id.isEmpty, !out.contains(id) { out.append(id) }
         }
         return out
     }
 
-    static func message(_ list: [TaskReport]) -> String {
+    static func message(_ list: [TaskReport], _ say: Say = .english) -> String {
         prefix + "\n" + list.map(\.text).joined(separator: "\n\n") + "\n</backroom-report>\n"
-            + "This is from Backroom, not from the owner. Do what your rules say for WHEN BACKROOM TELLS YOU HOW A TASK GOES."
+            + say("This is from Backroom, not from the owner. Do what your rules say for WHEN BACKROOM TELLS YOU HOW A TASK GOES.",
+                  "这是 Backroom 说的，不是用户说的。按你规则里 WHEN BACKROOM TELLS YOU HOW A TASK GOES 那一节做。")
     }
 }

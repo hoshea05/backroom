@@ -240,7 +240,7 @@ extension SelfTest {
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             check("one report for each end", read(log).components(separatedBy: "<backroom-report>").count - 1 == 2 && store.reports[id] == nil)
             check("a report is not a message of the owner", chat?.items.filter { if case .user = $0 { return true }; return false }.count == 1)
-            check("the chat knows the open tasks", read(log).contains("Open tasks now:") && read(log).contains("Ready for you"))
+            check("the chat knows the open tasks", read(log).contains("现在开着的任务：") && read(log).contains("Ready for you"))
             check("the owner's words arrive as they are", named("Show project setup").map { read($0.workdir + "/work.txt").contains("Add a title.") } == true)
             check("what it did is remembered", named("Show project setup")?.lastWords?.hasPrefix("The project page") == true)
             check("it still waits for the merge", named("Add project notes")?.queued == true)
@@ -280,7 +280,7 @@ extension SelfTest {
                 check("the owner's words go with it", t?.request.contains("> LIKE-THIS 照这张图改。") == true, t?.request ?? "")
                 check("and the picture is kept for it", t?.pictures?.count == 1 && t?.pictures?.allSatisfy { fm.fileExists(atPath: $0) } == true)
                 check("and the line for the history", t?.commit == "Match the picture")
-                await wait("the agent is told where the picture is") { named("Picture work").map { read($0.workdir + "/work.txt").contains("The owner's pictures from the chat") } == true }
+                await wait("the agent is told where the picture is") { named("Picture work").map { read($0.workdir + "/work.txt").contains("用户在对话里发的图片") } == true }
                 if let t = named("Picture work") {
                     let made = t.workdir + "/result.png"
                     try? picture.data.write(to: URL(fileURLWithPath: made))
@@ -301,8 +301,8 @@ extension SelfTest {
                 check("a wrong name is told to Triage", store.handTrouble[id]?.contains { $0.contains("Nothing") } == true)
                 check("a note can be taken back", store.teams[id]?.notes == "Newer rule.", store.teams[id]?.notes ?? "")
                 let context = store.chatContext(id)
-                check("the notes and the trouble go with the next message", context.contains("Newer rule.") && context.contains("went wrong") && context.contains("held by the owner"), context)
-                check("the trouble only once", !store.chatContext(id).contains("went wrong"))
+                check("the notes and the trouble go with the next message", context.contains("Newer rule.") && context.contains("没有成") && context.contains("用户让它先停着"), context)
+                check("the trouble only once", !store.chatContext(id).contains("没有成"))
                 store.startNow(named("Hold me")!.id)
                 check("and it can be started by hand", named("Hold me")?.paused == nil && named("Hold me")?.queued == nil)
                 // Stopped while its copy of the code is still being made.

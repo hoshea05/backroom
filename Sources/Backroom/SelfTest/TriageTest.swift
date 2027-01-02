@@ -39,6 +39,12 @@ extension SelfTest {
         check("done", b.items[1].doneAt != nil)
         _ = b.apply(.init(item: "导出", remove: true), task: nil, heard: heard)
         check("removed", b.items.count == 1)
+        check("a card nobody knows is said", b.obstacle(.init(item: "#99", done: true), isTask: false) != nil
+              && b.obstacle(.init(item: "#99", title: "New"), isTask: false) != nil && b.obstacle(.init(title: "New"), isTask: false) == nil)
+        check("a task is not closed from the board", b.obstacle(.init(item: "a1b2c3", done: true), isTask: true) != nil)
+        check("a short id is known in every way a model writes it",
+              ["a1b2c3", "#a1b2c3", "[a1b2c3]", "#12 [a1b2c3]", "#A1B2C3"].allSatisfy { Board.shortID($0) == "a1b2c3" }
+              && b.find("#" + b.items[0].shortID) == 0)
         _ = b.apply(.init(item: "x1", done: true), task: nil, heard: heard)
         check("an unknown id adds nothing", b.items.count == 1)
         let fit = TimeSpan.fit.range(b.items, today: "2027-02-01")
@@ -209,10 +215,10 @@ extension SelfTest {
             n=$((n+1))
             f=
             case "$line" in
-            *"has ended"*) f=ended;;
-            *"made progress"*) f=progress;;
-            *"waits for an answer"*) f=question;;
-            *"no sign of life"*) f=stuck;;
+            *"已结束"*) f=ended;;
+            *"有了进展"*) f=progress;;
+            *"在等用户回答"*) f=question;;
+            *"没有动静了"*) f=stuck;;
             *) f=hand-out;;
             esac
             [ -n "$f" ] && sed "s/m-$f/m-$f-$n/" ../$f.json
@@ -269,7 +275,7 @@ extension SelfTest {
             store.openChat(id, message: "做登录页，下周五前要做完。先查一下用哪种登录方式，再加个 CSV 导出。深色模式以后再说。")
             await wait("three tasks") { store.allTasks.count == 3 }
             await wait("the board is kept") { store.board(id).items.count == 3 }
-            check("the empty board was mentioned once", told("The board is still empty") == 1 && told("Today is \(Day.today)") >= 1)
+            check("the empty board was mentioned once", told("看板还是空的") == 1 && told("今天是 \(Day.today)") >= 1)
             let board = store.board(id)
             check("the date the owner said is on the task", named("登录页").flatMap { board.item(for: $0.id)?.due } == "2027-01-01", "\(board)")
             check("the made-up one is left out", board.items.first { $0.title == "深色模式" }.map { $0.due == nil && $0.said == nil } == true)
@@ -278,11 +284,11 @@ extension SelfTest {
             await wait("an answer needs no click") { named("查登录方式").map { store.taskState($0) } == .done }
             check("and reaches Triage", told("Use the system sign-in") == 1)
             await wait("the next one starts") { named("导出 CSV")?.queued == nil }
-            await wait("progress is told without being asked") { told("made progress") >= 1 }
+            await wait("progress is told without being asked") { told("有了进展") >= 1 }
             let chat = store.session(for: store.chatSelection(id))
             await wait("in Triage's words") { chat?.items.contains { if case .assistant(_, let t) = $0 { return t.contains("接下来做出错提示") }; return false } == true }
-            check("the date without words is explained once", told("Left out last time") == 1 && store.boardRefused[id] == nil)
-            await wait("a question that waits is told") { told("waits for an answer") == 1 && told("Which separator?") == 1 }
+            check("the date without words is explained once", told("上次没有记下") == 1 && store.boardRefused[id] == nil)
+            await wait("a question that waits is told") { told("在等用户回答") == 1 && told("Which separator?") == 1 }
             draw("chat")
             check("what Triage says by itself names its threads",
                   chat?.about.values.contains { $0.contains(named("登录页")?.shortID ?? "-") } == true, "\(chat?.about ?? [:])")
@@ -368,7 +374,7 @@ extension SelfTest {
             // The chat is on screen on every page of the project; only elsewhere is it news.
             store.newTask(in: AppStore.general.id)
             store.followPace.quiet = 3
-            await wait("silence is told") { told("no sign of life") == 1 }
+            await wait("silence is told") { told("没有动静了") == 1 }
             await wait("the owner sees that there is something new") { store.triageUnread.contains(id) }
             store.selection = .board(project: id)
             check("its page is enough to have seen it", !store.triageUnread.contains(id))
@@ -382,7 +388,7 @@ extension SelfTest {
             }(), "\(store.boardRows(id).map { ($0.title, $0.column) })")
             for t in store.allTasks where t.phase == .active { store.follow(t) }
             try? await Task.sleep(nanoseconds: 500_000_000)
-            check("nothing is told twice", told("no sign of life") == 1 && told("waits for an answer") == 1)
+            check("nothing is told twice", told("没有动静了") == 1 && told("在等用户回答") == 1)
 
             if let t = named("导出 CSV"), let s = store.liveTaskSession(t) {
                 // An answer after a long wait is a fresh start, not silence.
@@ -392,8 +398,8 @@ extension SelfTest {
             check("looking at it is enough", !store.triageUnread.contains(id))
             if let t = named("导出 CSV"), let s = store.liveTaskSession(t), let ask = s.pending.first { s.answerQuestion(ask, answers: ["Which separator?": "Comma"]); check("an answer counts as a sign of life", s.lastEvent.timeIntervalSinceNow > -5) }
             write("", root + "/go")
-            await wait("both ends are told") { told("“登录页” has ended") == 1 && told("“导出 CSV” has ended") == 1 }
-            check("and that it was all", told("No other task is at work") >= 1)
+            await wait("both ends are told") { told("“登录页”已结束") == 1 && told("“导出 CSV”已结束") == 1 }
+            check("and that it was all", told("没有别的任务在做") >= 1)
             await wait("then it is quiet") { chat?.busy == false && store.reports[id] == nil }
 
             // By itself it starts only a few.
@@ -452,11 +458,32 @@ extension SelfTest {
             check("a finished task dropped on Done stays until the owner has merged or closed it",
                   taskRow.flatMap { store.moveOnBoard($0, to: .done, in: id) } == .close
                   && store.boardRows(id).first { $0.title == "登录页" }?.column == .needsYou)
-            check("a card is not moved where it does not belong",
-                  taskRow.flatMap { store.moveOnBoard($0, to: .later, in: id) } == nil
-                  && taskRow.flatMap { store.moveOnBoard($0, to: .next, in: id) } == nil)
+            @MainActor func card(_ title: String) -> BoardRow? { store.boardRows(id).first { $0.title == title } }
+            check("finished work can wait in Later and is no longer asked about",
+                  taskRow.flatMap { store.moveOnBoard($0, to: .later, in: id) } == .put && card("登录页")?.place == .later
+                  && BoardStore.load(id)?.places.count == 1 && !store.taskLanes(in: id).needsYou.contains { $0.title == "登录页" })
+            check("and comes back to Now",
+                  card("登录页").flatMap { store.moveOnBoard($0, to: .now, in: id) } == .bringBack && card("登录页")?.column == .needsYou
+                  && store.board(id).places.isEmpty)
 
-            // Cards given to Triage: one whose message still waits behind another turn stays in Next.
+            // Triage moves cards when it is told to, and nothing is said that did not happen.
+            if let chat, let icon = card("图标")?.item {
+                @MainActor func notes(_ words: String) -> Int {
+                    chat.items.filter { if case .note(_, let t) = $0 { return t.contains(words) }; return false }.count
+                }
+                store.takeBoard([.init(item: "#" + icon.shortID, move: "soon")], in: id, from: chat)
+                check("Triage moves a card", card("图标")?.place == .soon && notes("“图标” → Soon") == 1)
+                store.takeBoard([.init(item: icon.shortID, move: "later")], in: id, alone: true, from: chat)
+                check("but not by itself", card("图标")?.place == .soon && notes("only when the owner asks") == 1)
+                store.takeBoard([.init(item: "#ffffff", done: true), .init(item: "登录页", move: "done"), .init(item: icon.shortID, move: "attic")], in: id, from: chat)
+                check("what could not be done is said", notes("no card “#ffffff”") == 1 && notes("only the owner merges") == 1 && notes("no list “attic”") == 1
+                      && card("登录页")?.column == .needsYou && store.handTrouble[id]?.count ?? 0 >= 3)
+                store.takeBoard([.init(item: "#" + icon.shortID, done: true)], in: id, from: chat)
+                check("Triage closes a card by its short id", card("图标")?.column == .done && notes("“图标” → Done") == 1)
+                if let done = card("图标") { store.moveOnBoard(done, to: .later, in: id) }
+            } else { check("a card for Triage", false) }
+
+            // Cards given to Triage: one whose message still waits behind another turn stays in Now.
             if let chat {
                 let items = store.board(id).items.filter { $0.task == nil && $0.doneAt == nil }.prefix(2)
                 if items.count == 2, let first = items.first, let last = items.last {
@@ -466,73 +493,80 @@ extension SelfTest {
                     chat.turnText = ""
                     store.takeWork(id, from: chat)
                     check("only the card Triage has read goes back", store.boardHanded[id].map { Array($0.keys) } == [last.id])
+                    check("a card Triage did nothing about is said to be as it was",
+                          store.handTrouble[id]?.contains { $0.contains(first.title) && $0.contains("is still on the board") } == true
+                          && store.handTrouble[id]?.contains { $0.contains(last.title) && $0.contains("is still on the board") } == false)
                     chat.clearQueue()
                     check("and one whose message is removed", store.boardHanded[id]?.isEmpty == true && chat.queue.isEmpty)
                 } else { check("two cards for later", false, "\(store.board(id).items)") }
             }
 
-            // The drag path: the column under the pointer, the columns that take a card, and edge autoscroll.
-            let frames: [BoardRow.Column: CGRect] = [
-                .needsYou: CGRect(x: 0, y: 0, width: 120, height: 300),
-                .working: CGRect(x: 126, y: 0, width: 120, height: 300),
-                .next: CGRect(x: 252, y: 0, width: 120, height: 300),
-                .later: CGRect(x: 378, y: 0, width: 120, height: 300),
-                .done: CGRect(x: 504, y: 0, width: 120, height: 300),
+            // The drag path: the list under the pointer, and the lists that take a card.
+            let frames: [BoardRow.Place: CGRect] = [
+                .now: CGRect(x: 0, y: 0, width: 120, height: 300), .soon: CGRect(x: 126, y: 0, width: 120, height: 300),
+                .later: CGRect(x: 252, y: 0, width: 120, height: 300), .done: CGRect(x: 0, y: 310, width: 372, height: 40),
             ]
-            let screen = CGRect(x: 0, y: 0, width: 640, height: 300)
-            check("a column scrolled out of view, under the chat, takes nothing",
-                  BoardDrop.column(at: CGPoint(x: 560, y: 30), frames: frames, visible: CGRect(x: 0, y: 0, width: 500, height: 300)) == nil
-                  && BoardDrop.column(at: CGPoint(x: 560, y: 30), frames: frames, visible: screen) == .done)
-            check("a drop lands on the column under the pointer",
-                  BoardDrop.column(at: CGPoint(x: 450, y: 30), frames: frames, visible: screen) == .later
-                  && BoardDrop.column(at: CGPoint(x: 560, y: 290), frames: frames, visible: screen) == .done
-                  && BoardDrop.column(at: CGPoint(x: 100, y: 30), frames: frames, visible: screen) == .needsYou)
+            let inNow = CGPoint(x: 100, y: 30), inSoon = CGPoint(x: 130, y: 290), inLater = CGPoint(x: 300, y: 30), inDone = CGPoint(x: 300, y: 330)
+            check("a drop lands on the list under the pointer",
+                  BoardDrop.place(at: inNow, frames: frames) == .now && BoardDrop.place(at: inSoon, frames: frames) == .soon
+                  && BoardDrop.place(at: inLater, frames: frames) == .later && BoardDrop.place(at: inDone, frames: frames) == .done
+                  && BoardDrop.place(at: CGPoint(x: 900, y: 30), frames: frames) == nil)
             let dropLater = BoardRow(item: Board.Item(title: "Move me"), task: nil, state: nil, column: .later, number: 1)
             let dropDone = BoardRow(item: Board.Item(title: "Done"), task: nil, state: nil, column: .done, number: 2)
             let dropTask = BoardRow(item: Board.Item(title: "Task"), task: sample, state: .working, column: .working, number: 3)
-            check("a released card goes to the column under it, if that column takes it",
-                  BoardDrop.target(at: CGPoint(x: 560, y: 30), frames: frames, visible: screen, row: dropLater) == .done
-                  && BoardDrop.target(at: CGPoint(x: 450, y: 30), frames: frames, visible: screen, row: dropDone) == .later
-                  && BoardDrop.target(at: CGPoint(x: 450, y: 30), frames: frames, visible: screen, row: dropLater) == nil
-                  && BoardDrop.target(at: CGPoint(x: 100, y: 30), frames: frames, visible: screen, row: dropLater) == nil
-                  && BoardDrop.target(at: CGPoint(x: 300, y: 30), frames: frames, visible: screen, row: dropTask) == .next
-                  && BoardDrop.target(at: CGPoint(x: 900, y: 30), frames: frames, visible: screen, row: dropLater) == nil)
-            check("the sides scroll the board",
-                  BoardDrop.edge(x: 20, width: 600) == -1 && BoardDrop.edge(x: 580, width: 600) == 1
-                  && BoardDrop.edge(x: 300, width: 600) == 0 && BoardDrop.edge(x: 10, width: 60) == 0)
+            check("a released card goes to the list under it, if that list takes it",
+                  BoardDrop.target(at: inDone, frames: frames, row: dropLater) == .done && BoardDrop.target(at: inLater, frames: frames, row: dropDone) == .later
+                  && BoardDrop.target(at: inLater, frames: frames, row: dropLater) == nil && BoardDrop.target(at: inNow, frames: frames, row: dropLater) == .now
+                  && BoardDrop.target(at: inSoon, frames: frames, row: dropTask) == .soon && BoardDrop.target(at: inDone, frames: frames, row: dropTask) == nil)
 
             // What a drop does, for every kind of card.
-            func move(_ state: TaskState, _ column: BoardRow.Column, _ to: BoardRow.Column, plan: TaskPlan? = nil) -> BoardMove? {
-                var t = sample
-                t.plan = plan
-                return BoardMove.of(BoardRow(item: nil, task: t, state: state, column: column), to: to)
+            func move(_ state: TaskState, _ column: BoardRow.Column, _ to: BoardRow.Place, parked: BoardRow.Place? = nil) -> BoardMove? {
+                BoardMove.of(BoardRow(item: nil, task: sample, state: state, column: column, parked: parked), to: to)
             }
-            check("a thing on the list goes to Triage when it is dragged to work",
-                  BoardMove.of(dropLater, to: .working) == .handOver && BoardMove.of(dropDone, to: .next) == .handOver
-                  && BoardMove.of(BoardRow(item: dropLater.item, column: .next), to: .done) == nil)
-            check("a task dragged to Working starts or goes on",
-                  move(.waiting, .next, .working) == .start && move(.interrupted, .needsYou, .working) == .goOn
-                  && move(.setupFailed, .needsYou, .working) == .tryAgain && move(.ready, .next, .working) == .tellMore
-                  && move(.ready, .next, .working, plan: TaskPlan(parts: [.init(title: "One")])) == .nextPart)
+            let handed = BoardRow(item: dropLater.item, column: .next)
+            check("a thing on the list goes to Triage when it is dragged to Now",
+                  BoardMove.of(dropLater, to: .now) == .handOver && BoardMove.of(dropDone, to: .now) == .handOver
+                  && handed.place == .now && BoardMove.of(handed, to: .done) == nil && BoardMove.of(handed, to: .later) == nil)
+            check("and waits elsewhere without one", BoardMove.of(dropLater, to: .soon) == .put && BoardMove.of(dropDone, to: .later) == .put)
+            check("a task dragged to Now starts or goes on",
+                  move(.waiting, .next, .now) == .start && move(.interrupted, .later, .now, parked: .soon) == .goOn
+                  && move(.setupFailed, .later, .now, parked: .later) == .tryAgain && move(.ready, .later, .now, parked: .soon) == .bringBack)
             check("a working task stops, a closed one opens again, a merged one stays",
-                  move(.working, .working, .next) == .stop && move(.working, .working, .done) == nil
-                  && move(.discarded, .done, .next) == .reopen && move(.merged, .done, .next) == nil)
+                  move(.working, .working, .soon) == .stop && move(.needsYou, .needsYou, .later) == .stop && move(.working, .working, .done) == nil
+                  && move(.discarded, .done, .soon) == .reopen && move(.merged, .done, .now) == nil)
+            check("any task can wait", move(.ready, .needsYou, .later) == .put && move(.waiting, .next, .later) == .put && move(.waiting, .next, .soon) == nil)
             check("Done finishes a task, and a question has to be answered first",
-                  move(.ready, .next, .done) == .close && move(.waiting, .next, .done) == .close
-                  && move(.needsYou, .needsYou, .done) == nil && move(.needsYou, .needsYou, .working) == nil)
-            check("a thing handed to Triage waits in Next",
-                  BoardRow.rows(Board(items: [dropLater.item!]), tasks: [], handed: [dropLater.id], state: { _ in .ready }).first?.column == .next)
+                  move(.ready, .needsYou, .done) == .close && move(.waiting, .next, .done) == .close && move(.needsYou, .needsYou, .done) == nil)
+            check("a thing handed to Triage waits in Now",
+                  BoardRow.rows(Board(items: [dropLater.item!]), tasks: [], handed: [dropLater.id], state: { _ in .ready }).first?.place == .now)
 
-            // Column width policy: five readable columns when there is room, sideways scroll with a
-            // sane minimum when the viewport is narrow.
-            let wide = BoardLayout.metrics(width: 1200, zoom: 1)
-            let narrow = BoardLayout.metrics(width: 600, zoom: 1)
-            check("five columns fit a wide board without scrolling, and scroll with a sane minimum when narrow",
-                  !wide.scrolling && wide.columnWidth >= BoardLayout.minColumn && wide.columnWidth > narrow.columnWidth
-                  && narrow.scrolling && narrow.columnWidth == BoardLayout.minColumn)
-            let zoomed = BoardLayout.metrics(width: 1200, zoom: 1.5)
-            check("text zoom widens the minimum before the board scrolls",
-                  zoomed.columnWidth == BoardLayout.minColumn * 1.5)
+            // Where a card stays, in which order, and for how long.
+            var placed = Board(items: [dropLater.item!])
+            placed.places = [Board.key(sample.id): "soon", Board.key(dropLater.id): "soon"]
+            func places(_ s: TaskState) -> [BoardRow.Place] { BoardRow.rows(placed, tasks: [sample], state: { _ in s }).map(\.place) }
+            check("a card stays where it was put, but work going on is in Now",
+                  places(.ready) == [.soon, .soon] && places(.working) == [.now, .soon] && places(.merged) == [.done, .soon])
+            check("an older board file opens without places",
+                  (try? JSONDecoder().decode(Board.self, from: Data(#"{"items":[]}"#.utf8)))?.places.isEmpty == true)
+            func dated(_ title: String, _ due: String?) -> BoardRow {
+                var i = Board.Item(title: title)
+                i.due = due
+                return BoardRow(item: i, column: .later)
+            }
+            check("dates come first, the nearest at the top",
+                  BoardRow.inOrder([dated("a", nil), dated("b", "2027-03-01"), dated("c", "2027-02-01")], .later).map(\.title) == ["c", "b", "a"])
+            check("what waits for the owner is on top of Now",
+                  BoardRow.inOrder([dropTask, BoardRow(task: sample, state: .ready, column: .needsYou), BoardRow(task: sample, state: .needsYou, column: .needsYou)], .now)
+                      .map(\.state) == [.needsYou, .ready, .working])
+            func finished(_ days: Double) -> BoardRow {
+                var i = Board.Item(title: "Finished", note: "blue icon")
+                i.doneAt = Date(timeIntervalSinceNow: -days * 86400)
+                return BoardRow(item: i, column: .done, number: 12)
+            }
+            check("Done keeps a card for three days", !finished(2.9).isOld && finished(3.1).isOld
+                  && BoardRow.inOrder([finished(1), finished(4)], .done).count == 1)
+            check("an old one is found by its words or number",
+                  ["finish", "BLUE", "#12", " "].allSatisfy { finished(9).matches($0) } && !finished(9).matches("#1") && !finished(9).matches("red"))
 
             // A board file that cannot be read or saved is reported, and the unreadable one kept aside.
             let other = AppStore()

@@ -13,6 +13,8 @@ struct ThreadsPanel: View {
     /// The incognito session the Delete key would end.
     @State private var ending: UUID?
     @State private var allDone = false
+    /// What is looked for in History.
+    @State private var looking = ""
 
     private var theme: AppTheme { .of(colorScheme) }
     private var look: SidebarLook { SidebarLook(theme: theme) }
@@ -182,7 +184,7 @@ struct ThreadsPanel: View {
         return threadRow(row.title, mark: row.column == .done ? .done : .waiting, when: row.column == .done ? row.date : nil,
                          line: handed ? "With Triage" : store.threadLine(row), lines: 1) {
             if row.column == .later {
-                Button("Start") { store.moveOnBoard(row, to: .working, in: p.id) }
+                Button("Start") { store.moveOnBoard(row, to: .now, in: p.id) }
                     .controlSize(.small).padding(.top, 5)
                     .help("Give it to Triage, who makes a thread of it")
             }
@@ -319,9 +321,28 @@ struct ThreadsPanel: View {
                 .modifier(RowChrome(selected: true, look: look, leading: 10))
         }
         ForEach(open) { sessionRow($0, in: p) }
-        if !history.isEmpty {
-            fold("History · \(history.count)", "History")
-            if store.unfolded.contains("History") { ForEach(history) { sessionRow($0, in: p) } }
+        let finished = p.id == AppStore.general.id ? [] : store.boardRows(p.id).filter(\.isOld).sorted { $0.date > $1.date }
+        if !history.isEmpty || !finished.isEmpty {
+            fold("History · \(history.count + finished.count)", "History")
+            if store.unfolded.contains("History") {
+                if !finished.isEmpty {
+                    TextField("", text: $looking, prompt: Text("Search what is done").foregroundStyle(theme.placeholder))
+                        .textFieldStyle(.plain).ui(12.5)
+                        .padding(.horizontal, 9).padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(look.field))
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                }
+                let found = finished.filter { $0.matches(looking) }
+                let words = looking.trimmingCharacters(in: .whitespaces)
+                let talks = words.isEmpty || finished.isEmpty ? history : history.filter { $0.title.localizedCaseInsensitiveContains(words) }
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(found) { thread($0, p) }
+                    ForEach(talks) { sessionRow($0, in: p) }
+                }
+                if found.isEmpty, talks.isEmpty {
+                    Text("Nothing found").ui(12.5).foregroundStyle(theme.secondary).padding(.horizontal, 10).padding(.vertical, 6)
+                }
+            }
         }
     }
 
@@ -411,7 +432,7 @@ struct ThreadGroup: Identifiable {
     /// In the order they are shown, without the empty ones.
     static func all(_ rows: [BoardRow], lanes: TaskLanes) -> [ThreadGroup] {
         BoardRow.Column.allCases.compactMap { column in
-            var list = rows.filter { $0.column == column }
+            var list = rows.filter { $0.column == column && !$0.isOld }
             switch column {
             case .needsYou:
                 // What holds an agent up comes before finished work.

@@ -185,11 +185,21 @@ struct WindowTheme: NSViewRepresentable {
             if !window.titlebarAppearsTransparent { window.titlebarAppearsTransparent = true }
             if !window.styleMask.contains(.fullSizeContentView) { window.styleMask.insert(.fullSizeContentView) }
             Self.hideTitlebarMaterial(in: window)
+            Self.hideFullScreenBar(of: window)
             if theme.dark {
                 window.backgroundColor = NSColor(srgbRed: 11.0 / 255.0, green: 14.0 / 255.0, blue: 21.0 / 255.0, alpha: 1)
             } else {
                 window.backgroundColor = .white
             }
+        }
+
+        /// In full screen the system moves the window buttons to a small window of its own that slides
+        /// over the title row. The row has buttons itself then (`FullScreenButtons`).
+        static func hideFullScreenBar(of window: NSWindow) {
+            guard let bar = window.standardWindowButton(.closeButton)?.window, bar !== window else { return }
+            let hidden = window.styleMask.contains(.fullScreen)
+            bar.alphaValue = hidden ? 0 : 1
+            bar.ignoresMouseEvents = hidden
         }
 
         /// `NavigationSplitView` puts a system titlebar material over each column. Hide it so the

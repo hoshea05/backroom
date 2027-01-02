@@ -57,6 +57,7 @@ extension AppStore {
             return
         }
         defer { if followed[t.id] != nil { followed[t.id] = f } }
+        let say = self.say(in: t.projectID)
         switch taskState(t) {
         case .needsYou:
             guard let ask = s.pending.first else { return }
@@ -64,7 +65,7 @@ extension AppStore {
             guard !f.toldQuestion, now.timeIntervalSince(f.askedAt ?? now) >= followPace.question else { return }
             f.toldQuestion = true
             f.told = now
-            tell(t, .stuck, "waits for an answer of the owner, who sees the question below the chat:\n" + Self.wording(ask))
+            tell(t, .stuck, say("waits for an answer of the owner, who sees the question below the chat:", "在等用户回答，问题就显示在对话下面：") + "\n" + Self.wording(ask, say))
         case .working:
             f.question = nil
             let since = now.timeIntervalSince(f.told), silent = now.timeIntervalSince(max(s.lastEvent, s.turnStart ?? s.lastEvent))
@@ -74,9 +75,11 @@ extension AppStore {
                 guard !f.toldQuiet else { return }
                 f.toldQuiet = true
                 f.told = now
-                let runs = s.processes.map { "\($0.name) \($0.summary)" }.joined(separator: "; ")
-                tell(t, .stuck, "has shown no sign of life for \(Int(silent / 60)) minutes."
-                     + (runs.isEmpty ? "" : " Running since then: \(runs.prefix(300))") + " The owner can stop it on the task's own page.")
+                let minutes = Int(silent / 60)
+                let runs = String(s.processes.map { "\($0.name) \($0.summary)" }.joined(separator: "; ").prefix(300))
+                var text = say("has shown no sign of life for \(minutes) minutes.", "已经 \(minutes) 分钟没有动静了。")
+                if !runs.isEmpty { text += say(" Running since then: \(runs)", "这段时间在运行：\(runs)") }
+                tell(t, .stuck, text + say(" The owner can stop it on the task's own page.", " 用户可以在任务自己的页面上停掉它。"))
             } else if part > f.part && since >= followPace.part || since >= followPace.progress && words != f.words {
                 // Nobody would read it now; the end is told in any case.
                 guard !ownerIsAway(t.projectID) else { return }
@@ -84,11 +87,11 @@ extension AppStore {
                 f.words = words
                 f.part = part
                 if let words { updateTask(t.id) { $0.lastWords = String(words.prefix(1500)) } }
-                var text = "is at work and has made progress."
+                var text = say("is at work and has made progress.", "正在做，有了进展。")
                 if let plan = t.plan, plan.parts.count > 1, let p = plan.part {
-                    text += " It is at part \(plan.current + 1) of \(plan.parts.count): \(p.title)."
+                    text += say(" It is at part \(plan.current + 1) of \(plan.parts.count): \(p.title).", "做到第 \(plan.current + 1) 部分，共 \(plan.parts.count) 部分：\(p.title)。")
                 }
-                if let words { text += "\nIts last words:\n\(words.suffix(1200))" }
+                if let words { text += "\n" + say("Its last words:", "它最后说的：") + "\n\(words.suffix(1200))" }
                 tell(t, .progress, text)
             }
         default:
@@ -106,9 +109,10 @@ extension AppStore {
     }
 
     /// A question or a permission in words.
-    private static func wording(_ ask: PermissionRequest) -> String {
+    private static func wording(_ ask: PermissionRequest, _ say: Say) -> String {
         guard ask.toolName == "AskUserQuestion" else {
-            return "It wants to use \(ask.toolName): \(String(ask.detail.prefix(400)))" + (ask.reason.isEmpty ? "" : "\nWhy Backroom asks: \(ask.reason)")
+            return say("It wants to use \(ask.toolName): ", "它想用 \(ask.toolName)：") + String(ask.detail.prefix(400))
+                + (ask.reason.isEmpty ? "" : "\n" + say("Why Backroom asks: ", "Backroom 为什么要问：") + ask.reason)
         }
         return AskUserQuestion.parse(ask.input).map { q in
             "\(q.text)\n" + q.options.map { "- \($0.label)" + ($0.detail.isEmpty ? "" : ": \($0.detail)") }.joined(separator: "\n")
@@ -118,7 +122,7 @@ extension AppStore {
     private func tell(_ t: WorkTask, _ kind: TaskReport.Kind, _ text: String) {
         // The owner is looking at the task itself.
         if selection == .task(project: t.projectID, id: t.id) { return }
-        add(TaskReport(id: t.id, kind: kind, text: "Task [\(t.shortID)] “\(t.title)” \(text)", state: taskState(t)), in: t.projectID)
+        add(TaskReport(id: t.id, kind: kind, text: say(in: t.projectID)("Task [\(t.shortID)] “\(t.title)” ", "任务 [\(t.shortID)] “\(t.title)”") + text, state: taskState(t)), in: t.projectID)
     }
 
     /// Only the latest news about a task waits for Triage to be free.

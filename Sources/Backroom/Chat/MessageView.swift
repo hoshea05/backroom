@@ -48,7 +48,7 @@ struct ItemView: View, Equatable {
                 if !text.isEmpty {
                     let long = Self.isLongInput(text)
                     let folded = long && !expandedInput
-                    ZStack(alignment: .bottom) {
+                    ZStack(alignment: .bottomLeading) {
                         // Laying out all of a pasted log only to show eight lines takes long.
                         Text(folded ? String(text.prefix(1500)) : text).ui(14).textSelection(.enabled)
                             .lineSpacing(4)   // as in the replies
@@ -63,7 +63,8 @@ struct ItemView: View, Equatable {
                     if long {
                         Button { withAnimation(Motion.quick) { expandedInput.toggle() } } label: {
                             HStack(spacing: 3) {
-                                Chevron(open: expandedInput, size: 10)
+                                Image(systemName: expandedInput ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 10, weight: .semibold))
                                 Text(expandedInput ? "Show less" : "Show more")
                             }
                             .ui(12)

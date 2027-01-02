@@ -22,8 +22,8 @@ Backroom reuses it instead of reinventing it.
   progress, when something is stuck, and when it is finished. You answer when it matters and click **Merge**.
 - **Threads:** the panel on the right lists every piece of work by what it needs: Needs you, Working, Next, Later, Done. A click
   opens one beside Triage, with its live steps and its own chat. Questions are answered and work is merged on the row.
-- **Board:** the same threads in columns. Triage keeps it
-  from the work and your conversation. A timeline appears only for dates you have named yourself.
+- **Board:** the same threads in three lists: Now, Soon and Later. Drag a card into Now to start it, and out to stop it; what needs you
+  is on top. Triage keeps the board from the work and your conversation, and moves cards when you ask. A timeline appears only for dates you have named yourself.
 - **Tasks** work in a git worktree and branch of their own, so your project folder stays as it is.
 - **Changes** (⇧⌘D) shows what a task changed, file by file. Click a line to comment on it and send
   all comments to the agent. **Merge** puts the task on its base branch as one commit (needs git

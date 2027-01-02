@@ -190,6 +190,7 @@ final class MDTextView: NSTextView {
     /// Code keeps its lines; prose wraps.
     private var wraps = true
     private var heights: [CGFloat: CGFloat] = [:]
+    private var measuring = false
 
     static func make(wraps: Bool) -> MDTextView {
         let storage = NSTextStorage()
@@ -255,6 +256,11 @@ final class MDTextView: NSTextView {
     func height(for width: CGFloat) -> CGFloat {
         let width = max(width, 20)
         if let known = heights[width] { return known }
+        // SwiftUI also tries widths it does not use, and then leaves the view as it is.
+        if wraps, width != frame.width { needsDisplay = true }
+        // Changing the container calls `setFrameSize` with the size the view still has.
+        measuring = true
+        defer { measuring = false }
         guard let container = textContainer, let manager = layoutManager else { return 0 }
         fit(width)
         manager.ensureLayout(for: container)
@@ -275,7 +281,14 @@ final class MDTextView: NSTextView {
 
     override func setFrameSize(_ size: NSSize) {
         super.setFrameSize(size)
-        if wraps, size.width > 20 { fit(size.width) }
+        if wraps, !measuring, size.width > 20 { fit(size.width) }
+    }
+
+    /// The lines are broken for the width the view has, and not for one that was only measured: they
+    /// would run over what comes below.
+    override func viewWillDraw() {
+        if wraps, frame.width > 20 { fit(frame.width) }
+        super.viewWillDraw()
     }
 
     override func clicked(onLink link: Any, at charIndex: Int) {

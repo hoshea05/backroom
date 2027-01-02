@@ -41,6 +41,16 @@ extension SelfTest {
             }
         }
         check("a growing reply looks the same as a finished one", same)
+        // SwiftUI measures at widths it then does not use; the text has to stay as wide as its view.
+        let words = NSAttributedString(string: String(repeating: "some words that wrap ", count: 30), attributes: [.font: NSFont.systemFont(ofSize: 14)])
+        let prose = MDTextView.make(wraps: true)
+        prose.show(words)
+        prose.setFrameSize(NSSize(width: 600, height: prose.height(for: 600)))
+        let room = prose.frame.height
+        check("narrower text is longer", prose.height(for: 300) > room)
+        prose.viewWillDraw()
+        prose.layoutManager?.ensureLayout(for: prose.textContainer!)
+        check("text fits its view after another width was only measured", (prose.layoutManager?.usedRect(for: prose.textContainer!).height ?? 0) <= room)
         if let out {
             let view = MarkdownView(text: markdownSample).padding(24).frame(width: 768).background(Color(nsColor: .windowBackgroundColor))
             snapshot(view, out + "/light.png", dark: false)

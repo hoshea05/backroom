@@ -179,6 +179,12 @@ extension SelfTest {
             clip.scroll(to: NSPoint(x: clip.bounds.minX, y: doc.isFlipped ? doc.frame.maxY - clip.bounds.height : doc.frame.minY))
             await write(30)
             check("follows again at the bottom", follow.distanceFromBottom < 1)
+            // The panel beside it takes more room or less, and the text breaks its lines anew.
+            for width in [560.0, 900, 480, 700, 900] {
+                window.setContentSize(NSSize(width: width, height: 700))
+                for _ in 0..<6 { update(); try? await Task.sleep(nanoseconds: 30_000_000) }
+                check("stays at the end when it is \(Int(width)) wide", follow.following && follow.distanceFromBottom < 1)
+            }
             // The same before the first word, while Claude thinks.
             session.items += [.user(text: "One more question"), .thinking(id: "t", text: "", seconds: 0)]
             session.busy = true

@@ -7,7 +7,7 @@ extension SelfTest {
         let check = Checks("BOARD_DRAG")
         let project = Project(name: "Shop", path: dir + "/shop")
         try? FileManager.default.createDirectory(atPath: project.path, withIntermediateDirectories: true)
-        // Triage gets the message and never answers, so what it was given stays in Next.
+        // Triage gets the message and never answers, so what it was given stays in Now.
         fakeClaude(dir, "silent", "#!/bin/bash\ncat > /dev/null\n")
         let store = AppStore()
         store.projects = [project]
@@ -64,16 +64,14 @@ extension SelfTest {
                 v.cacheDisplay(in: v.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out + "/\(name).png"))
             }
-            let columnWidth = BoardLayout.metrics(width: size.width, zoom: 1).columnWidth
-            @MainActor func middle(_ column: BoardRow.Column) -> CGFloat {
-                let index = BoardRow.Column.allCases.firstIndex(of: column) ?? 0
-                return BoardLayout.sidePadding + (columnWidth + BoardLayout.gap) * CGFloat(index) + columnWidth / 2
+            var width = size.width
+            @MainActor func middle(_ place: BoardRow.Place) -> CGFloat {
+                let column = BoardLayout.columnWidth(width), index = BoardRow.Place.lists.firstIndex(of: place) ?? 0
+                return BoardLayout.sidePadding + (column + BoardLayout.gap) * CGFloat(index) + column / 2
             }
-            @MainActor func column(_ title: String) -> BoardRow.Column? { store.boardRows(id).first { $0.title == title }?.column }
-            var cardY: CGFloat = 130
-            /// Drags the top card of a column.
-            @MainActor func drag(_ from: BoardRow.Column, _ to: BoardRow.Column, _ name: String? = nil) async {
-                let start = CGPoint(x: middle(from), y: cardY), end = CGPoint(x: middle(to), y: 340)
+            @MainActor func place(_ title: String) -> BoardRow.Place? { store.boardRows(id).first { $0.title == title }?.place }
+            @MainActor func all() -> [String] { store.boardRows(id).map { "\($0.title) \($0.place)" }.sorted() }
+            @MainActor func drag(_ start: CGPoint, _ end: CGPoint, _ name: String? = nil) async {
                 await mouse(.leftMouseDown, start)
                 for i in 1...12 {
                     let t = CGFloat(i) / 12
@@ -82,32 +80,52 @@ extension SelfTest {
                 try? await Task.sleep(nanoseconds: 200_000_000)
                 if let name { picture(name) }
                 await mouse(.leftMouseUp, end)
-                try? await Task.sleep(nanoseconds: 200_000_000)
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+            var cardY: CGFloat = 92
+            /// The top card of a list, and where a card is dropped.
+            @MainActor func top(_ place: BoardRow.Place) -> CGPoint { CGPoint(x: middle(place), y: cardY) }
+            @MainActor func spot(_ place: BoardRow.Place) -> CGPoint {
+                place == .done ? CGPoint(x: width / 2, y: size.height - 28) : CGPoint(x: middle(place), y: 340)
             }
 
             picture("board-light")
             // The heights above the cards depend on the fonts: look for the first card from the top.
-            let first = store.boardRows(id).first { $0.column == .later }?.title ?? ""
-            while column(first) == .later, cardY < 230 {
-                await drag(.later, .done, "held-light")
-                if column(first) == .later { cardY += 14 }
+            let first = BoardRow.inOrder(store.boardRows(id), .later).first?.title ?? ""
+            while place(first) == .later, cardY < 200 {
+                await drag(top(.later), spot(.done), "held-light")
+                if place(first) == .later { cardY += 10 }
             }
-            check("a drop on Done is done at once", column(first) == .done, "\(first) \(cardY)")
+            check("a drop on Done is done at once", place(first) == .done, "\(first) \(cardY)")
             window.appearance = NSAppearance(named: .darkAqua)
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            picture("board-dark")
-            await drag(.done, .later)
-            check("and back to Later", column(first) == .later, "\(String(describing: column(first)))")
-            let before = store.boardRows(id).map { "\($0.title) \($0.column)" }.sorted()
-            await drag(.later, .needsYou, "refused-dark")
-            await drag(.next, .later)
-            check("a list that does not take the card leaves it where it was",
-                  store.boardRows(id).map { "\($0.title) \($0.column)" }.sorted() == before)
-            await drag(.later, .working, "held-dark")
-            await wait(5) { store.boardRows(id).contains { $0.task == nil && $0.column == .next } }
-            check("a drop on Working gives it to Triage", store.boardRows(id).contains { $0.task == nil && $0.column == .next })
+            let title = CGPoint(x: BoardLayout.sidePadding + 50, y: size.height - 28)
+            await mouse(.leftMouseDown, title)
+            await mouse(.leftMouseUp, title)
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            picture("done-open-dark")
+            await drag(CGPoint(x: BoardLayout.sidePadding + 90, y: size.height - 40), spot(.later))
+            check("and back to Later", place(first) == .later, "\(String(describing: place(first)))")
+            let before = all()
+            await drag(top(.later), CGPoint(x: middle(.now), y: 14), "refused-dark")
+            check("a drop beside the lists leaves it where it was", all() == before)
+            let next = BoardRow.inOrder(store.boardRows(id), .later).first?.title ?? ""
+            await drag(top(.later), spot(.soon))
+            check("a drop on Soon only moves it", place(next) == .soon && store.boardHanded[id] == nil)
+            await drag(top(.later), spot(.now), "held-dark")
+            await wait(5) { store.boardRows(id).contains { $0.task == nil && $0.place == .now } }
+            check("a drop on Now gives it to Triage", store.boardRows(id).contains { $0.task == nil && $0.place == .now })
             check("and stays on the board", store.selection == .board(project: id))
             picture("handed-dark")
+
+            // In the panel beside the chat.
+            width = 480
+            window.setContentSize(CGSize(width: width, height: size.height))
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            let queued = "Faster search in the order list"
+            await drag(top(.soon), spot(.later), "held-narrow")
+            check("a narrow board works the same", place(queued) == .later && store.allTasks.contains { $0.title == queued && $0.paused == true },
+                  "\(all())")
+            picture("narrow-dark")
             check.finish()
         }
     }
