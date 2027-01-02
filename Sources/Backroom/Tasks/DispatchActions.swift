@@ -11,6 +11,8 @@ extension AppStore {
     static let maxSentBack = 2
     /// How many tasks it may start by itself (a review, a missing step) before the owner has said something.
     static let maxAlone = 3
+    /// How often it is asked to write a block again that cannot be read.
+    static let maxAgain = 2
 
     // MARK: The chat
 
@@ -54,17 +56,34 @@ extension AppStore {
         func line(_ t: WorkTask) -> String {
             let badge = board(id).numbers[Board.key(t.id)].map { "#\($0) " } ?? ""
             var out = "- \(badge)[\(t.shortID)] \(t.title): \(taskState(t).label)"
-            if let c = taskChanges[t.id], !c.files.isEmpty { out += ", \(c.files.count) files changed, not merged yet" }
+            if let c = taskChanges[t.id], !c.files.isEmpty {
+                let names = c.files.prefix(8).map { ($0.path as NSString).lastPathComponent }.joined(separator: ", ")
+                out += ", \(c.files.count) files changed, not merged yet (\(names)\(c.files.count > 8 ? ", …" : ""))"
+            }
+            if t.queued == true, t.paused == true { out += ", held by the owner" }
             let first = blockers(t).map { "\u{201C}\($0.title)\u{201D}" }
             if t.queued == true, !first.isEmpty { out += ", waits until \(first.joined(separator: " and ")) is merged" }
             if t.proHold == true { out += ", waits for the owner's OK to use Pro" }
             return out
         }
         let open = tasks(in: id, open: true), closed = tasks(in: id, open: false).prefix(5)
-        return (["Open tasks now:" + (open.isEmpty ? " none" : "")] + open.map(line)
-                + (closed.isEmpty ? [] : ["Closed last:"] + closed.map(line))
-                + boardContext(id)
-                + (teamDrafts[id] == nil ? [] : ["The setup you proposed waits for the owner."])).joined(separator: "\n")
+        let trouble = handTrouble.removeValue(forKey: id) ?? []
+        // The newest notes once more: in a long conversation the ones at its start are far away.
+        var rules: [String] = [], room = 1200
+        for line in setup(id).notes.split(separator: "\n").reversed() {
+            room -= line.count
+            guard room >= 0 else { break }
+            rules.insert(String(line), at: 0)
+        }
+        var head: [String] = rules.isEmpty ? [] : ["Rules and facts of this project that always hold:"] + rules
+        if let news = baseNews[id] { head.append(news) }
+        if !trouble.isEmpty { head += ["This went wrong with what you handed out last:"] + trouble.map { "- " + $0 } }
+        head.append("Open tasks now:" + (open.isEmpty ? " none" : ""))
+        head += open.map(line)
+        if !closed.isEmpty { head += ["Closed last:"] + closed.map(line) }
+        head += boardContext(id)
+        if teamDrafts[id] != nil { head.append("The setup you proposed waits for the owner.") }
+        return head.joined(separator: "\n")
     }
 
     // MARK: Handing out
@@ -81,9 +100,19 @@ extension AppStore {
         guard s.turnOutcome == .finished || s.turnOutcome == .wrappedUp else { return }
         // Asked once to fill it; an empty board is an answer too.
         if boards[id] == nil { changeBoard(id) { _ in } }
-        guard var work = s.takeWork() else { return }
+        let broken = Dispatch.isBroken(s.turnText)
+        let handed = s.takeWork()
+        // All of it comes again, also what could be read: else that would be handed out twice.
+        if broken { askAgain(id, alone: alone, from: s); return }
+        if askedAgain.removeValue(forKey: id) != nil, handed == nil { trouble(Self.lost, in: id, s) }
+        guard var work = handed else { return }
+        for note in work.forget { dropNote(note, in: id) }
         for note in work.notes { addNote(note, to: id) }
-        for m in work.messages { passOn(m, in: id, alone: alone, from: s) }
+        let said = alone ? OwnerSaid() : ownerSaid(s)
+        // Before anything new may start in its place. Only the owner stops a task.
+        if !alone { for name in work.stop { hold(name, in: id, from: s) } }
+        else if !work.stop.isEmpty { handTrouble[id, default: []].append("Nothing was stopped: you can stop a task only when the owner has asked for it.") }
+        for m in work.messages { passOn(m, in: id, alone: alone, pictures: said.now, from: s) }
         if alone, !work.tasks.isEmpty {
             let room = max(0, Self.maxAlone - (startedAlone[id] ?? 0))
             if work.tasks.count > room {
@@ -96,26 +125,96 @@ extension AppStore {
         creating = true
         Task {
             defer { takeBack(read, in: id) }
-            if !work.tasks.isEmpty { await createTasks(work.tasks, in: id, from: s) }
+            if !work.tasks.isEmpty { await createTasks(work.tasks, in: id, said: said, from: s) }
             // Afterwards: it may set the date of a task that is new.
             if !work.board.isEmpty { takeBoard(work.board, in: id, from: s) }
         }
     }
 
-    private func createTasks(_ items: [Dispatch.Item], in id: UUID, from s: ClaudeSession) async {
+    /// The owner sees it in the chat, and Triage hears it with the next message.
+    private func trouble(_ text: String, in id: UUID, _ s: ClaudeSession) {
+        s.items.append(.note(text: text))
+        handTrouble[id, default: []].append(text)
+    }
+
+    private static let lost = "This work was not started: Triage wrote it in a form Backroom cannot read. Ask for it once more."
+
+    /// A block that cannot be read: nobody would do the work, and Triage would think somebody does.
+    private func askAgain(_ id: UUID, alone: Bool, from s: ClaudeSession) {
+        let times = askedAgain[id] ?? 0
+        guard times < Self.maxAgain, let provider = s.sendConfig?()?.provider else {
+            askedAgain[id] = nil
+            trouble(Self.lost, in: id, s)
+            return
+        }
+        askedAgain[id] = times + 1
+        s.items.append(.note(text: "The work could not be read, so nothing has started yet. Triage is writing it again."))
+        // Later: this runs at the very end of its turn.
+        Task { @MainActor in
+            if alone, !s.isThinking { reportTurns.insert(id) }
+            s.sendWhenLoaded(Dispatch.again, provider: provider, stretch: .same)
+        }
+    }
+
+    /// What the owner wrote last, word for word, for the agent who does not see the chat.
+    struct OwnerSaid {
+        var words: [String] = []
+        /// Pictures of the newest message, and of the ones before it.
+        var now: [Attachment] = []
+        var before: [Attachment] = []
+    }
+
+    private func ownerSaid(_ s: ClaudeSession) -> OwnerSaid {
+        var out = OwnerSaid()
+        let last = s.items.compactMap { item -> (String, [Data])? in
+            if case .user(_, let text, let pictures, _) = item { return (text, pictures) }
+            return nil
+        }.suffix(3)
+        for (i, m) in last.enumerated() {
+            if !m.0.isEmpty { out.words.append(m.0.count > 1500 ? m.0.prefix(1500) + " …" : m.0) }
+            let pictures = m.1.map { Attachment(name: "Picture", data: $0, mediaType: TaskPictures.type($0)) }
+            if i == last.count - 1 { out.now = pictures } else { out.before += pictures }
+        }
+        return out
+    }
+
+    /// The owner wants a task to stop: one at work is stopped, one that waits does not start by itself.
+    func hold(_ name: String, in id: UUID, from s: ClaudeSession) {
+        guard let t = openTask(name, in: id) else { return trouble("Not stopped: there is no open task “\(name)”.", in: id, s) }
+        if t.queued == true { updateTask(t.id) { $0.paused = true } }
+        else if let setup = taskSetups[t.id] {
+            // Its copy of the code is still being made: that ends, and is made again when it may go on.
+            setup.stop()
+            updateTask(t.id) { $0.queued = true; $0.paused = true }
+        }
+        else if taskState(t) == .working || taskState(t) == .needsYou { stopTask(t.id) }
+        else { return trouble("“\(t.title)” is not at work, so there was nothing to stop.", in: id, s) }
+        s.items.append(.note(text: "Stopped: “\(t.title)”. What it did so far stays."))
+    }
+
+    /// Looks up where new work starts and whether another branch is newer.
+    func loadBaseNews(_ id: UUID) {
+        guard let p = project(id), id != Self.general.id else { return }
+        Task { @MainActor [weak self] in
+            let news = await Task.detached { GitWorktree.baseNews(p.path, base: p.baseBranch, path: ClaudeSession.loginPath) }.value
+            self?.baseNews[id] = news
+        }
+    }
+
+    private func createTasks(_ items: [Dispatch.Item], in id: UUID, said: OwnerSaid, from s: ClaudeSession) async {
         guard let project = project(id) else { return }
         let folder = project.path
         let result = await Task.detached { Result { try GitWorktree.inspect(folder, path: ClaudeSession.loginPath) } }.value
         guard case .success(let repo) = result else {
-            if case .failure(let e) = result { s.items.append(.note(text: "The work could not be started: \(e.localizedDescription)")) }
+            if case .failure(let e) = result { trouble("The work could not be started: \(e.localizedDescription)", in: id, s) }
             return
         }
         guard let base = ([project.baseBranch, repo.current].compactMap { $0 }.first { repo.branches.contains($0) }) ?? repo.branches.first else {
-            s.items.append(.note(text: "The work could not be started: this repository has no local branch to start from."))
+            trouble("The work could not be started: this repository has no local branch to start from.", in: id, s)
             return
         }
         if items.count > Self.maxNew {
-            s.items.append(.note(text: "Only the first \(Self.maxNew) of \(items.count) tasks were started. Ask for the others when these are done."))
+            trouble("Only the first \(Self.maxNew) of \(items.count) tasks were started. Ask for the others when these are done.", in: id, s)
         }
         for item in Dispatch.ordered(Array(items.prefix(Self.maxNew))) {
             let role = item.role.map { WorkTask.Role(rawValue: TeamRole.slug($0)) }
@@ -128,10 +227,15 @@ extension AppStore {
                     + "See it with: git -C '\(about.worktree)' diff \(about.baseCommit)\nFiles that are new and not committed: git -C '\(about.worktree)' status --short\n"
                     + "It was asked: \(about.request)"
             }
+            if !said.words.isEmpty {
+                request += "\n\nThe owner's last messages in the chat, word for word. They may also be about other things; your part is what is asked above.\n"
+                    + said.words.map { "> " + $0.replacingOccurrences(of: "\n", with: "\n> ") }.joined(separator: "\n\n")
+            }
             if let error = createTask(in: project, repo: repo, request: request, base: base, effort: s.effort, thinking: s.fixedThinking,
                                       model: item.model, role: known, taken: Set(repo.branches), fromChat: true,
-                                      title: item.title, after: after, holdForPro: holdsForPro(item.model)) {
-                s.items.append(.note(text: "The work could not be started: \(error)"))
+                                      title: item.title, after: after, holdForPro: holdsForPro(item.model),
+                                      commit: item.commit, pictures: Array((said.now + said.before.reversed()).prefix(TaskPictures.most))) {
+                trouble("The work could not be started: \(error)", in: id, s)
                 return
             }
             if let t = allTasks.last { linkBoard(t) }
@@ -148,15 +252,21 @@ extension AppStore {
             ?? open.first { $0.title.caseInsensitiveCompare(name) == .orderedSame }
     }
 
-    private func passOn(_ m: Dispatch.Message, in id: UUID, alone: Bool, from s: ClaudeSession) {
+    private func passOn(_ m: Dispatch.Message, in id: UUID, alone: Bool, pictures: [Attachment], from s: ClaudeSession) {
         let t = openTask(m.task, in: id)
         // Not at work yet: it starts with the addition.
         if let t, t.phase == .setup {
-            updateTask(t.id) { $0.request += "\n\nAdded later: " + m.text }
+            let saved = TaskPictures.save(pictures, task: t)
+            updateTask(t.id) {
+                $0.request += "\n\nAdded later: " + m.text + TaskPictures.mention(saved)
+                if !saved.isEmpty { $0.pictures = ($0.pictures ?? []) + saved }
+                $0.paused = nil
+            }
+            startWaiting(id)
             return
         }
         guard let t, let work = taskSession(t.id), let provider = work.sendConfig?()?.provider else {
-            s.items.append(.note(text: "Not passed on: there is no open task “\(m.task)”."))
+            trouble("Not passed on: there is no open task “\(m.task)”.", in: id, s)
             return
         }
         if alone, (t.sentBack ?? 0) >= Self.maxSentBack {
@@ -165,7 +275,7 @@ extension AppStore {
         }
         updateTask(t.id) { $0.sentBack = alone ? ($0.sentBack ?? 0) + 1 : 0 }
         let text = (alone ? "From the project's chat, after a look at your work: " : "From the owner, through the project's chat: ") + m.text
-        work.sendWhenLoaded(text, provider: provider, stretch: alone ? .next : .owner)
+        work.sendWhenLoaded(text, images: t.modelChoice == .pro || !TaskPictures.seen(by: provider) ? [] : pictures, provider: provider, stretch: alone ? .next : .owner)
     }
 
     // MARK: Waiting tasks
@@ -178,15 +288,15 @@ extension AppStore {
         guard !ownerIsAway(id) else { return }
         let open = allTasks.filter { $0.projectID == id && $0.isOpen }
         var room = Self.atOnce - open.filter { $0.fromChat == true && [.working, .settingUp].contains(taskState($0)) }.count
-        for t in open where t.queued == true && t.proHold != true && room > 0 && blockers(t).isEmpty {
+        for t in open where t.queued == true && t.paused != true && taskSetups[t.id] == nil && t.proHold != true && room > 0 && blockers(t).isEmpty {
             room -= 1
             startNow(t.id)
         }
     }
 
     func startNow(_ id: UUID) {
-        guard task(id)?.queued == true else { return }
-        updateTask(id) { $0.queued = nil }
+        guard task(id)?.queued == true, taskSetups[id] == nil else { return }
+        updateTask(id) { $0.queued = nil; $0.paused = nil }
         setUpTask(id)
     }
 
@@ -240,6 +350,7 @@ extension AppStore {
         if let changes, !changes.files.isEmpty {
             text.append("\(changes.files.count) files changed, +\(changes.added) -\(changes.deleted). See them with: git -C '\(t.worktree)' diff \(t.baseCommit)"
                         + " (new files that are not committed: git -C '\(t.worktree)' status --short)")
+            text.append("The changes:\n" + changes.excerpt())
         } else if state == .ready {
             text.append("It changed no files.")
         }
@@ -248,11 +359,13 @@ extension AppStore {
         }
         if let words { text.append("Its last words:\n\(words.suffix(answers ? 6000 : 1500))") }
         let changed = changes?.files.isEmpty == false
+        let pictures = TaskPictures.named(in: words ?? "", by: t)
+        if !pictures.isEmpty { text.append("The pictures with this message are in this order: " + pictures.joined(separator: ", ")) }
         let others = allTasks.filter { $0.projectID == t.projectID && $0.id != id && $0.fromChat == true && $0.isOpen }
         if !others.contains(where: { [.working, .settingUp, .needsYou, .proHold].contains(taskState($0)) || $0.queued == true }) {
             text.append("No other task is at work or waiting to start.")
         }
-        add(TaskReport(id: id, text: text.joined(separator: "\n")), in: t.projectID)
+        add(TaskReport(id: id, text: text.joined(separator: "\n"), pictures: pictures), in: t.projectID)
         // Its answer is all there is, and Triage passes that on.
         if answers, !changed, changes != nil, state == .ready, t.plan?.waitsFor == nil, s?.turnOutcome == .finished {
             await discardTask(id, answered: true, byOwner: false)
@@ -273,8 +386,9 @@ extension AppStore {
         reports[id] = nil
         let news = list.filter { r in r.state == nil || r.state == task(r.id).map(taskState) }
         guard !news.isEmpty else { return }
+        let pictures = s.modelChoice == .pro || !TaskPictures.seen(by: provider) ? [] : TaskPictures.load(Array(news.flatMap(\.pictures).prefix(TaskPictures.most)))
         reportTurns.insert(id)
-        if !s.send(TaskReport.message(news), effort: s.effort, provider: provider, stretch: .next, depth: .usual) {
+        if !s.send(TaskReport.message(news), images: pictures, effort: s.effort, provider: provider, stretch: .next, depth: .usual) {
             reportTurns.remove(id)
         }
     }
@@ -303,6 +417,16 @@ extension AppStore {
         var team = setup(id)
         guard !team.notes.contains(note) else { return }
         team.notes += (team.notes.isEmpty ? "" : "\n") + note
+        saveSetup(team, for: id)
+    }
+
+    /// Takes out the lines that say what is not true any more.
+    func dropNote(_ note: String, in id: UUID) {
+        var team = setup(id)
+        func plain(_ s: some StringProtocol) -> String { s.trimmingCharacters(in: CharacterSet(charactersIn: "-•* ")) }
+        let lines = team.notes.components(separatedBy: "\n"), left = lines.filter { plain($0) != plain(note) }
+        guard left.count < lines.count else { return }
+        team.notes = left.joined(separator: "\n")
         saveSetup(team, for: id)
     }
 }

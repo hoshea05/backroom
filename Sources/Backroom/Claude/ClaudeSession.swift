@@ -346,7 +346,7 @@ final class ClaudeSession: ObservableObject {
                 if text.hasPrefix("This session is being continued from a previous conversation") {
                     items.append(.note(text: "Conversation compacted (earlier part summarized)"))
                 } else {
-                    if OwnerText.isInternal(text) { text = "" }
+                    if OwnerText.isInternal(text) { text = ""; pics = [] }
                     if !text.isEmpty || !pics.isEmpty { items.append(.user(text: text, images: pics)) }
                 }
             }
@@ -751,12 +751,12 @@ final class ClaudeSession: ObservableObject {
     }
 
     /// For Backroom's own messages: an old conversation is read from disk first.
-    func sendWhenLoaded(_ text: String, provider: Provider, stretch: Stretch = .owner) {
-        guard loading else { send(text, effort: effort, provider: provider, stretch: stretch); return }
+    func sendWhenLoaded(_ text: String, images: [Attachment] = [], provider: Provider, stretch: Stretch = .owner) {
+        guard loading else { send(text, images: images, effort: effort, provider: provider, stretch: stretch); return }
         Task { @MainActor [weak self] in
             while self?.loading == true { try? await Task.sleep(nanoseconds: 200_000_000) }
             guard let self else { return }
-            self.send(text, effort: self.effort, provider: provider, stretch: stretch)
+            self.send(text, images: images, effort: self.effort, provider: provider, stretch: stretch)
         }
     }
 

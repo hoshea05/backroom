@@ -134,6 +134,11 @@ final class AppStore: ObservableObject {
     /// What Triage has not been told yet about tasks, and the projects where it is answering that.
     var reports: [UUID: [TaskReport]] = [:]
     var reportTurns: Set<UUID> = []
+    /// What could not be handed out, for Triage's next message, and how often it was asked to write a block again.
+    var handTrouble: [UUID: [String]] = [:]
+    var askedAgain: [UUID: Int] = [:]
+    /// Where new work starts, and newer branches beside it.
+    var baseNews: [UUID: String] = [:]
     /// How long a task has to be at rest before it counts as ended (tests use less).
     var reportDelay = 2.0
     /// Projects where Triage said something by itself that the owner has not seen.

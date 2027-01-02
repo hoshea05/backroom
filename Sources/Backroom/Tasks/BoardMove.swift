@@ -115,7 +115,7 @@ extension AppStore {
         takeBack((boardHanded[id] ?? [:]).filter { $0.value == message }.map(\.key), in: id)
     }
 
-    private func stopTask(_ id: UUID) {
+    func stopTask(_ id: UUID) {
         guard let t = task(id) else { return }
         if let s = liveTaskSession(t), s.isThinking {
             // Only helpers in the background are left: there is no turn to interrupt.

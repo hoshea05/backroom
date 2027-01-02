@@ -34,6 +34,20 @@ extension SelfTest {
         check("and not shown", Dispatch.visible(block) == "好，我分成两件事，按顺序做。你不用管，做完或者要你决定时我会叫你。"
               && Dispatch.visible(String(block.dropLast(30))) == Dispatch.visible(block))
         check("a broken block is shown", Dispatch.visible(Dispatch.fence + "\n{oops\n```").contains("oops") && Dispatch.parse(Dispatch.fence + "\n{oops\n```") == nil)
+        func fenced(_ json: String) -> String { Dispatch.fence + "\n" + json + "\n```" }
+        check("usual slips in a block are mended",
+              Dispatch.parse(fenced(#"{"tasks": [{"title": "Tabs", "request": "The "Later" tab\_bar: say "done", then stop."}]}]}"#))?.tasks.first?.request == nil
+              && Dispatch.parse(fenced(#"{"tasks": [{"title": "Tabs", "request": "The "Later" tab\_bar."}]}]}"#))?.tasks.first?.request == #"The "Later" tab\_bar."#
+              && Dispatch.parse(fenced("{\"tasks\": [{\"title\": \"Two\", \"request\": \"One\nline\"}]};"))?.tasks.first?.request == "One\nline",
+              "\(String(describing: Dispatch.parse(fenced(#"{"tasks": [{"title": "Tabs", "request": "The "Later" tab\_bar."}]}]}"#))))")
+        check("one that cannot be read is noticed", Dispatch.isBroken(fenced("{oops")) && !Dispatch.isBroken(fenced("{\"stop\": []}")) && !Dispatch.isBroken("hello"))
+        let more = Dispatch.parse(fenced(##"{"stop": ["#3"], "forget": "Old rule.", "tasks": [{"title": "标题", "request": "x", "commit": "Fix the title"}]}"##))
+        check("stop, forget and the line for the history are read", more?.stop == ["#3"] && more?.forget == ["Old rule."] && more?.tasks.first?.commit == "Fix the title")
+        let changes = TaskChanges(files: [.init(path: "a.swift", added: 1, lines: [.init(id: 0, kind: .added, old: nil, new: 1, text: "let a = 1")]),
+                                          .init(path: "b.swift", added: 900, lines: (0..<900).map { .init(id: $0, kind: .added, old: nil, new: $0, text: "line \($0) of a long file") }),
+                                          .init(path: "c.swift", added: 1)])
+        let shown = changes.excerpt(perFile: 1000, total: 900)
+        check("a report holds the changes, cut where they are long", shown.contains("+ let a = 1") && shown.contains("cut here") && shown.contains("yourself: c.swift") && shown.count < 1300, shown)
         check("other text is left alone", Dispatch.visible("```swift\nx\n```") == "```swift\nx\n```" && Dispatch.parse("hello") == nil)
 
         try? fm.createDirectory(atPath: main, withIntermediateDirectories: true)
@@ -49,6 +63,9 @@ extension SelfTest {
         }
         answer(block, "hand-out")
         answer("The title is missing. I sent it back.\n\n" + Dispatch.fence + "\n{\"messages\": [{\"task\": \"Show project setup\", \"text\": \"Add a title.\"}]}\n```", "send-back")
+        answer("马上。\n\n" + Dispatch.fence + "\n{\"tasks\": [{\"title\": \"Picture work\" \"request\"}]}\n```", "broken")
+        answer("马上。\n\n" + Dispatch.fence + "\n{\"tasks\": [{\"title\": \"Picture work\", \"request\": \"Make it like the picture.\", \"commit\": \"Match the picture\"}]}\n```", "again")
+        answer("停了。\n\n" + Dispatch.fence + "\n{\"stop\": [\"Hold me\", \"Nothing\"], \"forget\": [\"Never touch main.\"], \"notes\": [\"Newer rule.\"]}\n```", "hold")
         answer("做完了。项目页现在能看到设置，点一下就能改。你看一眼，满意就点 Merge。", "fine")
         answer("The project page shows the setup now, and it can be edited.", "work")
         let script = root + "/fake-claude-dispatch.sh"
@@ -61,6 +78,9 @@ extension SelfTest {
             printf '%s\n' "$line" >> ../chat.log
             case "$line" in
             *backroom-report*) if [ -f ../sent ]; then cat ../fine.json; else touch ../sent; cat ../send-back.json; fi;;
+            *backroom-again*) cat ../again.json;;
+            *LIKE-THIS*) cat ../broken.json;;
+            *HOLD-IT*) cat ../hold.json;;
             *) cat ../hand-out.json;;
             esac
           else
@@ -249,6 +269,64 @@ extension SelfTest {
             store.openChat(id)
             check("it starts when they are back", named("Later")?.queued == nil)
             await wait("its copy is made") { named("Later")?.phase == .active }
+
+            // A block that cannot be read is asked for again, and the owner's words and picture reach the task.
+            let dot = NSImage(size: NSSize(width: 8, height: 8), flipped: false) { NSColor.red.setFill(); $0.fill(); return true }
+            if let chat, let picture = ComposerField.Coordinator.attachment(dot, name: "dot"), let provider = chat.sendConfig?()?.provider {
+                await wait("the chat is free") { !chat.isThinking }
+                chat.send("LIKE-THIS 照这张图改。", images: [picture], effort: .natural, provider: provider)
+                await wait("a broken block is written again") { named("Picture work") != nil }
+                let t = named("Picture work")
+                check("the owner's words go with it", t?.request.contains("> LIKE-THIS 照这张图改。") == true, t?.request ?? "")
+                check("and the picture is kept for it", t?.pictures?.count == 1 && t?.pictures?.allSatisfy { fm.fileExists(atPath: $0) } == true)
+                check("and the line for the history", t?.commit == "Match the picture")
+                await wait("the agent is told where the picture is") { named("Picture work").map { read($0.workdir + "/work.txt").contains("The owner's pictures from the chat") } == true }
+                if let t = named("Picture work") {
+                    let made = t.workdir + "/result.png"
+                    try? picture.data.write(to: URL(fileURLWithPath: made))
+                    check("a picture the agent names is found", TaskPictures.named(in: "看这里：`\(made)`，还有 result.png 和 /tmp/none-\(UUID()).png。", by: t) == [made],
+                          "\(TaskPictures.named(in: "看这里：`\(made)`，还有 result.png。", by: t))")
+                }
+                _ = store.createTask(in: project, repo: repo, request: "wait", base: "trunk", effort: .natural, taken: [], fromChat: true, title: "Hold me",
+                                     after: [named("Picture work")?.id].compactMap { $0 })
+                check("a model on this Mac gets no picture inline, others do", !TaskPictures.seen(by: provider)
+                      && TaskPictures.seen(by: Provider(name: "D", baseURL: "https://api.deepseek.com/anthropic", keychainService: "", mainModel: "m", proModel: "", fastModel: "")))
+                // A report that is still on its way would take the trouble along.
+                await wait("the chat is free again") {
+                    !chat.isThinking && store.reports[id] == nil
+                        && store.allTasks.allSatisfy { $0.phase != .active || (store.taskState($0) != .working && $0.reported == $0.turns ?? 0) }
+                }
+                chat.send("HOLD-IT 先停一下。", effort: .natural, provider: provider)
+                await wait("the owner can have a waiting task held") { named("Hold me")?.paused == true }
+                check("a wrong name is told to Triage", store.handTrouble[id]?.contains { $0.contains("Nothing") } == true)
+                check("a note can be taken back", store.teams[id]?.notes == "Newer rule.", store.teams[id]?.notes ?? "")
+                let context = store.chatContext(id)
+                check("the notes and the trouble go with the next message", context.contains("Newer rule.") && context.contains("went wrong") && context.contains("held by the owner"), context)
+                check("the trouble only once", !store.chatContext(id).contains("went wrong"))
+                store.startNow(named("Hold me")!.id)
+                check("and it can be started by hand", named("Hold me")?.paused == nil && named("Hold me")?.queued == nil)
+                // Stopped while its copy of the code is still being made.
+                store.projects[0].setupCommand = "sleep 30"
+                _ = store.createTask(in: store.projects[0], repo: repo, request: "slow", base: "trunk", effort: .natural, taken: [], fromChat: true, title: "Slow start")
+                if let slow = named("Slow start") {
+                    store.startNow(slow.id)
+                    await wait("it is being prepared") { store.taskSetups[slow.id] != nil && fm.fileExists(atPath: slow.worktree) }
+                    store.hold("Slow start", in: id, from: chat)
+                    await wait("the preparation ends at once") { store.taskSetups[slow.id] == nil }
+                    check("and it waits for the owner", named("Slow start")?.phase == .setup && named("Slow start")?.paused == true && named("Slow start")?.queued == true)
+                    store.projects[0].setupCommand = nil
+                    store.startNow(slow.id)
+                    await wait("then it goes on") { named("Slow start")?.phase == .active }
+                }
+            } else { check("a picture can be made", false) }
+            git("branch", "newer")
+            write("two\n", main + "/b.txt")
+            git("checkout", "-q", "newer"); git("add", "-A")
+            _ = GitWorktree.run(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "ahead"], in: main, path: path,
+                                env: ["GIT_COMMITTER_DATE": "2040-01-01T00:00:00Z"])
+            git("checkout", "-q", "trunk")
+            let news = GitWorktree.baseNews(main, base: nil, path: path) ?? ""
+            check("a newer branch is named", news.hasPrefix("New work starts from trunk") && news.contains("newer (2040-01-01, 1 commits"), news)
 
             // A Pro task Triage hands out waits for the owner's OK before it starts, and its
             // answer pins Main (the cheap path) or keeps Pro.

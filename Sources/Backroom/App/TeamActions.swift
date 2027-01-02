@@ -138,6 +138,7 @@ extension AppStore {
             }
         }
         loadBoardChat(id)
+        loadBaseNews(id)
         progress[id] = ProgressStore.load(id)
         teams[id] = try? TeamStore.read(TeamStore.file(id))?.get()
         teamDrafts[id] = TeamStore.read(TeamStore.draftFile(id)).map { r in

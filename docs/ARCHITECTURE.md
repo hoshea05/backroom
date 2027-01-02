@@ -124,6 +124,11 @@ files), `Chat` (what a conversation looks like), `Tasks` and `SelfTest`.
   at rest, the chat gets a `<backroom-report>` message, which is not shown, and may send it back twice without the
   owner. The open tasks go along with every message as a `<backroom-hint>` (`ClaudeSession.context`). A task in the
   block may carry `"model": "pro"` (guided by the provider-dependent Triage prompt) and keeps it as its model choice.
+  `stop` interrupts a task or holds a waiting one (`WorkTask.paused`), `forget` takes notes out. `createTasks` adds the owner's last
+  three messages word for word and their pictures (`TaskPictures`, files under `~/.backroom/projects/<id>/pictures` until the merge). A
+  report carries the changes themselves (`TaskChanges.excerpt`) and the pictures the agent named in its last message. `Dispatch.mended`
+  repairs usual slips in the JSON; a block that still cannot be read is asked for again (`Dispatch.again`, `maxAgain`). What failed goes
+  along with the next message (`handTrouble`), as do the newest notes, the files open tasks have changed and `GitWorktree.baseNews`.
 - `FollowUp.swift`: Triage speaks up by itself. `watchTasks` looks at the tasks every 20 seconds, without a model, and sends a
   `<backroom-report>` when one made progress, waits for an answer or is silent (`FollowPace`); `DispatchActions` does it when one
   ends or was cut off. Triage answers `NOTHING-NEW`, which is not shown, when there is nothing to tell. `ClaudeSession.about` remembers

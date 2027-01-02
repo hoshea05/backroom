@@ -10,6 +10,15 @@ never rewritten.
   more, which on DeepSeek is now the older, dearer and for most coding weaker one. Pro is used where you choose it.
 - **Effort → Auto** thinks as much as it can (Max) about work that is clearly hard, and when a part has to be repaired. It was
   High. Ordinary work stays on Low, which costs least; Triage now reads finished work on Low too.
+- **Triage** works more carefully. It gets the changes themselves and the pictures an agent made of its result with every report, compares them with
+  what you asked, and says so when nobody has looked at the result yet. Agents look at what they made before they call it done.
+- Your last messages, word for word, and your pictures go to the agent along with the task. They used to stay in the chat.
+- Work that Triage wrote in a form Backroom could not read was lost without a word. Small slips are mended, and otherwise it writes it again.
+- "Stop" and "pause" in the chat really stop a task, and a waiting one stays on hold until you say so.
+- More about the same screen goes to the task that is open there instead of a second one that undoes it. Triage is told which files open tasks have
+  changed, which branch new work starts from, and whether another branch is newer.
+- What you correct is written into the project's notes the first time, outdated notes are taken out, and the newest ones are repeated with every message.
+- **Merge** uses a line in the language of the project's history when the title is in another one.
 - It is interrupted less: a stretch of work may change 400 lines instead of 150, and time without a changed file no longer
   makes it stop and check itself.
 - How long the balance lasts is told in hours of work, not days: a range from a busy hour to an average one, and by the

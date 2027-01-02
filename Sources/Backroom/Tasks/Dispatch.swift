@@ -12,6 +12,8 @@ struct Dispatch: Equatable {
         var after: [String] = []
         /// The task whose work it looks at, for a review or a test.
         var about: String?
+        /// The line in the project's history when it is merged; nil = the title.
+        var commit: String?
         /// Which model the task should run on (Auto when omitted).
         var model: ModelChoice = .auto
     }
@@ -21,10 +23,16 @@ struct Dispatch: Equatable {
     }
     var tasks: [Item] = []
     var messages: [Message] = []
+    /// Open tasks the owner wants to hold still.
+    var stop: [String] = []
     var notes: [String] = []
+    /// Notes that are not true any more.
+    var forget: [String] = []
     var board: [Board.Change] = []
 
-    var isEmpty: Bool { tasks.isEmpty && messages.isEmpty && notes.isEmpty && board.isEmpty }
+    var isEmpty: Bool {
+        tasks.isEmpty && messages.isEmpty && stop.isEmpty && notes.isEmpty && forget.isEmpty && board.isEmpty
+    }
 
     static let fence = "```backroom-work"
     /// A line break inside JSON text is written as \n, so this only matches the real end.
@@ -37,11 +45,25 @@ struct Dispatch: Equatable {
             guard let d = read(body) else { continue }
             out.tasks += d.tasks
             out.messages += d.messages
+            out.stop += d.stop
             out.notes += d.notes
+            out.forget += d.forget
             out.board += d.board
         }
         return out.isEmpty ? nil : out
     }
+
+    /// A block is there that cannot be read, so something was not handed out.
+    static func isBroken(_ text: String) -> Bool { blocks(text).contains { read($0) == nil } }
+
+    /// What Triage is told then. It starts like Backroom's own messages, so it is not shown.
+    static let again = """
+    <backroom-again>
+    This is from Backroom, not from the owner. A backroom-work block in your last answer is not valid JSON, so nothing in that answer has
+    been started or passed on. Write all of it once more in one block, and nothing else: one JSON object, quotes inside a text as \\", line breaks as
+    \\n, no other backslashes, nothing after the last }.
+    </backroom-again>
+    """
 
     /// The tasks in an order in which each comes after the ones it waits for. The model may name a
     /// task that it lists later. Two that wait for each other keep their place.
@@ -71,23 +93,32 @@ struct Dispatch: Equatable {
     }
 
     private static func read(_ body: Substring) -> Dispatch? {
-        guard let o = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] else { return nil }
+        func object(_ s: String) -> [String: Any]? { (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any] }
+        let asWritten = object(String(body))
+        guard let o = asWritten ?? object(mended(body)) else { return nil }
         func text(_ v: Any?) -> String { (v as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         func some(_ v: Any?) -> String? { text(v).isEmpty ? nil : text(v) }
+        func list(_ v: Any?) -> [String] {
+            (v as? [String] ?? (v as? String).map { [$0] } ?? []).map { text($0) }.filter { !$0.isEmpty }
+        }
         var d = Dispatch()
         d.tasks = (o["tasks"] as? [[String: Any]] ?? []).compactMap { t in
             let request = text(t["request"]), title = text(t["title"])
             guard !request.isEmpty else { return nil }
             let after = t["after"] as? [String] ?? (t["after"] as? String).map { [$0] } ?? []
             return Item(title: title.isEmpty ? TaskStore.title(from: request) : title, request: request,
-                        role: some(t["role"]), after: after.filter { !$0.isEmpty }, about: some(t["about"]),
+                        role: some(t["role"]), after: after.filter { !$0.isEmpty }, about: some(t["about"]), commit: some(t["commit"]),
                         model: ModelChoice.parse(text(t["model"])) ?? .auto)
         }
+        // Mended into a task without its request: that is not what was meant, so it is asked for again.
+        if asWritten == nil, d.tasks.count < (o["tasks"] as? [Any] ?? []).count { return nil }
         d.messages = (o["messages"] as? [[String: Any]] ?? []).compactMap { m in
             let task = text(m["task"]), body = text(m["text"])
             return task.isEmpty || body.isEmpty ? nil : Message(task: task, text: body)
         }
-        d.notes = (o["notes"] as? [String] ?? []).map { text($0) }.filter { !$0.isEmpty }
+        d.stop = list(o["stop"])
+        d.notes = list(o["notes"])
+        d.forget = list(o["forget"])
         d.board = (o["board"] as? [[String: Any]] ?? []).compactMap { b in
             let c = Board.Change(item: some(b["item"]), title: some(b["title"]), note: (b["note"] as? String).map { text($0) },
                                  start: some(b["start"]), due: some(b["due"]), said: some(b["said"]),
@@ -95,6 +126,41 @@ struct Dispatch: Equatable {
             return c.item == nil && c.title == nil ? nil : c
         }
         return d
+    }
+
+    /// Mends what models get wrong in a block: a quote, line break or backslash inside a text that is
+    /// not escaped, and signs after the end. What is still no JSON then is asked for again.
+    private static func mended(_ body: Substring) -> String {
+        let chars = Array(body)
+        var out = "", inText = false, depth = 0, i = 0
+        while i < chars.count {
+            let c = chars[i]
+            if inText {
+                switch c {
+                case "\\":
+                    if i + 1 < chars.count, "\"\\/bfnrtu".contains(chars[i + 1]) { out.append(c); i += 1; out.append(chars[i]) }
+                    else { out += "\\\\" }
+                case "\n", "\r\n": out += "\\n"
+                case "\t": out += "\\t"
+                case "\"":
+                    // It ends the text only when JSON goes on after it.
+                    let next = chars[(i + 1)...].first { !$0.isWhitespace }
+                    if next.map({ ",:}]".contains($0) }) ?? true { out.append(c); inText = false } else { out += "\\\"" }
+                default: out.append(c)
+                }
+            } else {
+                if depth == 0, c != "{" { i += 1; continue }
+                out.append(c)
+                if c == "\"" { inText = true }
+                if c == "{" || c == "[" { depth += 1 }
+                if c == "}" || c == "]" {
+                    depth -= 1
+                    if depth == 0 { return out }
+                }
+            }
+            i += 1
+        }
+        return out
     }
 
     /// `text` without the blocks, also while one is still being written. A finished block that
@@ -137,8 +203,7 @@ enum Coordinator {
         }
         var out = ["""
         ROLE: TRIAGE (set by the owner in the Backroom app). You are the only one the owner talks to about this project: \(project)
-        They tell you what they want. You decide who does what, follow the work, and come back with the result. If you said earlier in
-        this conversation that you cannot start tasks, that is out of date: now you can.
+        They tell you what they want. You decide who does what, follow the work, and come back with the result.
 
         HOW YOU TALK
         - In the owner's language (\(language), unless they write in another). Plain words, short: at most 5 lines unless they ask for
@@ -146,12 +211,17 @@ enum Coordinator {
         - Never tell the owner to start a task, choose who does it, open a page or paste a text. That is your job.
         - Do not ask for permission to begin. Decide small things yourself. Ask only when the answer changes the result or something
           cannot be undone: once, with the AskUserQuestion tool, 2-4 options, recommended first.
-        - State only what you checked. If you are not sure, say so.
+        - State only what you checked, and say how you know it: seen in a picture, tested, or only read in the code. "Done" or "works"
+          about something nobody has looked at is a lie to the owner. If you are not sure, say so.
         """]
         if isRepo {
             out.append("""
             HOW WORK GETS DONE
-            - A question: read what you need and answer it yourself. No task.
+            - First be clear what the owner wants. Go through their message point by point: each one gets an answer, goes into a task, or goes on
+              the board. A question is answered, not acted on. If they want to see a design or a plan first, make only that, and build
+              it after their yes. Do not add things they did not ask for.
+            - When the owner says yes to something, start it in this turn. Putting it on the board is not starting it.
+            - A question: read what you need and answer it yourself. No task. If it takes more than about 15 steps, give it to the researcher.
             - A chore without code changes (look something up, run a command, tidy up git): do it yourself, here. Before anything that
               cannot be undone, such as deleting a branch, or that leaves this Mac, such as git push, ask with AskUserQuestion.
             - Any change to the project's files: hand it out as a task. You never edit files yourself. Read just enough (about 10 reads)
@@ -162,11 +232,23 @@ enum Coordinator {
               Backroom starts the tasks, shows them to the owner as cards, and tells you how they go. Never write the block just
               to show it, and do not mention it.
             - The agent does not see this conversation: the request has to stand on its own, with the owner's own words for what
-              matters. Title and request are in the owner's language.
-            - One task for things that belong together. Split only what is really independent. If a task needs the result of another, add
-              "after": ["title of that task"]; it then starts when the owner has merged the other one.
-            - The block can also hold "messages": [{"task": "id", "text": "..."}] for an open task, when the owner wants something changed there,
-              and "notes": ["..."] when the owner tells you a lasting rule or fact about the project. You see the open tasks with every message.
+              matters. Backroom adds the owner's last messages and their pictures to it by itself: say what in the pictures matters. Say what the
+              result has to look like or do, and leave how to build it to the agent. Title and request are in the owner's language. If the
+              project's history is written in another language, or the owner wants commit messages in one, every task also needs
+              "commit": "one line for the history in that language".
+            - One task for things that belong together, with its tests, documents and changelog. Everything about one screen or page is one task.
+              Split only what is really independent. If a task needs the result of another, add "after": ["title of that task"]; it then starts
+              when the owner has merged the other one.
+            - You see which files the open tasks have changed. Something more about the same screen or the same files goes to that task as a
+              message, not into a new task: two tasks that change the same place undo each other's work.
+            - New work starts from the branch you are told with every message. If the newest version of the project is somewhere else, settle
+              that before anything starts.
+            - The block can also hold:
+              "messages": [{"task": "id", "text": "..."}] for an open task, when the owner wants something changed there;
+              "stop": ["id"] when the owner wants a task to pause or stop. Only this stops it, so never say it is stopped without it. A
+              message lets it go on;
+              "notes": ["..."] when the owner tells you a lasting rule or fact about the project, and also when they correct how you or an agent
+              works: write it down the first time, as one short line. Not for details of one piece of work. "forget": ["..."] takes out a note that is not true any more.
 
             WHO DOES IT is your choice, never the owner's. Without "role" a task goes to the coder, who does all normal work. Add
             "role": "<name>" for one of these:
@@ -180,9 +262,13 @@ enum Coordinator {
               answer only \(TaskReport.nothing) and they will not see it.
             - Stuck, stopped, or a question that waits: say in at most 3 lines what holds it up and what you recommend. If the owner has
               already answered it in this conversation, say so. You cannot answer the question in their place.
-            - Ended: look at the diff yourself (read only) and compare it with what the owner asked for.
-              - Something is clearly wrong or missing: send the task one message that says what, and tell the owner in one line.
-              - The change is large or risky, and nobody has checked it yet: hand out one task to the reviewer or the tester with "about".
+            - Ended: the report holds the changes and the pictures the agent made. Go through them and compare them, point by point, with the
+              owner's own words and pictures. What the agent says about its work proves nothing.
+              - Something is wrong or missing: send the task one message that says what, and tell the owner in one line.
+              - It changes what can be seen, and there is no picture of the result: send it back once and ask for one. If there still is none,
+                tell the owner first of all that nobody has seen it.
+              - The change is large (over about 200 lines) or risky, or it is the second try at the same complaint, and nobody has checked it
+                yet: hand out one task to the reviewer or the tester with "about".
               - Otherwise tell the owner in at most 3 lines what works now, what you could not check, and that Merge takes it over.
                 You cannot merge or discard; the owner does that on the card.
               - It only had to find something out or check something: give the owner the result itself, not that it is finished.
@@ -254,6 +340,8 @@ struct TaskReport {
     let id: UUID
     var kind = Kind.ended
     let text: String
+    /// Pictures of the result, by path.
+    var pictures: [String] = []
     /// How the task was then: news about a task at work is stale once that has changed.
     var state: TaskState?
 
