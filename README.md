@@ -44,50 +44,47 @@ Then open Backroom and add the key in Settings → **Providers**. It is kept in 
 encrypted with Windows DPAPI.
 
 ## Features
-Both apps do the same.
+The Windows app is still at 0.5.0, so what is marked macOS, and the numbers below, may differ there.
 - **Projects are pages:** switch projects from the row of tabs across the top of the window (macOS: one
   click per project, drag a tab sideways to reorder, a **☰** button lists all of them with badges and paths,
   all under a single **Backroom** title bar; Windows: the sidebar list) and
-  the whole window shows its Triage, its board, its page and its tasks. Old conversations are folded away; coming
+  the whole window shows its Triage, its threads, its board and its page. Old conversations are folded away; coming
   back to **General** reopens the General conversation you were last in (a running one keeps going).
 - **Triage is the only one you talk to:** say what you want done. It splits the work into tasks, decides who does
   each (coder, researcher, reviewer or tester), and speaks up by itself when there is progress, when something is stuck and when
-  it is finished. You answer when it matters and click **Merge**.
-- **Board:** a kanban work tracker with **Needs you**, **Working**, **Next**, **Later** and **Done** side by side, the same
-  lanes as the sidebar. Clicking any card opens its details in a popover on the board — title, number, role, state, dates,
-  progress and an editable note, with **Open task page** on a task card and **Move to Done / Move to Later**, **Set dates…**
-  and **Remove** on an item — instead of jumping away. Every card can be dragged to another column: the card follows the
-  pointer, the column that takes it shows where it will land, and each drop does what it means (an item handed to Triage,
-  a waiting task started, a working one stopped, a closed one reopened or merged). Each card can carry your own note, a
-  due-date chip (click to set or change it), and a stable per-project number (`#12`). On macOS the columns tighten to fit the
-  window and scroll sideways when they cannot, the **Board coordinator** (its own chat per project, open by default) arranges
-  the board, its pane resizes by dragging its edge, and the timeline sits at the top — collapsible, with a span picker — for
-  the dates you have named yourself.
+  it is finished. You answer when it matters and click **Merge**. On macOS it passes your words and pictures on to the agent,
+  checks the result against them, and stops a task when you say so.
+- **Threads (macOS):** Triage is always on the left. The panel on the right lists every piece of work by what it needs:
+  **Needs you**, **Working**, **Next**, **Later** and **Done**. A click opens a thread there, with its live steps and its own
+  chat, and Triage stays beside it. A question with a few answers is answered on its row, and **Merge** is one click. On
+  Windows the same lanes are in the sidebar.
+- **Board:** the same work in columns. On macOS every card can be dragged to another column, and each drop does what it means
+  (an item handed to Triage, a waiting task started, a working one stopped, a closed one reopened or merged). A click on a card
+  shows its details: title, number, role, state, dates, progress, a note of several lines, and its actions. The timeline at the
+  top holds the dates you have named yourself. The columns tighten to fit the window and scroll sideways when they cannot.
 - **Look (macOS):** light mode is **Daylight Native** (plain white, warm orange accent) and dark mode is **Ink** — flat
   matte blue-black surfaces, hairline borders and an ice-blue accent, with no glow.
 - **Tasks:** an agent works in its own git worktree and branch; your project folder stays as it is.
   **Changes** shows the result file by file, a click on a line leaves a comment for the agent, and
   **Merge** puts it on your branch as one commit (needs git 2.38 or later; nothing is pushed) and removes the task's branch.
-  The Triage chat keeps at most one card, for the task that most needs you; other open tasks live in the sidebar with their
-  state and one line of progress.
-- **Asks only when it matters:** small decisions are its own. After 8 minutes or 150 changed lines
+  A conflict goes back to the agent by itself.
+- **Asks only when it matters:** small decisions are its own. After 8 minutes or 400 changed lines
   it compares its work with your request before it goes on, and after 30 minutes without you it waits. Larger tasks
   run in parts, and Backroom runs the project's check after each. **Stops → After every part** waits for you instead.
   On macOS the task's plan is a progress card above the input: while a part runs it folds to a compact row (parts
   checked, the current one highlighted, time and lines used), and a click opens every part with what each one did.
-- **Effort** is how deep the model thinks: **Auto** rates each message and part, or pick Low, High or Max.
-- **Model choice:** each task and conversation can use **Auto**, **Main** or **Pro** (DeepSeek's `deepseek-v4-pro`). Auto sends
-  clearly hard work to Pro and ordinary work to the main model; Triage keeps Pro for genuinely hard problems (it is told Pro
-  costs about 3–8× the main model) and an agent can move the same conversation to Pro for a hard step and back. On macOS a
-  Pro task Triage hands out waits on its card as **Allow Pro?** until you pick **Start on Main** or **Start on Pro**
-  (Settings → General turns this off), a Pro task shows a cost badge, and a running one can switch to Auto. Other providers
-  and providers without a Pro model never switch.
+- **Effort** is how deep the model thinks: **Auto** is Low for ordinary work, which costs least, and Max for clearly
+  hard work; or pick Low, High or Max.
+- **Model choice:** each task and conversation can use **Auto**, **Main** or **Pro** (DeepSeek's `deepseek-v4-pro`). On macOS Auto
+  stays on the main model, also for hard work: DeepSeek's Pro is now the older one, and costs about 3–8× as much. Pro is used
+  where you choose it or ask Triage for it, and such a task waits as **Allow Pro?** until you pick **Start on Main** or
+  **Start on Pro** (Settings → General turns this off). Providers without a Pro model never switch.
 - **Project page:** the accepted setup and notes are easy to scan (rules as a list, commands on one line with copy), and a
   **Progress** tracker keeps your notes with what each task did.
 - **Incognito:** a conversation in General that is not saved and uses no memory. Files it changes
   stay changed, and its cost counts as usual.
-- **Side chat:** each conversation and task has its own small side chat with its own saved history, opened from its row in
-  the sidebar (or ⌘; / `/btw`); it sits beside the info panel and never enters the conversation.
+- **Side chat:** each conversation and task has its own small side chat with its own saved history (⌘; or `/btw`).
+  It never enters the conversation.
 - **Messages while it works** are read after the current step; **Send now** does not wait.
 - **Conversations:** move them between projects, get short AI titles, and
   continue the ones you started in Claude Code (the original is never changed).
@@ -95,7 +92,8 @@ Both apps do the same.
   the project and anything unclear are asked), **Plan**, and **Bypass** (turned on in Settings).
 - **Streaming replies** that fold tool calls into one line, with approval and question cards.
 - **Attachments:** paste, drop or pick images, files and folders.
-- **Info panel:** balance and when it runs out (reacts to today's spending pace as well as the recent average), tokens, cache hits, cost, context with **Compact**,
+- **Balance (macOS):** always in the title bar, with about how many hours of work it is enough for.
+- **Info panel:** balance, tokens, cache hits, cost, context with **Compact**,
   running commands with a stop button, and changed files.
 - **Costs and Bill:** every turn with its tokens and cost. Import DeepSeek's monthly export to compare them hour by hour, the
   finest the bill has.
