@@ -244,12 +244,16 @@ enum KeyStore {
 
 /// Account balance, for providers that offer it (DeepSeek: GET /user/balance).
 struct BalanceInfo {
-    let text: String       // what the info panel shows, e.g. "¥12.50"
+    let text: String       // what is shown, e.g. "¥12.50"
     let cny: Double?       // numeric CNY total (nil if there is no positive CNY balance)
 }
 
 enum Balance {
+    /// What a self-test shows instead of asking the provider.
+    nonisolated(unsafe) static var sample: BalanceInfo?
+
     static func fetch(_ p: Provider) async -> BalanceInfo? {
+        if let sample { return sample }
         guard p.baseURL.contains("api.deepseek.com"), p.needsKey,
               let key = KeyStore.read(p.keychainService),
               let url = URL(string: "https://api.deepseek.com/user/balance") else { return nil }

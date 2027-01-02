@@ -182,7 +182,7 @@ struct ProjectTabsBar<Menu: View>: View {
                 .truncationMode(.tail)
                 .frame(maxWidth: 150, alignment: .leading)
             if waiting {
-                Circle().fill(theme.dark ? Color(hex: 0xFF9E5E) : .orange).frame(width: 7, height: 7)
+                TaskDot(state: .needsYou)
                     .accessibilityHidden(true)
             }
         }
@@ -484,7 +484,7 @@ private struct ProjectMenuContent<Menu: View>: View {
                 }
                 Spacer(minLength: 4)
                 if waiting {
-                    Circle().fill(theme.dark ? Color(hex: 0xFF9E5E) : .orange).frame(width: 7, height: 7)
+                    TaskDot(state: .needsYou)
                         .accessibilityHidden(true)
                 }
                 Color.clear.frame(width: 14, height: 14)

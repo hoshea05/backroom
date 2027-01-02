@@ -69,6 +69,12 @@ final class AppStore: ObservableObject {
     @Published var threadFull = false {
         didSet { if !threadFull, triageUnread.contains(page) { triageUnread.remove(page) } }
     }
+    /// The list of threads is folded away. What the owner opens by itself, a thread or the board, still shows.
+    @Published var panelFolded = UserDefaults.standard.bool(forKey: "panelFolded") {
+        didSet { if ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_DIR"] == nil { UserDefaults.standard.set(panelFolded, forKey: "panelFolded") } }
+    }
+    /// What the panel showed when it was folded, to come back to.
+    private var panelBehind: Selection?
     /// Groups of the list that are open: things for later, finished work and old conversations start folded.
     @Published var unfolded: Set<String> = []
     /// One message for the owner, shown as an alert.
@@ -278,13 +284,46 @@ final class AppStore: ObservableObject {
         }
     }
 
-    /// The conversation the selection stands for; the side chat and the details belong to it.
+    /// The conversation the selection stands for; the side chat belongs to it.
     var shownSession: ClaudeSession? { selection.flatMap { sessions[$0] } }
 
     /// From a thread back to the list or the board it was opened from.
     func closeThread() {
         guard let sel = selection else { return }
-        if threadFromBoard { selection = .board(project: sel.projectID) } else { openChat(sel.projectID) }
+        if threadFromBoard { selection = .board(project: sel.projectID) } else { showThreads(sel.projectID) }
+    }
+
+    /// The list of threads beside the chat, also when it was folded.
+    func showThreads(_ id: UUID) {
+        panelFolded = false
+        openChat(id)
+    }
+
+    /// The panel shows something other than the list: that was asked for, so folding does not hide it.
+    private var panelHasPage: Bool {
+        switch selection {
+        case .board, .home: return true
+        default: return isThread(selection)
+        }
+    }
+    var panelShown: Bool { !panelFolded || panelHasPage }
+
+    /// Folds the panel away, or brings it back with what it showed.
+    func togglePanel() {
+        if panelShown {
+            panelBehind = panelHasPage ? selection : nil
+            panelFolded = true
+            if panelHasPage { openChat(page) }
+        } else {
+            panelFolded = false
+            if let behind = panelBehind, behind.projectID == page { selection = behind }
+            panelBehind = nil
+        }
+    }
+
+    /// The conversation whose numbers are shown: the one in front, or the project's chat beside a page.
+    var usageSession: ClaudeSession? {
+        shownSession ?? (page == Self.general.id ? nil : sessions[chatSelection(page)])
     }
 
     /// Conversations and tasks in which an agent is at work.

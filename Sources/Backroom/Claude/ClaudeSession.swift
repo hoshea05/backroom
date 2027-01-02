@@ -16,7 +16,7 @@ struct QueuedMessage: Identifiable {
     var handedOver = false
 }
 
-/// Something running right now in a conversation, shown in the info panel's Processes section.
+/// Something running right now in a conversation, listed in its input bar.
 struct RunningProcess: Identifiable {
     enum Kind { case tool, background }
     let id: String
@@ -79,7 +79,7 @@ final class ClaudeSession: ObservableObject {
     @Published var sessionID: String?
     /// True while an old conversation is read from disk (large ones take a moment).
     @Published var loading = false
-    // Session stats for the info panel.
+    // Session stats, shown in the usage popover.
     @Published var tokensIn: Double = 0
     @Published var tokensOut: Double = 0
     @Published var tokensCached: Double = 0
@@ -589,7 +589,7 @@ final class ClaudeSession: ObservableObject {
     }
 
     /// The model tier this conversation uses right now (while running), or will start on its
-    /// next turn. Used by the info panel so the shown model matches how it is routed.
+    /// next turn. Used where it is shown, so the shown model matches how it is routed.
     func shownTier(_ provider: Provider) -> ModelTier {
         if running, let startedTier { return provider.canUsePro ? startedTier : .main }
         return routedTier(provider)

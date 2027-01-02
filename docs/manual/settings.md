@@ -11,6 +11,7 @@
 | and changes at most … lines | 改多少行就要自查，默认 400 行 |
 | and starts at most … sub-agents | 一次最多叫几个帮手，默认 1 个，帮手很花钱 |
 | Wait for me after … minutes on its own | 你不在时最多自己做多久，默认 30 分钟 |
+| Compact long conversations at | 对话多长时自动压缩成摘要，Auto 按你的习惯定，也可以关掉 |
 | Text size | 字的大小，也可以用 ⌘+ 和 ⌘− |
 | Allow bypass permissions | 允许使用“什么都不问”的模式。关掉后，正在用它的对话会回到 Auto |
 | Ask before Triage starts a task on Pro | Triage 给任务指定 Pro 后，先停在卡片上问你 **Start on Main** 还是 **Start on Pro**，再动手（默认开；只有设了 Pro 模型的 DeepSeek 才有这一项） |

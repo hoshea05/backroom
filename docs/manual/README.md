@@ -14,7 +14,7 @@ Backroom 让 Claude Code 用更便宜的模型（默认 DeepSeek）替你干活�
 6. [对话：发消息、附件、旁聊](chat.md)
 7. [权限：什么会先问你](permissions.md)
 8. [Effort 和 Stops：想多深，什么时候停](effort.md)
-9. [费用和信息栏](usage.md)
+9. [费用和余额](usage.md)
 10. [账单对账](bill.md)
 11. [周报草稿](week.md)
 12. [设置](settings.md)

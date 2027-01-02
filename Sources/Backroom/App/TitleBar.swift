@@ -51,6 +51,7 @@ struct TitleBar: View {
             HStack(spacing: 10) {
                 BalanceLine()
                 if let entry = menu.entry { TitleBarMenuButton(entry: entry, look: look) }
+                PanelToggle(look: look)
             }
             .padding(.trailing, 10)
         }
@@ -117,6 +118,37 @@ private struct TitleBarMenuButton: View {
         .onHover { hovering = $0 }
         .help(entry.help)
         .accessibilityLabel(entry.label)
+    }
+}
+
+/// Folds the panel away and brings it back. While it is folded, it says how many threads wait for the owner.
+private struct PanelToggle: View {
+    @EnvironmentObject var store: AppStore
+    let look: TitleBarLook
+    @State private var hovering = false
+
+    var body: some View {
+        let shown = store.panelShown
+        let waiting = shown ? 0 : store.taskLanes(in: store.page).needsYou.count
+        let what = store.page == AppStore.general.id ? "conversations" : "threads"
+        Button { store.togglePanel() } label: {
+            HStack(spacing: 5) {
+                if waiting > 0 {
+                    TaskDot(state: .needsYou)
+                    Text("\(waiting)").font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                }
+                Image(systemName: "sidebar.right").font(.system(size: 14, weight: .medium))
+            }
+            .foregroundStyle(hovering ? look.title : look.icon)
+            .padding(.horizontal, 5).frame(minWidth: 28, minHeight: 22)
+            .background(RoundedRectangle(cornerRadius: 6).fill(hovering ? look.hover : .clear))
+            .contentShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help((shown ? "Hide the \(what) (⌥⌘0)" : "Show the \(what) (⌥⌘0)") + (waiting > 0 ? ". \(waiting) need\(waiting == 1 ? "s" : "") you." : ""))
+        .accessibilityLabel(shown ? "Hide the \(what)" : "Show the \(what)")
+        .accessibilityValue(waiting > 0 ? "\(waiting) waiting for you" : "")
     }
 }
 

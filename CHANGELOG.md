@@ -5,6 +5,15 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+### Changed
+- The **Threads** panel folds away with the button in the top right corner (⌥⌘0), and stays as you left it. While it is folded, the
+  button shows how many threads need you.
+- The **Details** column is gone. A click on the balance opens a small window instead: what is left, how full the conversation is (with
+  **Compact**), and the threads that cost the most this week. **See all** has every turn.
+- What runs in the background shows in the input bar, changed files are in the … menu, and when to compact is in Settings → General.
+
+### Fixed
+- Backroom's own notes to the agent (checkpoints, failed checks) were shown as if you had written them.
 
 ## [0.5.4] - 2027-01-02
 ### Changed

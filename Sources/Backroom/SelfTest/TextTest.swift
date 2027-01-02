@@ -9,6 +9,9 @@ extension SelfTest {
         // Whose words.
         check("HTML is the owner's", !OwnerText.isInternal("<div>why is this red?</div>") && !OwnerText.isInternal("< 5 files"))
         check("notices are not", OwnerText.isInternal("<task-notification>x") && OwnerText.isInternal(TaskReport.message([])))
+        check("nor what Backroom tells an agent between two stretches",
+              [TaskPlan.checkpoint(nil), TaskPlan.outsideMessage(["a"]), TaskPlan.fixMessage(TaskPlan.Check(command: "make", ok: false, output: "no"))].allSatisfy(OwnerText.isInternal)
+              && !OwnerText.isInternal("The check failed: make. Why?"))
         let line = #"{"type":"user","message":{"role":"user","content":"<Button> does nothing, fix it"}}"#
         try? (line + "\n").write(toFile: dir + "/html.jsonl", atomically: true, encoding: .utf8)
         check("a title may start with a tag", SessionIndex.firstPrompt(dir + "/html.jsonl")?.hasPrefix("<Button>") == true)

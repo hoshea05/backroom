@@ -8,6 +8,7 @@ enum PanelLayout {
     struct Sizes: Equatable {
         /// 0 = the panel has the whole window.
         var chat: CGFloat
+        /// 0 = it is folded away.
         var panel: CGFloat
     }
 
@@ -16,12 +17,12 @@ enum PanelLayout {
     /// The line between the two; it can be grabbed a few points to each side.
     static let handle: CGFloat = 8
     static let sideChat: CGFloat = 300
-    static let details: CGFloat = 260
 
     /// `wanted`: the width the owner dragged the panel to; 0 = none yet. `chatExtra`, `panelExtra`: columns
-    /// beside a conversation (side chat, details), which must not squeeze it.
+    /// beside a conversation (the side chat), which must not squeeze it.
     static func sizes(width: CGFloat, content: Content, wanted: CGFloat = 0, chatExtra: CGFloat = 0,
-                      panelExtra: CGFloat = 0, full: Bool = false) -> Sizes {
+                      panelExtra: CGFloat = 0, full: Bool = false, folded: Bool = false) -> Sizes {
+        guard !folded else { return Sizes(chat: width, panel: 0) }
         guard !full else { return Sizes(chat: 0, panel: width) }
         let room = width - handle
         switch content {

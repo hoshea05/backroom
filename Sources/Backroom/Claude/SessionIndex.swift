@@ -17,8 +17,12 @@ struct SessionInfo: Identifiable, Hashable {
 /// own there. They start with a known tag; anything else in angle brackets is the owner's.
 enum OwnerText {
     private static let marks = ["<backroom-", "<task-notification", "<command-", "<local-command", "<system-reminder", "<bash-",
-                                "<user-prompt-submit-hook", "<ide_", "<user-memory", "[Request interrupted by user"]
-    static func isInternal(_ text: String) -> Bool { marks.contains { text.hasPrefix($0) } }
+                                "<user-prompt-submit-hook", "<ide_", "<user-memory", "[Request interrupted by user",
+                                // What Backroom tells an agent between two stretches (see TaskPlan).
+                                "Checkpoint from Backroom, not from the owner.", "You also changed files that are not in the plan for this part:"]
+    static func isInternal(_ text: String) -> Bool {
+        marks.contains { text.hasPrefix($0) } || (text.hasPrefix("The check failed: ") && text.hasSuffix("say so and change nothing."))
+    }
 }
 
 enum SessionIndex {

@@ -286,6 +286,85 @@ extension SelfTest {
             draw("chat")
             check("what Triage says by itself names its threads",
                   chat?.about.values.contains { $0.contains(named("登录页")?.shortID ?? "-") } == true, "\(chat?.about ?? [:])")
+
+            // The panel folds away and comes back with what it showed.
+            store.togglePanel()
+            check("the list folds away", !store.panelShown && store.panelFolded)
+            draw("folded")
+            draw("folded-narrow", width: 900)
+            if let t = named("登录页") {
+                let thread = Selection.task(project: id, id: t.id)
+                store.selection = thread
+                check("a thread still opens", store.panelShown && store.panelFolded)
+                store.togglePanel()
+                check("folding it leaves the chat", !store.panelShown && store.selection == store.chatSelection(id))
+                store.togglePanel()
+                check("and it comes back", store.panelShown && store.selection == thread)
+                store.togglePanel()
+                store.selection = thread
+                store.closeThread()
+                check("back from a thread shows the list", store.panelShown && !store.panelFolded && store.selection == store.chatSelection(id))
+            }
+
+            // What opens under the balance.
+            let now = Date()
+            func spent(_ cost: Double, _ session: String?, hoursAgo: Double, kind: TurnRecord.Kind = .turn) -> TurnRecord {
+                let end = now.addingTimeInterval(-hoursAgo * 3600)
+                return TurnRecord(start: end.addingTimeInterval(-600), end: end, kind: kind, project: id, session: session, provider: "DeepSeek", deepSeek: true,
+                                  use: [.init(model: "deepseek-flash", miss: 40_000, hit: 900_000, out: 12_000, cost: cost)])
+            }
+            @MainActor func conversation(_ title: String) -> String? { named(title)?.conversations.last?.id }
+            let triage = store.projects.first { $0.id == id }?.triageSession
+            let records = [spent(9.4, conversation("登录页"), hoursAgo: 5), spent(4.1, conversation("登录页"), hoursAgo: 8), spent(6.2, triage, hoursAgo: 12),
+                           spent(2.3, conversation("导出 CSV"), hoursAgo: 20), spent(1.1, conversation("查登录方式"), hoursAgo: 30), spent(0.4, nil, hoursAgo: 31, kind: .check)]
+            let week = UsageWeek(records, store: store)
+            check("the week's money by thread", week.top.map(\.title) == ["登录页", "Triage, Backroom", "导出 CSV", "查登录方式", "Backroom’s own small calls"]
+                  && abs(week.total - 23.5) < 0.001 && abs((week.top.first?.cost ?? 0) - 13.5) < 0.001, "\(week.top.map { ($0.title, $0.cost) })")
+            if let out = ProcessInfo.processInfo.environment["BACKROOM_SELFTEST_OUT"] {
+                records.forEach(TurnLog.add)
+                let real = store.providers
+                store.providers[0].name = "DeepSeek"
+                store.providers[0].offPeakHalfPrice = true
+                Balance.sample = BalanceInfo(text: "¥90.52", cny: 90.52)
+                chat?.contextUsed = 45_400
+                chat?.contextWindow = 1_000_000
+                chat?.tokensIn = 310_000
+                chat?.tokensCached = 6_400_000
+                chat?.tokensOut = 48_000
+                chat?.costCNY = 6.2
+                let running = chat?.bgTasks ?? []
+                chat?.bgTasks.append(BackgroundTask(id: "bg", summary: "make watch", outputPath: "", startedAt: now, status: "running"))
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                let quiet = Project(name: "Quiet", path: dir)
+                store.projects.append(quiet)
+                store.addToBoard("换成新的图标", in: quiet.id)
+                let left = OutlookModel.shared.text(balance: 90.52)
+                check("the balance is told in hours", left != nil)
+                for (name, place, folded) in [("usage", id, false), ("usage-folded", id, true), ("quiet", quiet.id, false), ("quiet-folded", quiet.id, true)] {
+                    store.openChat(place)
+                    store.panelFolded = folded
+                    for dark in [true, false] {
+                        let theme = AppTheme.of(dark ? .dark : .light)
+                        let window = ContentView().frame(width: 1240, height: 780)
+                            .overlay(alignment: .topTrailing) {
+                                if name.hasPrefix("usage") {
+                                    UsagePopover(balance: Balance.sample, left: left, week: week)
+                                        .background(RoundedRectangle(cornerRadius: 10).fill(theme.windowBG).shadow(color: .black.opacity(0.3), radius: 12, y: 4))
+                                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.text.opacity(0.12)))
+                                        .padding(.top, 38).padding(.trailing, 40)
+                                }
+                            }
+                            .environmentObject(store).ui(13)
+                        snapshot(window, out + "/\(name)-\(dark ? "dark" : "light").png", dark: dark)
+                    }
+                }
+                store.panelFolded = false
+                store.projects.removeAll { $0.id == quiet.id }
+                store.openChat(id)
+                chat?.bgTasks = running
+                store.providers = real
+                Balance.sample = nil
+            }
             // The chat is on screen on every page of the project; only elsewhere is it news.
             store.newTask(in: AppStore.general.id)
             store.followPace.quiet = 3

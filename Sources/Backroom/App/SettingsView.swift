@@ -28,6 +28,10 @@ struct GeneralSettings: View {
             Stepper("and starts at most \(store.partAgents) sub-agent\(store.partAgents == 1 ? "" : "s")", value: Binding(get: { store.partAgents }, set: { store.partAgents = $0 }), in: 0...5)
             Stepper("Wait for me after \(store.aloneMinutes) minutes on its own", value: Binding(get: { store.aloneMinutes }, set: { store.aloneMinutes = $0 }), in: 5...240, step: 5)
             Text("After each stretch Claude checks its own work before it goes on. Time without a changed file counts only towards the last limit. If it does not stop by itself, Backroom stops it. Waiting for you does not count.").font(.caption).foregroundStyle(.secondary)
+            Picker("Compact long conversations at", selection: Binding(get: { store.autoCompactSetting }, set: { store.autoCompactSetting = $0 })) {
+                ForEach(AutoCompact.choices, id: \.value) { Text($0.label).tag($0.value) }
+            }
+            .help("After a turn, when the conversation is longer than this. Auto weighs the cost of compacting against what it saves on later steps, between 250K and 400K tokens.")
             Picker("Text size", selection: $textZoom) {
                 ForEach(TextZoom.steps, id: \.self) { Text("\(Int(($0 * 100).rounded()))%").tag($0) }
             }
