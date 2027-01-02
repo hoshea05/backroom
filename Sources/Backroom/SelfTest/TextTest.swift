@@ -8,6 +8,7 @@ extension SelfTest {
 
         // Whose words.
         check("HTML is the owner's", !OwnerText.isInternal("<div>why is this red?</div>") && !OwnerText.isInternal("< 5 files"))
+        check("a folder with a Chinese name is found as Claude Code names it", SessionIndex.slug("/a/小咖啡馆.b2") == "-a------b2")
         let zh = Say(chinese: true), failedCheck = TaskPlan.Check(command: "make", ok: false, output: "no")
         check("nor are they in Chinese", [TaskPlan.checkpoint(nil, zh), TaskPlan.checkpoint(failedCheck, zh), TaskPlan.outsideMessage(["a"], zh), TaskPlan.fixMessage(failedCheck, zh),
                                           TaskReport.message([], zh), Dispatch.again(zh)].allSatisfy(OwnerText.isInternal))

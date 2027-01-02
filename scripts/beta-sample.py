@@ -45,9 +45,9 @@ def git(folder, *args):
 class Sample:
     """One project with its repository, tasks and board."""
 
-    def __init__(self, name, files):
-        self.id, self.name = new_id(), name
-        self.path = f"{PROJECTS}/{name}"
+    def __init__(self, name, folder, files):
+        self.id, self.name, self.folder = new_id(), name, folder
+        self.path = f"{PROJECTS}/{folder}"
         self.items, self.numbers, self.places, self.tasks, self.count = [], {}, {}, [], 0
         for file, text in files.items():
             write(f"{self.path}/{file}", text)
@@ -79,7 +79,7 @@ class Sample:
     def task(self, title, request, phase="active", change=None, said=None, place=None, closed=None, **more):
         short = uuid.uuid4().hex[:4]
         branch = f"backroom/sample-{short}"
-        folder = f"{WORK}/worktrees/{self.name}-{self.id[:4].lower()}/sample-{short}"
+        folder = f"{WORK}/worktrees/{self.folder}-{self.id[:4].lower()}/sample-{short}"
         t = {"id": new_id(), "projectID": self.id, "title": title, "draftTitle": False, "request": request,
              "projectPath": self.path, "repo": self.path, "subdir": "", "baseBranch": "main",
              "baseCommit": git(self.path, "rev-parse", "HEAD"), "branch": branch, "worktree": folder,
@@ -136,7 +136,7 @@ PAGE = """<!doctype html>
 
 
 def cafe():
-    p = Sample("小咖啡馆", {"README.md": "# 小咖啡馆\n\n一个假的网站，给 Backroom Beta 随便试。\n", "index.html": PAGE})
+    p = Sample("小咖啡馆", "cafe", {"README.md": "# 小咖啡馆\n\n一个假的网站，给 Backroom Beta 随便试。\n", "index.html": PAGE})
     p.task("菜单加上价格单位", "价格后面加上“元”。", change={"index.html": PAGE.replace("18", "18 元").replace("24", "24 元")},
            said="两个价格后面都加上了“元”，改的是 index.html。", unread=True)
     p.task("标题换成绿色", "标题颜色换成深绿色。", change={"index.html": PAGE.replace("#5b3a1e", "#1e5b3a")},
@@ -157,8 +157,8 @@ def cafe():
 
 
 def notes():
-    p = Sample("便签小工具", {"README.md": "# 便签小工具\n\n另一个假项目。\n",
-                          "notes.py": "notes = []\n\n\ndef add(text):\n    notes.append(text)\n"})
+    p = Sample("便签小工具", "notes", {"README.md": "# 便签小工具\n\n另一个假项目。\n",
+                                   "notes.py": "notes = []\n\n\ndef add(text):\n    notes.append(text)\n"})
     for title in ("支持删除便签", "按日期排序", "导出成文本文件"):
         p.item(title)
     p.finish()
@@ -176,6 +176,12 @@ def main():
             shutil.rmtree(folder, ignore_errors=True)
     setup = os.path.join(os.path.dirname(os.path.abspath(__file__)), "setup-ds-config.sh")
     subprocess.run([setup], check=True, env={**os.environ, "CLAUDE_DS_DIR": CONFIG}, stdout=subprocess.DEVNULL)
+    # Not even the owner's rules and sub-agents for Claude Code: what is tried here changes nothing of theirs.
+    if os.path.islink(CONFIG + "/agents"):
+        os.unlink(CONFIG + "/agents")
+    with open(CONFIG + "/CLAUDE.md", encoding="utf-8") as f:
+        rules = [line for line in f if not line.startswith("@")]
+    write(CONFIG + "/CLAUDE.md", "".join(rules))
     samples = [cafe(), notes()]
     save(CONFIG + "/backroom-projects.json", [{"id": p.id, "name": p.name, "path": p.path} for p in samples])
     save(CONFIG + "/backroom-tasks.json", [t for p in samples for t in p.tasks])

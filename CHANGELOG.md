@@ -19,6 +19,7 @@ never rewritten.
 - Switching between **Threads** and **Board**, or folding the panel, scrolled the chat up a little.
 - The arrow beside **Show less** points up.
 - A folded long message with short lines stood in the middle of its bubble.
+- Earlier conversations of a project were missing when its folder has a Chinese name.
 - The copy button could lie on the last line of an answer after the chat had changed its width.
 - How long the balance lasts counts only the time an agent is really at work. An hour with five minutes of work used to count as a whole hour,
   and a pause after a dear stretch made the speed drop, so it promised too much. Waiting for your answer does not count either. A click on

@@ -35,9 +35,14 @@ enum SessionIndex {
     private static var titleCache: [String: (mtime: Date, size: Int, title: String?)] = [:]
     private static let cacheLock = NSLock()
 
-    /// Claude Code's folder name for a project path: every non-alphanumeric char becomes '-'.
+    /// Claude Code's folder name for a project path: everything but a-z, A-Z and 0-9 becomes '-', Chinese too.
     static func slug(_ path: String) -> String {
-        String(path.map { $0.isLetter || $0.isNumber ? $0 : "-" })
+        String(decoding: path.utf16.map { c -> UInt8 in
+            switch c {
+            case 48...57, 65...90, 97...122: return UInt8(c)
+            default: return 45
+            }
+        }, as: UTF8.self)
     }
 
     static func folder(for projectPath: String) -> String {
