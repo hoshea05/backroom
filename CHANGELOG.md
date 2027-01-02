@@ -5,6 +5,8 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+
+## [0.5.5] - 2027-01-02
 The Windows app is level with Mac 0.5.5. The window was laid out again for it.
 ### Added
 - **Project tabs** across the top, General first. A click switches the whole window, a tab can be dragged, and a dot says that
