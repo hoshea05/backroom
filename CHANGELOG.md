@@ -5,6 +5,8 @@ Release and commit rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Released h
 never rewritten.
 
 ## [Unreleased]
+
+## [0.5.5] - 2027-01-02
 ### Changed
 - The **Threads** panel folds away with the button in the top right corner (⌥⌘0), and stays as you left it. While it is folded, the
   button shows how many threads need you.
