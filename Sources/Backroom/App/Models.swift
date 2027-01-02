@@ -131,10 +131,10 @@ enum ProjectStore {
 /// How deep the model thinks. DeepSeek knows these three; it takes "medium" for "high".
 enum Thinking: String, Codable, CaseIterable {
     case low, high, max
-    /// What work gets unless something says otherwise. Only Backroom's own small talk uses less.
-    static let usual = Thinking.high
+    /// What work gets unless it is judged hard, which gets `max`. High is only for who picks it: in a
+    /// small test (2027-01-01) it cost more than Low and solved no more.
+    static let usual = Thinking.low
     var label: String { rawValue.capitalized }
-    var raised: Thinking { self == .low ? .high : .max }
 }
 
 /// When Claude hands back to the owner. How deep it thinks is a separate choice, automatic by default.

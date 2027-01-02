@@ -12,7 +12,7 @@ Backroom reuses it instead of reinventing it.
 
 ## Features
 - **Projects are pages:** a row of project tabs across the top of the window (⇧⌘P, or ⌘1–⌘9)
-  turns the whole window to a project with one click: Triage, its board, its page, its tasks. Old
+  turns the whole window to a project with one click: Triage on the left, its threads, board and page on the right. Old
   conversations are folded under **History**. General holds conversations not tied to a project;
   right-click one → Move to. Its incognito sessions (⌥⌘N) are not saved. Drag projects in the
   ⇧⌘P list to reorder them; Delete key removes a conversation (Backroom ones go to the Trash,
@@ -20,7 +20,9 @@ Backroom reuses it instead of reinventing it.
 - **Triage is the only one you talk to:** say what you want done. It splits the work into tasks, decides who does each
   (coder, researcher, reviewer, tester, or the project's own specialists), and speaks up by itself when there is
   progress, when something is stuck, and when it is finished. You answer when it matters and click **Merge**.
-- **Board:** each project's list of what needs you, is under way, comes next, was left for later, and is done. Triage keeps it
+- **Threads:** the panel on the right lists every piece of work by what it needs: Needs you, Working, Next, Later, Done. A click
+  opens one beside Triage, with its live steps and its own chat. Questions are answered and work is merged on the row.
+- **Board:** the same threads in columns. Triage keeps it
   from the work and your conversation. A timeline appears only for dates you have named yourself.
 - **Tasks** work in a git worktree and branch of their own, so your project folder stays as it is.
 - **Changes** (⇧⌘D) shows what a task changed, file by file. Click a line to comment on it and send
@@ -30,17 +32,14 @@ Backroom reuses it instead of reinventing it.
   it. Claude answers from what it already knows and uses no tools.
 - **Titles:** new conversations get a short AI title after the first answer; right-click →
   **Summarize Title** / **Summarize All Titles** for older ones.
-- **Asks only when it matters:** small decisions are Claude's. After 8 minutes or 150 changed lines it compares its
+- **Asks only when it matters:** small decisions are Claude's. After 8 minutes or 400 changed lines it compares its
   work with your request before it goes on, and after 30 minutes without you it waits. In a task, larger work runs in
   parts, and Backroom runs the project's check after each. **Stops → After every part** waits for you instead. The
   limits are in Settings → General.
-- **Effort** is how deep the model thinks: **Auto** rates each message and part, or pick Low, High or Max.
-- **Hard work on the Pro model:** on DeepSeek with a Pro model set, each task and conversation has a **Model** choice
-  (**Auto / Main / Pro**), on the task page and in the … menu. **Auto** sends clearly hard work (High or Max thinking)
-  to Pro and ordinary work stays on the main model; Triage assigns Pro only to genuinely hard problems (never UI, docs,
-  broad edits, tests or reviews), and a task it marks Pro waits for your OK on its card before it starts (Settings →
-  General). The agent can move the same session to Pro for a genuinely hard step and back. Other providers and
-  providers without a Pro model never change. The info panel shows the model in use.
+- **Effort** is how deep the model thinks: **Auto** is Low for ordinary work and Max for clearly hard work, or pick Low, High or Max.
+- **Model:** on DeepSeek with a Pro model set, each task and conversation has a **Model** choice (**Auto / Main / Pro**) in its …
+  menu. **Auto** stays on the main model and thinks more about hard work. Pro is used only where you choose it, or ask
+  Triage for it; such a task waits for your OK before it starts (Settings → General). The info panel shows the model in use.
 - **Permission modes** (in the … menu, changeable
   mid-task): **Auto** (the app asks the provider's fast model whether each command is low-risk;
   pushes, uploads, deletes outside the project, sudo, keys and release scripts are asked;
@@ -57,7 +56,6 @@ Backroom reuses it instead of reinventing it.
   memory into `~/.claude-ds`.
 - **Providers** (Settings → Providers): DeepSeek, local Ollama, or any Anthropic-compatible
   endpoint: base URL, models (main / pro / fast), API key (Keychain), prices. Switch there too.
-  Pro is used for hard work on DeepSeek when set to a different model than Main.
 - **Manual** (⌘?): the [pages in docs/manual](docs/manual/README.md) (Chinese), inside the app. **FAQ** (Help menu)
   explains which models do the work, with the active provider's names.
 - **Claude-style input:** Return sends. While Claude works, the message is read after the current

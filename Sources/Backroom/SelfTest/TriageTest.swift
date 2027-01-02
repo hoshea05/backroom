@@ -108,7 +108,7 @@ extension SelfTest {
         planned.plan = TaskPlan(parts: [.init(title: "Read"), .init(title: "Form"), .init(title: "Errors")])
         planned.plan?.current = 1
         let plannedItem = Board.Item(title: "Login page", note: "等设计稿", task: planned.id,
-                                     start: "2026-12-30", due: "2027-01-01")
+                                     start: "2099-12-30", due: "2100-01-01")
         let plannedRow = BoardRow(item: plannedItem, task: planned, state: .working, column: .working, number: 4)
         let laterRow = BoardRow(item: .init(title: "Later one", due: "2027-02-03"), task: nil, state: nil, column: .later, number: 5)
         let doneRow = BoardRow(item: .init(title: "Done one", doneAt: Date()), task: nil, state: nil, column: .done, number: 6)
@@ -123,7 +123,7 @@ extension SelfTest {
         check("a task card's details show title, badge, role, state, dates, progress, part and summary",
               plannedDetail.isTask && plannedDetail.title == "Login page" && plannedDetail.badge == "#4"
               && plannedDetail.role == .coder && plannedDetail.state == .working && !plannedDetail.done
-              && plannedDetail.dates == DayText.due("2026-12-30", "2027-01-01") && !plannedDetail.late
+              && plannedDetail.dates == DayText.due("2099-12-30", "2100-01-01") && !plannedDetail.late
               && plannedDetail.progress == "Part 2 of 3: Form" && plannedDetail.part == "Part 2 of 3"
               && plannedDetail.partNumber == 2 && plannedDetail.partCount == 3
               && plannedDetail.summary == "Build the login page" && plannedDetail.note == "等设计稿"
